@@ -13,8 +13,8 @@ confirmed with the owner before the next one starts.
 | --- | --- | --- |
 | 1. Foundation | Sign-in by email link, users and roles, Settings and Add user, the sidebar layout, the starting sections, section pages with Official and Discussion, the text editor | Built and tested. |
 | 2. Capture | Daily Log, notes, sorting notes into sections, search, Today page | Built and tested. |
-| 3. Decisions | Proposals, approvals by one or both owners, endorsements, Decisions Log, version history | Built and tested. Waiting for the owner's approval. |
-| 4. Operations records | To-dos, order deadlines, quotes, payments, vendors, timeline, documents | Not started |
+| 3. Decisions | Proposals, approvals by one or both owners, endorsements, Decisions Log, version history | Built and tested. |
+| 4. Operations records | To-dos, order deadlines, quotes, payments, vendors, timeline, documents | Being built |
 | 5. AI | Automatic sorting, to-do extraction, proposals from notes, Draft with AI, Suggest wording, undo | Not started |
 | 6. Output and safety | Word and PDF export, handbook builder, notifications, backups, full export | Not started |
 
