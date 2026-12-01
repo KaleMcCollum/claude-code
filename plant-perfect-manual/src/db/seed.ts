@@ -1,7 +1,9 @@
 import { count } from "drizzle-orm";
 import { hasUnseenCharacter, personNameKey, tidyPersonName } from "@/lib/names";
 import type { Db } from "./client";
-import { sections, users } from "./schema";
+import { type recordsKind, sections, users } from "./schema";
+
+type RecordsKind = (typeof recordsKind.enumValues)[number];
 
 /** Starting sections from the build spec. Owners can change them in the app. */
 export const SEED_SECTIONS: { title: string; children: string[] }[] = [
@@ -39,6 +41,32 @@ export const SEED_SECTIONS: { title: string; children: string[] }[] = [
   { title: "Marketing and Events", children: [] },
   { title: "Opening Timeline", children: [] },
 ];
+
+/**
+ * The five starting sections that are the "home" of a list of operations
+ * records (Phase 4): that section's page shows the list. Each is named here
+ * by where it stands in SEED_SECTIONS (the top-level title, then the title
+ * under it, or nothing for a top-level section), and is marked when it is
+ * created. Nothing ever looks for a section by its name afterwards: the
+ * mark stays with the section when Owners rename or move it.
+ * (For a database that had its sections before Phase 4, the database step
+ * drizzle/0013_records_security.sql sets the same marks, once.)
+ */
+export const SEED_RECORDS_HOMES: Record<RecordsKind, { top: string; child: string | null }> = {
+  vendors: { top: "Vendors and Purchasing", child: "Vendor Contacts" },
+  orders: { top: "Vendors and Purchasing", child: "Order Deadlines" },
+  quotes: { top: "Finance", child: "Quotes" },
+  payments: { top: "Finance", child: "Payments Log" },
+  timeline: { top: "Opening Timeline", child: null },
+};
+
+/** Which list, if any, the starting section at this place is the home of. */
+function seedHome(top: string, child: string | null): RecordsKind | null {
+  const found = (Object.keys(SEED_RECORDS_HOMES) as RecordsKind[]).find(
+    (kind) => SEED_RECORDS_HOMES[kind].top === top && SEED_RECORDS_HOMES[kind].child === child,
+  );
+  return found ?? null;
+}
 
 /**
  * Parse SEED_OWNERS, e.g. "Kale <kale@example.com>, Casey <casey@example.com>".
@@ -94,11 +122,16 @@ export async function seed(db: Db): Promise<void> {
     for (const [i, top] of SEED_SECTIONS.entries()) {
       const [parent] = await db
         .insert(sections)
-        .values({ title: top.title, position: i + 1 })
+        .values({ title: top.title, position: i + 1, recordsHome: seedHome(top.title, null) })
         .returning({ id: sections.id });
       if (top.children.length > 0) {
         await db.insert(sections).values(
-          top.children.map((title, j) => ({ title, position: j + 1, parentId: parent.id })),
+          top.children.map((title, j) => ({
+            title,
+            position: j + 1,
+            parentId: parent.id,
+            recordsHome: seedHome(top.title, title),
+          })),
         );
       }
     }

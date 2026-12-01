@@ -119,3 +119,19 @@ export function formatDateKeyLong(dateKey: string): string {
 export function formatDateKey(dateKey: string): string {
   return keyShortFormat.format(dateKeyAtNoon(dateKey));
 }
+
+const keyDayFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+});
+
+/**
+ * "Nov 10" for a date key in the same year as `todayKey`, "Nov 10, 2027"
+ * for any other year. For lists of dates near today (deadlines, what is
+ * overdue), where the year would only be in the way.
+ */
+export function formatDateKeyShort(dateKey: string, todayKey: string = centralDateKey()): string {
+  if (dateKey.slice(0, 4) !== todayKey.slice(0, 4)) return formatDateKey(dateKey);
+  return keyDayFormat.format(dateKeyAtNoon(dateKey));
+}

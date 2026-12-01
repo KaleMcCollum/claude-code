@@ -10,16 +10,20 @@ import {
   noteSections,
   notes,
   officialVersions,
+  orderDeadlines,
   proposalNotes,
   proposals,
   sections,
+  vendors,
 } from "@/db/schema";
 import { addNote } from "@/lib/notes";
 import { loadOfficial, saveOfficial } from "@/lib/official";
+import { addOrder, loadOrder, removeOrder, restoreOrder, setOrderStatus } from "@/lib/orders";
 import type { Actor } from "@/lib/permissions";
 import { approveAlone, createProposal, listOneOwnerDecisions } from "@/lib/proposals";
 import type { RichDoc } from "@/lib/richtext";
 import { centralDateKey } from "@/lib/time";
+import { NEW_VENDOR, addVendor, loadVendor, removeVendor, restoreVendor } from "@/lib/vendors";
 import { actorFor, insertUser, refusal, withRealTimeOnly, withTestDatabase } from "./helpers/db";
 
 withTestDatabase();
@@ -226,6 +230,74 @@ describe("database rules: times are the real time", () => {
     });
   });
 
+  it("a vendor and an order deadline cannot be added, or removed, at a time in the past or the future", async () => {
+    const vendor = (createdAt?: Date) =>
+      asUser(kale.id, (tx) => tx.insert(vendors).values({ company: "Dated Supply", createdBy: kale.id, createdAt }).returning());
+    const [supplier] = await vendor(new Date());
+    const order = (createdAt?: Date) =>
+      asUser(kale.id, (tx) =>
+        tx.insert(orderDeadlines).values({ vendorId: supplier.id, what: "Dated order", dueDate: "2026-12-10", createdBy: kale.id, createdAt }).returning(),
+      );
+    const [ordered] = await order(new Date());
+    const removeVendorAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) => tx.update(vendors).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(vendors.id, supplier.id)).returning());
+    const removeOrderAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) =>
+        tx.update(orderDeadlines).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(orderDeadlines.id, ordered.id)).returning(),
+      );
+    await withRealTimeOnly(async () => {
+      for (const add of [vendor, order]) {
+        expect(await refusal(add(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(add(FUTURE))).toMatch(NOT_NOW);
+        expect(await refusal(add(new Date(Date.now() - 2 * HOURS)))).toMatch(NOT_NOW);
+        expect(await add(new Date(Date.now() - HOURS / 2))).toHaveLength(1);
+        expect(await add(new Date())).toHaveLength(1);
+        expect(await add()).toHaveLength(1);
+      }
+      for (const remove of [removeVendorAt, removeOrderAt]) {
+        expect(await refusal(remove(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(remove(FUTURE))).toMatch(NOT_NOW);
+        expect(await remove(new Date())).toMatchObject([{ removedBy: kale.id }]);
+        // Restoring carries no time; removing again at a made-up time is refused again.
+        expect(await remove(null)).toMatchObject([{ removedAt: null, removedBy: null }]);
+        expect(await refusal(remove(OLD))).toMatch(NOT_NOW);
+      }
+      // A day a person types (order by, last contacted) is not a time something happened: any day is fine.
+      const [longAgo] = await asUser(kale.id, (tx) =>
+        tx.insert(vendors).values({ company: "Old Friends Nursery", lastContacted: "2019-05-01", createdBy: kale.id }).returning(),
+      );
+      expect(longAgo.lastContacted).toBe("2019-05-01");
+      const [farOff] = await asUser(kale.id, (tx) =>
+        tx.insert(orderDeadlines).values({ vendorId: supplier.id, what: "Next year's trees", dueDate: "2031-03-01", createdBy: kale.id }).returning(),
+      );
+      expect(farOff.dueDate).toBe("2031-03-01");
+    });
+    // With the switch on (as in every other test file) a set time is taken.
+    expect(await vendor(OLD)).toMatchObject([{ createdAt: OLD }]);
+    expect(await order(OLD)).toMatchObject([{ createdAt: OLD, statusAt: OLD }]);
+  });
+
+  it("the rules for records cannot be used to back-date either, and work at the real time", async () => {
+    const blank = { name: "", phone: "", email: "", handles: "", businessTag: "", lastContacted: "" };
+    await withRealTimeOnly(async () => {
+      expect(await refusal(addVendor(kale, { ...blank, company: "Back-dated Supply", now: OLD }))).toMatch(NOT_NOW);
+      expect(await refusal(addOrder(kale, { vendorId: NEW_VENDOR, newVendor: "Back-dated Growers", what: "Back-dated", dueDate: "2026-12-10", businessTag: "", now: OLD }))).toMatch(NOT_NOW);
+      expect(await asSystem((db) => db.select().from(vendors).where(eq(vendors.company, "Back-dated Growers")))).toEqual([]);
+
+      const { id: vendorId } = await addVendor(kale, { ...blank, company: "Real Time Supply" });
+      const { id: orderId } = await addOrder(casey, { vendorId, what: "Real time order", dueDate: "2026-12-10", businessTag: "" });
+      await setOrderStatus(kale, orderId, "submitted");
+      await removeOrder(casey, orderId);
+      await removeVendor(casey, vendorId);
+      const near = (time: Date | null | undefined) => time != null && Math.abs(time.getTime() - Date.now()) < HOURS;
+      const order = (await asSystem((db) => loadOrder(db, orderId, centralDateKey())))!;
+      const vendor = (await asSystem((db) => loadVendor(db, vendorId)))!;
+      expect([near(order.statusAt), near(order.removedAt), near(vendor.removedAt), near(vendor.updatedAt)]).toEqual([true, true, true, true]);
+      await restoreOrder(kale, orderId);
+      await restoreVendor(kale, vendorId);
+    });
+  });
+
   it("only binds the app's role, and only someone with full database access can lift it", async () => {
     await withRealTimeOnly(async () => {
       const allowed = async (userId: string) => {
@@ -272,6 +344,8 @@ describe("database rules: times are the real time", () => {
       "notes.removed_at on update",
       "notes.sorted_at on update",
       "official_versions.created_at on insert",
+      "order_deadlines.created_at on insert",
+      "order_deadlines.removed_at on update",
       "proposal_notes.created_at on insert",
       "proposals.created_at on insert",
       "proposals.decided_at on update",
@@ -280,6 +354,8 @@ describe("database rules: times are the real time", () => {
       "sections.updated_at on update",
       "users.created_at on insert",
       "users.removed_at on update",
+      "vendors.created_at on insert",
+      "vendors.removed_at on update",
     ]);
   });
 });

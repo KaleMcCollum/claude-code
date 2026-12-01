@@ -97,6 +97,13 @@ export const sessions = pgTable(
 );
 
 /**
+ * The five lists of operations records that have a page of their own and no
+ * entry in the sidebar (Phase 4). One manual section can be the "home" of
+ * each (`sections.recordsHome`).
+ */
+export const recordsKind = pgEnum("records_kind", ["orders", "quotes", "payments", "vendors", "timeline"]);
+
+/**
  * The manual's tree. Numbers (1, 1.1, 1.1.1) are never stored: they are
  * worked out from `position` among the non-archived siblings, so reordering
  * renumbers everything automatically.
@@ -115,8 +122,21 @@ export const sections = pgTable(
     /** Last change to the section's name or content (not to its order). */
     updatedAt: ts("updated_at").notNull().defaultNow(),
     updatedBy: uuid("updated_by").references(() => users.id),
+    /**
+     * Set on the one section whose page shows that list of records (7.1
+     * Vendor Contacts shows the vendors, and so on). Written by first-time
+     * setup only: the app's own database role cannot set or change it, and
+     * nothing in the app ever finds a section by its name. At most one
+     * section per kind.
+     */
+    recordsHome: recordsKind("records_home"),
   },
-  (t) => [index("sections_parent_idx").on(t.parentId, t.position)],
+  (t) => [
+    index("sections_parent_idx").on(t.parentId, t.position),
+    uniqueIndex("sections_records_home_unique")
+      .on(t.recordsHome)
+      .where(sql`${t.recordsHome} is not null`),
+  ],
 );
 
 /**
@@ -471,3 +491,96 @@ export const systemFlags = pgTable("system_flags", {
   value: jsonb("value"),
   updatedAt: ts("updated_at").defaultNow(),
 });
+
+/*
+ * ------------------------------------------------------------------------
+ * Operations records (Phase 4).
+ *
+ * Every table below follows the same pattern: who added it and when, who
+ * last changed it and when, and a soft removal that can be undone
+ * (`removedAt` / `removedBy`, both or neither). Long text is a rich text
+ * document (`notes`) plus its plain-text copy for search (`notesText`).
+ * Dates a person types (a due date, the day a vendor was last contacted)
+ * are calendar days, "2026-11-10". One-line names are stored single-spaced
+ * with nothing at the ends; an empty optional one is stored as nothing
+ * (null), never as "".
+ *
+ * The checks, the row level security rules and the triggers that stamp who
+ * and when are written by hand in the "_security" database steps.
+ * ------------------------------------------------------------------------
+ */
+
+/**
+ * A vendor or other contact. `name` is the person, `company` the firm; at
+ * least one of the two is filled in. Quotes, order deadlines and payments
+ * point at this record and never copy from it.
+ */
+export const vendors = pgTable("vendors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name"),
+  company: text("company"),
+  /** As typed (trimmed at the ends only). */
+  phone: text("phone"),
+  /** As typed (trimmed at the ends only). */
+  email: text("email"),
+  /** "What they handle", one line. */
+  handles: text("handles"),
+  businessTag: businessTag("business_tag"),
+  /** A day a person typed in. Nothing sets it by itself. */
+  lastContacted: date("last_contacted", { mode: "string" }),
+  /** Rich text document (editor JSON), stored verbatim; empty is null. */
+  notes: jsonb("notes"),
+  /** Plain-text copy of `notes`, for search. */
+  notesText: text("notes_text").notNull().default(""),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  /** Soft delete: a removed vendor is hidden but kept, and can be restored. */
+  removedAt: ts("removed_at"),
+  removedBy: uuid("removed_by").references(() => users.id),
+});
+
+export const orderStatus = pgEnum("order_status", ["not_started", "submitted", "confirmed"]);
+
+/**
+ * A date by which something has to be ordered from a vendor (inventory).
+ * No prices. `statusAt` / `statusBy` say who set the current status and
+ * when; the database writes them, never the app.
+ */
+export const orderDeadlines = pgTable(
+  "order_deadlines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    vendorId: uuid("vendor_id")
+      .notNull()
+      .references(() => vendors.id),
+    /** "What is being ordered", one line. */
+    what: text("what").notNull(),
+    /** The day the order has to be placed by. */
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: orderStatus("status").notNull().default("not_started"),
+    statusAt: ts("status_at"),
+    statusBy: uuid("status_by").references(() => users.id),
+    businessTag: businessTag("business_tag"),
+    /** Rich text document (editor JSON), stored verbatim; empty is null. */
+    notes: jsonb("notes"),
+    /** Plain-text copy of `notes`, for search. */
+    notesText: text("notes_text").notNull().default(""),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    /** Soft delete: hidden but kept, and can be restored. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [
+    index("order_deadlines_due_idx").on(t.dueDate),
+    index("order_deadlines_vendor_idx").on(t.vendorId),
+  ],
+);

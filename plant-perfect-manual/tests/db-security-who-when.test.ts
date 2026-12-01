@@ -241,6 +241,49 @@ describe("database rules: who and when on a section", () => {
     expect(moved).toMatchObject({ updatedBy: casey.id, updatedAt: before.updatedAt });
   });
 
+  it("which list of records a section is the home of is out of the app's reach: not set on a new section, never changed afterwards", async () => {
+    const NOT_A_HOME = /A section that is being added is not the home of a list of records/;
+    const FIXED = /Which list of records a section is the home of cannot be changed/;
+    const home = await section("Vendor Contacts");
+    const plain = await section("Wages");
+    expect(home.recordsHome).toBe("vendors");
+    expect(plain.recordsHome).toBeNull();
+    // Make one list homeless first, so that nothing but the rule itself stands in the way below.
+    const timeline = await section("Opening Timeline");
+    await asSystem((db) => db.update(sections).set({ recordsHome: null }).where(eq(sections.id, timeline.id)));
+
+    expect(await refusal(add({ recordsHome: "timeline" }))).toMatch(NOT_A_HOME);
+    expect(await refusal(change(plain.id, { recordsHome: "timeline" }))).toMatch(FIXED);
+    expect(await refusal(change(timeline.id, { recordsHome: "timeline" }))).toMatch(FIXED);
+    expect(await refusal(change(home.id, { recordsHome: null }))).toMatch(FIXED);
+    expect(await refusal(change(home.id, { recordsHome: "timeline" }))).toMatch(FIXED);
+    expect(await refusal(change(home.id, { recordsHome: "timeline", title: "Renamed on the side" }, casey))).toMatch(FIXED);
+    expect(await section("Vendor Contacts")).toMatchObject({ recordsHome: "vendors" });
+    expect((await section("Wages")).recordsHome).toBeNull();
+
+    // Everything else about a home section can still change, and the mark stays with it.
+    const [renamed] = await change(home.id, { title: "Vendor Contacts!", recordsHome: "vendors" });
+    expect(renamed).toMatchObject({ title: "Vendor Contacts!", recordsHome: "vendors" });
+    await renameSection(casey, home.id, "Vendor Contacts");
+    await archiveSection(kale, home.id);
+    await restoreSection(kale, home.id);
+    expect(await section("Vendor Contacts")).toMatchObject({ recordsHome: "vendors", archivedAt: null });
+    // A section the app adds is simply nobody's home.
+    const [made] = await add();
+    expect(made.recordsHome).toBeNull();
+
+    // First-time setup and database steps have full access and are not bound,
+    // but even they cannot give one list two homes.
+    await asSystem((db) => db.update(sections).set({ recordsHome: "timeline" }).where(eq(sections.id, timeline.id)));
+    expect((await section("Opening Timeline")).recordsHome).toBe("timeline");
+    expect(await refusal(asSystem((db) => db.update(sections).set({ recordsHome: "timeline" }).where(eq(sections.id, plain.id))))).toMatch(
+      /23505[\s\S]*sections_records_home_unique/,
+    );
+    expect(await refusal(asSystem((db) => db.insert(sections).values({ title: "A second timeline", position: 70, recordsHome: "timeline" })))).toMatch(
+      /23505[\s\S]*sections_records_home_unique/,
+    );
+  });
+
   it("a section cannot be added, archived or marked as updated at a time in the past", async () => {
     const training = await section("Training");
     await withRealTimeOnly(async () => {

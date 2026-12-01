@@ -5,7 +5,9 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { type Db, sqlErrorText } from "@/db/client";
 import * as schema from "@/db/schema";
+import { SEED_SECTIONS } from "@/db/seed";
 import { approvalLine, listVersions, loadOfficial, saveOfficial } from "@/lib/official";
+import { addOrder, listOrders } from "@/lib/orders";
 import type { Actor } from "@/lib/permissions";
 import {
   type ProposalView,
@@ -21,9 +23,11 @@ import {
   loadTextChange,
   waitingText,
 } from "@/lib/proposals";
+import { homeSection, loadRecordsHomes } from "@/lib/records";
 import { docToText } from "@/lib/richtext";
-import { loadTree } from "@/lib/sections";
-import { addUser, removeUser } from "@/lib/users";
+import { archiveSection, flattenTree, loadTree, renameSection, restoreSection } from "@/lib/sections";
+import { addUser, listAssignable, removeUser } from "@/lib/users";
+import { NEW_VENDOR, addVendor, listVendors } from "@/lib/vendors";
 
 /**
  * Official text saved before proposals existed (Phases 1 and 2) must come
@@ -36,6 +40,11 @@ import { addUser, removeUser } from "@/lib/users";
  * starts from the hardened database (step 0009), with people and proposals
  * in every state, and applies the steps from the second review.
  *
+ * The fourth starts from the database as Phase 3 was approved (step 0011)
+ * and applies the first steps of Phase 4 (operations records): five of the
+ * starting sections become the "home" of a list of records, but only where
+ * a section can still be told to be the one first-time setup made.
+ *
  * All write their starting data with full database access, which the rule
  * against back-dating does not bind, so they need no `allow_set_time` switch.
  */
@@ -47,6 +56,8 @@ const LAST_OLD_STEP = "0004_capture_hardening";
 const LAST_PHASE_3_STEP = "0007_decisions_security";
 /** The last database step of the Phase 3 hardening. */
 const LAST_HARDENING_STEP = "0009_decisions_hardening_security";
+/** The last database step of Phase 3 as the owner approved it. */
+const LAST_PHASE_3_REVIEW_STEP = "0011_decisions_review_security";
 
 type Handle = {
   db: Db;
@@ -148,6 +159,13 @@ function rowsOf<T>(result: unknown): T[] {
 
 const doc = (text: string) =>
   JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+
+/** Which sections are the home of a list of records, as `[list, section title]`, in the order of the lists' names. */
+async function recordsHomes(db: Db): Promise<[string, string][]> {
+  return rowsOf<{ kind: string; title: string }>(
+    await db.execute(sql`select records_home::text as kind, title from sections where records_home is not null order by records_home::text, title`),
+  ).map((home) => [home.kind, home.title]);
+}
 
 describe("official text saved before proposals existed", () => {
   it("keeps its words, approvals and dates, and shows up as one-person decisions", async () => {
@@ -301,6 +319,9 @@ describe("official text saved before proposals existed", () => {
       db.execute(sql`insert into users (name, email, role_key) values ('KALE', 'kale.two@example.com', 'advisor')`),
     ).rejects.toThrow();
 
+    // None of this database's sections came from first-time setup, so none is the home of a list of records.
+    expect(await recordsHomes(db)).toEqual([]);
+
     // The note and its comment are still there, and comments still need a subject.
     const commentRows = await db.select().from(schema.comments);
     expect(commentRows).toHaveLength(1);
@@ -393,6 +414,9 @@ describe("proposals made before the hardening steps", () => {
       [2, "Approved by Casey, Nov 7, 2026"],
       [1, "Approved by Kale and Casey, Nov 3, 2026"],
     ]);
+
+    // The one section here was added by a person: it is not the home of a list of records.
+    expect(await recordsHomes(db)).toEqual([]);
 
     // The new rules hold for what was carried over. An endorsement given on
     // older wording than the proposal's is refused; one on its wording is taken.
@@ -600,6 +624,9 @@ describe("a hardened database that gets the steps from the second review", () =>
     expect(renames.at(-1)?.data).toEqual({ from: "Casey", to: "Casey (2)" });
     expect(renames[0].data).toEqual({ from: `Casey${ZERO_WIDTH_SPACE}`, to: "Casey" });
 
+    // Sections: all added by a person, so none is the home of a list of records.
+    expect(await recordsHomes(db)).toEqual([]);
+
     // Proposals: every one is still there, as it was.
     expect(await stored()).toEqual(before);
     expect((await db.select().from(schema.proposals)).map((p) => p.decidedTitle)).toEqual(Array(9).fill(null));
@@ -695,5 +722,184 @@ describe("a hardened database that gets the steps from the second review", () =>
     // What was decided before still cannot be changed.
     await expect(db.execute(sql`update proposals set title = 'Rewritten' where id = ${solo.id}`)).rejects.toThrow();
     await expect(db.execute(sql`update proposals set decided_title = 'Rewritten' where id = ${oldStructure}`)).rejects.toThrow();
+  });
+});
+
+describe("a database from before operations records that gets the first steps of Phase 4", () => {
+  /** The database as Phase 3 left it, with the starting sections as first-time setup made them (in nobody's name). */
+  async function approvedPhase3Database() {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_PHASE_3_REVIEW_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    const casey = await person("Casey", "casey@example.com", "owner");
+    const karen = await person("Karen", "karen@example.com", "advisor");
+    // (The seed of that time, written out: this database has no column for a home section yet.)
+    for (const [i, top] of SEED_SECTIONS.entries()) {
+      const parent = await one<{ id: string }>(sql`insert into sections (title, position) values (${top.title}, ${i + 1}) returning id`);
+      for (const [j, title] of top.children.entries()) {
+        await db.execute(sql`insert into sections (title, position, parent_id) values (${title}, ${j + 1}, ${parent.id})`);
+      }
+    }
+    const sectionId = async (title: string) => (await one<{ id: string }>(sql`select id from sections where title = ${title} and created_by is null`)).id;
+    return { handle, db, one, kale, casey, karen, sectionId };
+  }
+  const actor = async (db: Db, email: string): Promise<Actor> => {
+    const [row] = await db
+      .select({
+        id: schema.users.id,
+        name: schema.users.name,
+        email: schema.users.email,
+        roleKey: schema.users.roleKey,
+        roleName: schema.roles.name,
+        permissions: schema.roles.permissions,
+      })
+      .from(schema.users)
+      .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+      .where(eq(schema.users.email, email));
+    return row;
+  };
+
+  it("marks the starting sections that are still what first-time setup made, keeps everything else as it was, and the lists work", async () => {
+    const { handle, db, one, kale, casey, sectionId } = await approvedPhase3Database();
+
+    // What the owners did to their sections before the lists existed:
+    // renamed 7.1 Vendor Contacts,
+    const vendorContacts = await sectionId("Vendor Contacts");
+    await db.execute(sql`update sections set title = 'Suppliers', updated_by = ${kale}, updated_at = now() where id = ${vendorContacts}`);
+    // archived 7.2 Order Deadlines,
+    const orderDeadlines = await sectionId("Order Deadlines");
+    await db.execute(sql`update sections set archived_at = now(), archived_by = ${casey} where id = ${orderDeadlines}`);
+    // and added a second section called Quotes, by hand, next to the one from setup.
+    const finance = await sectionId("Finance");
+    const seededQuotes = await sectionId("Quotes");
+    const quotesByHand = (
+      await one<{ id: string }>(
+        sql`insert into sections (title, position, parent_id, created_by, updated_by) values ('Quotes', 4, ${finance}, ${kale}, ${kale}) returning id`,
+      )
+    ).id;
+    // The kinds of records such a database holds: official text with its approved proposal, an open proposal, a note.
+    const wages = await sectionId("Wages");
+    // (An approved proposal and its official version are saved in one step: the database insists.)
+    await db.transaction(async (tx) => {
+      const [{ id }] = rowsOf<{ id: string }>(
+        await tx.execute(sql`
+          insert into proposals (type, title, section_id, proposed_official, proposed_official_text, proposed_by, status, decided_at, decided_by, decided_alone, direct, created_at)
+          values ('decision', 'Edited directly', ${wages}, ${doc("$15.00/hr")}::jsonb, '$15.00/hr', ${kale}, 'approved', now() - interval '3 days', ${kale}, true, true, now() - interval '3 days')
+          returning id`),
+      );
+      await tx.execute(sql`insert into approvals (proposal_id, user_id, revision, created_at) values (${id}, ${kale}, 1, now() - interval '3 days')`);
+      await tx.execute(sql`
+        insert into official_versions (section_id, version, content, content_text, created_by, created_at, proposal_id)
+        values (${wages}, 1, ${doc("$15.00/hr")}::jsonb, '$15.00/hr', ${kale}, now() - interval '3 days', ${id})`);
+    });
+    const open = (
+      await one<{ id: string }>(sql`
+        insert into proposals (type, title, section_id, structure_change, proposed_by)
+        values ('structure', 'Archive 8.2 Quotes', ${seededQuotes}, '{"action":"archive"}'::jsonb, ${casey}) returning id`)
+    ).id;
+    await db.execute(sql`insert into approvals (proposal_id, user_id, revision) values (${open}, ${casey}, 1)`);
+    await db.execute(sql`insert into daily_logs (log_date, created_by) values ('2026-11-20', ${kale})`);
+    await db.execute(sql`
+      insert into notes (body, body_text, log_date, created_by, updated_by, created_at)
+      values (${doc("Ask Red River Roasters about cups")}::jsonb, 'Ask Red River Roasters about cups', '2026-11-20', ${kale}, ${kale}, '2026-11-20T18:00:00Z')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'section.renamed', 'section', 'Renamed section "Vendor Contacts" to "Suppliers"')`);
+
+    const everything = async () => ({
+      proposals: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(p) as row from proposals p order by p.id`)).map((r) => r.row),
+      log: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(a) as row from activity_log a order by a.id`)).map((r) => r.row),
+      sections: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(s) - 'records_home' as row from sections s order by s.id`)).map((r) => r.row),
+      owner: rowsOf<{ permissions: string[] }>(await db.execute(sql`select permissions from roles where key = 'owner'`))[0].permissions,
+    });
+    const before = await everything();
+    expect(before.owner).not.toContain("manage_records");
+
+    // Now the first steps of Phase 4.
+    await handle.migrate(REAL_FOLDER);
+
+    // Which lists got a home: not the renamed one; the archived one still does
+    // (it shows its list again if it is restored); and where two sections
+    // are called Quotes, the one first-time setup made.
+    expect(await recordsHomes(db)).toEqual([
+      ["orders", "Order Deadlines"],
+      ["payments", "Payments Log"],
+      ["quotes", "Quotes"],
+      ["timeline", "Opening Timeline"],
+    ]);
+    const homes = await loadRecordsHomes(db);
+    expect(homes.byKind.get("quotes")).toBe(seededQuotes);
+    expect(homes.bySection.has(quotesByHand)).toBe(false);
+    expect(homes.bySection.has(vendorContacts)).toBe(false);
+    expect(homes.byKind.get("orders")).toBe(orderDeadlines);
+
+    // Nothing else changed: no proposal, no line in the activity log, no section's name, place or dates.
+    const after = await everything();
+    expect(after.proposals).toEqual(before.proposals);
+    expect(after.log).toEqual(before.log);
+    expect(after.sections).toEqual(before.sections);
+    // Owners may now manage records (once); Advisors may not.
+    expect(after.owner).toEqual([...before.owner, "manage_records"]);
+    expect(rowsOf<{ permissions: string[] }>(await db.execute(sql`select permissions from roles where key = 'advisor'`))[0].permissions).not.toContain("manage_records");
+    expect(await db.select().from(schema.vendors)).toEqual([]);
+    expect(await db.select().from(schema.orderDeadlines)).toEqual([]);
+
+    // And people carry on using the app on this database.
+    useAsTheAppDatabase(handle);
+    const [kaleNow, caseyNow, karenNow] = [await actor(db, "kale@example.com"), await actor(db, "casey@example.com"), await actor(db, "karen@example.com")];
+    expect((await listAssignable(db)).map((who) => who.name)).toEqual(["Kale", "Casey"]);
+    const blank = { name: "", phone: "", email: "", handles: "", businessTag: "", lastContacted: "" };
+    const vendor = await addVendor(kaleNow, { ...blank, company: "Red River Roasters" });
+    await addOrder(caseyNow, { vendorId: vendor.id, what: "Coffee cups, 12 oz", dueDate: "2026-12-03", businessTag: "coffee_shop" });
+    await addOrder(caseyNow, { vendorId: NEW_VENDOR, newVendor: "Dakota Seed Co.", what: "Vegetable seed", dueDate: "2027-01-15", businessTag: "" });
+    await expect(addVendor(karenNow, { ...blank, company: "Sneaky Supplies" })).rejects.toThrow("You don't have permission to do that.");
+    expect((await listVendors(db)).rows.map((v) => v.label)).toEqual(["Dakota Seed Co.", "Red River Roasters"]);
+    expect((await listOrders(db, "2026-11-30")).rows.map((order) => [order.what, order.vendor.label])).toEqual([
+      ["Coffee cups, 12 oz", "Red River Roasters"],
+      ["Vegetable seed", "Dakota Seed Co."],
+    ]);
+    // A home section keeps its list through a rename; the archived one is the
+    // home again, with a link, once it is restored.
+    const payments = homes.byKind.get("payments")!;
+    await renameSection(kaleNow, payments, "Payments");
+    expect(homeSection(await loadRecordsHomes(db), await loadTree(db), "payments")).toMatchObject({ id: payments, title: "Payments" });
+    expect(homeSection(homes, await loadTree(db), "orders")).toBeNull();
+    await restoreSection(caseyNow, orderDeadlines);
+    expect(homeSection(homes, await loadTree(db), "orders")).toMatchObject({ id: orderDeadlines, number: "7.2" });
+    await archiveSection(caseyNow, orderDeadlines);
+    // The list that got no home stays without one: the app cannot hand it out.
+    expect(homeSection(homes, await loadTree(db), "vendors")).toBeNull();
+    expect(flattenTree(await loadTree(db)).filter((node) => node.title === "Quotes")).toHaveLength(2);
+  });
+
+  it("gives a list no home where its starting section can no longer be told apart, and never fails", async () => {
+    const { handle, db, one, kale, sectionId } = await approvedPhase3Database();
+
+    // The section above Quotes and Payments Log was renamed.
+    await db.execute(sql`update sections set title = 'Money' where id = ${await sectionId("Finance")}`);
+    // Order Deadlines was moved under another section.
+    await db.execute(sql`update sections set parent_id = ${await sectionId("Marketing and Events")}, position = 1 where id = ${await sectionId("Order Deadlines")}`);
+    // The starting sections were set up twice on this database: two called Opening Timeline, both in nobody's name.
+    await db.execute(sql`insert into sections (title, position) values ('Opening Timeline', 11)`);
+    // Vendor Contacts was renamed, and a person later added a new section under the old name in the same place.
+    const purchasing = await sectionId("Vendors and Purchasing");
+    await db.execute(sql`update sections set title = 'Old vendor list' where id = ${await sectionId("Vendor Contacts")}`);
+    await one(sql`insert into sections (title, position, parent_id, created_by, updated_by) values ('Vendor Contacts', 3, ${purchasing}, ${kale}, ${kale}) returning id`);
+
+    await handle.migrate(REAL_FOLDER);
+
+    expect(await recordsHomes(db)).toEqual([]);
+    const homes = await loadRecordsHomes(db);
+    expect([homes.byKind.size, homes.bySection.size]).toEqual([0, 0]);
+    expect(homeSection(homes, await loadTree(db), "timeline")).toBeNull();
+    expect(await db.select().from(schema.activityLog)).toEqual([]);
+    // The lists themselves work all the same (they are reached from Today).
+    useAsTheAppDatabase(handle);
+    const kaleNow = await actor(db, "kale@example.com");
+    await addOrder(kaleNow, { vendorId: NEW_VENDOR, newVendor: "Red River Roasters", what: "Syrups", dueDate: "2026-12-01", businessTag: "" });
+    expect((await listOrders(db, "2026-11-30")).rows.map((order) => order.what)).toEqual(["Syrups"]);
   });
 });

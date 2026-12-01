@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   commentDraftKey,
   newNoteDraftKey,
+  newOrderNotesDraftKey,
   newProposalDraftKey,
+  newVendorNotesDraftKey,
   noteDraftKey,
   officialDraftKey,
+  orderNotesDraftKey,
   proposalCommentDraftKey,
   proposalDraftKey,
+  vendorNotesDraftKey,
 } from "@/lib/drafts";
 
 /**
@@ -20,7 +24,7 @@ const KALE = "11111111-1111-4111-8111-111111111111";
 const CASEY = "22222222-2222-4222-8222-222222222222";
 const THING = "33333333-3333-4333-8333-333333333333";
 
-/** Every kind of copy the app keeps, for one person and one section, note or proposal. */
+/** Every kind of copy the app keeps, for one person and one section, note, proposal or record. */
 const keysFor = (owner: string, thing: string) => [
   officialDraftKey(owner, thing),
   newNoteDraftKey(owner),
@@ -29,6 +33,10 @@ const keysFor = (owner: string, thing: string) => [
   newProposalDraftKey(owner, thing),
   proposalDraftKey(owner, thing),
   proposalCommentDraftKey(owner, thing),
+  newVendorNotesDraftKey(owner),
+  vendorNotesDraftKey(owner, thing),
+  newOrderNotesDraftKey(owner),
+  orderNotesDraftKey(owner, thing),
 ];
 
 /** The keys used before a copy knew whose it was. Copies under them are no longer offered to anyone. */
@@ -56,8 +64,8 @@ describe("where unsaved text is kept on a device", () => {
     expect(kale.filter((key) => casey.includes(key))).toEqual([]);
   });
 
-  it("one person's seven kinds of copy are kept apart, and are the same every time", () => {
-    expect(new Set(keysFor(KALE, THING)).size).toBe(7);
+  it("one person's eleven kinds of copy are kept apart, and are the same every time", () => {
+    expect(new Set(keysFor(KALE, THING)).size).toBe(11);
     expect(keysFor(KALE, THING)).toEqual(keysFor(KALE, THING));
     expect(keysFor(KALE, THING)).toEqual([
       `ppf:draft:${KALE}:official:${THING}`,
@@ -67,6 +75,10 @@ describe("where unsaved text is kept on a device", () => {
       `ppf:draft:${KALE}:proposal:new:${THING}`,
       `ppf:draft:${KALE}:proposal:${THING}`,
       `ppf:draft:${KALE}:comment:proposal:${THING}`,
+      `ppf:draft:${KALE}:vendor:new`,
+      `ppf:draft:${KALE}:vendor:${THING}`,
+      `ppf:draft:${KALE}:order:new`,
+      `ppf:draft:${KALE}:order:${THING}`,
     ]);
   });
 

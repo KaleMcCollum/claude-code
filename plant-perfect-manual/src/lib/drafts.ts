@@ -69,6 +69,30 @@ export function proposalCommentDraftKey(owner: string, proposalId: string): stri
   return draftKey(owner, `comment:proposal:${proposalId}`);
 }
 
+// Operations records (Phase 4). The long text of a record's form (a
+// vendor's notes, an order deadline's notes) is kept like any other typed
+// text; the one-line boxes of the form are not.
+
+/** The notes of a vendor that is being added, not saved yet. */
+export function newVendorNotesDraftKey(owner: string): string {
+  return draftKey(owner, "vendor:new");
+}
+
+/** Unsaved changes to a vendor's notes. */
+export function vendorNotesDraftKey(owner: string, vendorId: string): string {
+  return draftKey(owner, `vendor:${vendorId}`);
+}
+
+/** The notes of an order deadline that is being added, not saved yet. */
+export function newOrderNotesDraftKey(owner: string): string {
+  return draftKey(owner, "order:new");
+}
+
+/** Unsaved changes to an order deadline's notes. */
+export function orderNotesDraftKey(owner: string, orderId: string): string {
+  return draftKey(owner, `order:${orderId}`);
+}
+
 export function readDraft(key: string): Draft | null {
   try {
     const raw = window.localStorage.getItem(key);

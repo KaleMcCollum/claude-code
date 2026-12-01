@@ -60,6 +60,24 @@ export async function loadUserNames(q: Queryable): Promise<Map<string, string>> 
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
+/**
+ * The people a to-do or a timeline milestone can be given to ("Assigned
+ * to"): everyone who may manage records and has not been removed, in the
+ * order they were added (people added in the same moment, such as the two
+ * starting Owners, by name). Someone who was assigned something and was later
+ * removed, or made an Advisor, keeps it; they are just no longer offered
+ * here for a new pick (their name still comes from `loadUserNames`).
+ */
+export async function listAssignable(q: Queryable): Promise<{ id: string; name: string }[]> {
+  const rows = await q
+    .select({ id: users.id, name: users.name, permissions: roles.permissions })
+    .from(users)
+    .innerJoin(roles, eq(roles.key, users.roleKey))
+    .where(isNull(users.removedAt))
+    .orderBy(asc(users.createdAt), asc(users.name));
+  return rows.filter((row) => row.permissions.includes("manage_records")).map(({ id, name }) => ({ id, name }));
+}
+
 async function requireRole(tx: Tx, roleKey: string) {
   const [role] = await tx.select().from(roles).where(eq(roles.key, roleKey));
   if (!role) throw new AppError("Choose a role from the list.");

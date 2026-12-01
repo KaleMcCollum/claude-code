@@ -13,6 +13,8 @@ export const PERMISSIONS = [
   "structure",
   "manage_users",
   "settings",
+  /** Add, change, remove and restore operations records, and upload files (Phase 4). */
+  "manage_records",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

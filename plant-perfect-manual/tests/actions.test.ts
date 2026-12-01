@@ -15,7 +15,7 @@ import { actorFor, withRealTimeOnly, withTestDatabase } from "./helpers/db";
  */
 const signedIn: { actor: Actor | null } = { actor: null };
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {}, refresh: () => {} }));
 vi.mock("@/lib/auth/session", () => ({ getCurrentUser: async () => signedIn.actor }));
 
 const { CLOCK_IS_OFF, runAction } = await import("@/lib/actions");

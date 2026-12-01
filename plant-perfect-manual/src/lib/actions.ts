@@ -1,5 +1,5 @@
 import "server-only";
-import { revalidatePath } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { sqlState } from "@/db/client";
 import { getCurrentUser } from "./auth/session";
 import { type Actor, AppError } from "./permissions";
@@ -43,7 +43,8 @@ export type ActionResult<T = never> =
  * `afterRefusal` runs when the change did not go through, for whatever
  * reason, while the person is still signed in. The proposal form uses it to
  * have its page drawn again in place (see `redrawFormPage` in the proposal
- * actions). Whatever goes wrong inside it is ignored: the person still gets
+ * actions), and so do the forms of operations records (`redrawFormPage`
+ * below). Whatever goes wrong inside it is ignored: the person still gets
  * the reason the change was refused.
  */
 export async function runAction<T = never>(
@@ -76,4 +77,30 @@ export async function runAction<T = never>(
     if (sqlState(error) === NOT_THE_CURRENT_TIME) return refused(CLOCK_IS_OFF);
     return refused("Something went wrong and nothing was saved. Please try again.");
   }
+}
+
+/**
+ * For the forms of operations records (Phase 4), which hold several typed
+ * fields in the open page: makes the `afterRefusal` that has the form's
+ * page drawn again in place when a press of the form was refused. The
+ * answer to the form and the redrawn page travel back together. The form
+ * itself is not rebuilt, so everything typed in it stays; the page hands it
+ * what is true now (for an edit form, the time the record was last
+ * changed, so that the next press of Save goes through; the lists to pick
+ * from as they are now).
+ *
+ * `stillShown` answers whether the page would still show this form to this
+ * person: for an edit page, they may manage records and the record exists
+ * and has not been removed. Where it would not, drawing the page again
+ * would send them elsewhere and take the form away with what they typed,
+ * so the page is left as it is, with the refusal on it.
+ *
+ * (`refresh()` only works while a Server Action is running, which is where
+ * `runAction` calls this. The proposal form has its own copy of this
+ * function in its action file; that one stays where it is.)
+ */
+export function redrawFormPage(stillShown: (actor: Actor) => Promise<boolean>) {
+  return async (actor: Actor): Promise<void> => {
+    if (await stillShown(actor)) refresh();
+  };
 }
