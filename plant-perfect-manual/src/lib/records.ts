@@ -1,5 +1,5 @@
 import { eq, isNotNull } from "drizzle-orm";
-import type { Queryable, Tx } from "@/db/client";
+import { type Queryable, type Tx, sqlState } from "@/db/client";
 import { sections, users } from "@/db/schema";
 import { type Actor, AppError, can } from "./permissions";
 import type { RecordsKind } from "./record-fields";
@@ -155,6 +155,19 @@ export function changedByYouWhileEditing(thing: Thing): string {
  */
 export function requireChanged(rows: unknown[]): void {
   if (rows.length === 0) throw new AppError(NO_PERMISSION);
+}
+
+/**
+ * For an INSERT of a record: the database refuses a new row from someone
+ * who may not manage records (their role changed a moment ago, after this
+ * request had read it). Unlike a refused change, which is silent, that
+ * refusal arrives as an error; this puts it into the same words. Use as
+ * `.catch(notAllowedByDatabase)` on the insert. (Once the database has
+ * refused a row, nothing more can be read in that transaction.)
+ */
+export function notAllowedByDatabase(error: unknown): never {
+  if (sqlState(error) === "42501") throw new AppError(NO_PERMISSION);
+  throw error;
 }
 
 // ------------------------------------------------------------ one-line names
@@ -399,4 +412,18 @@ export function historyLine(history: RecordHistory): string {
   const added = `Added${by(history.addedByName)}, ${formatDate(history.addedAt)}`;
   if (!history.changedAt) return added;
   return `${added} · Last changed${by(history.changedByName)}, ${formatDate(history.changedAt)}`;
+}
+
+/**
+ * "Status set by Casey, Nov 10, 2026": who set the status a record has now
+ * and when, for the same quiet line. Nothing (null) while the status is
+ * still the one the record was added with: the line already says who
+ * added it. (The database writes these two; see `records_who_and_when`.)
+ */
+export function statusSetLine(
+  record: { statusAt: Date | null; statusByName: string | null },
+  history: RecordHistory,
+): string | null {
+  if (!record.statusAt || record.statusAt.getTime() === history.addedAt.getTime()) return null;
+  return `Status set${record.statusByName ? ` by ${record.statusByName}` : ""}, ${formatDate(record.statusAt)}`;
 }

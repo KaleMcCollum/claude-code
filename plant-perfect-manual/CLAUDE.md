@@ -27,10 +27,20 @@ secrets here.
 1. Text a person writes is stored and shown exactly as typed. Never rewrite,
    trim, reorder or "clean up" it. AI rewrites are suggestions only.
    This covers everything written in a text box: notes, comments, official
-   text, a proposal's "Why", the reason for declining. The one stated
-   exception is one-line names: a proposal's title, a section's name and a
-   person's name are trimmed and single-spaced (so two names can never
-   differ only by spaces nobody can see), and never reworded.
+   text, a proposal's "Why", the reason for declining, and the long text of
+   an operations record (a to-do's description; the notes of an order
+   deadline, a quote and a vendor). The one stated exception is one-line
+   names: a proposal's title, a section's name and a person's name are
+   trimmed and single-spaced (so two names can never differ only by spaces
+   nobody can see), and never reworded. In the operations records (Phase 4)
+   the one-line names are: a to-do's title, a quote's project, an order
+   deadline's "what is being ordered", a vendor's name, company and "what
+   they handle", a milestone's name, a document's name, and a payment's
+   typed "paid to" and "purpose" (all through `cleanLine` in
+   `src/lib/records.ts`). A vendor's phone and email are kept as typed
+   apart from spaces at the ends (`cleanAsTyped`). Amounts, dates, statuses
+   and picks from a list are values, not words: an amount is shown one way
+   ("$4,200.50") whatever way it was typed (`src/lib/money.ts`).
 2. Official and Discussion are separate, in the data and on screen.
 3. Nothing becomes official without a recorded approval (who, when).
 4. The AI never changes structure or official text directly. It proposes;
@@ -211,6 +221,130 @@ How the rules layer uses this (`src/lib/proposals.ts`, `src/lib/official.ts`):
   words (`noLongerPossible`), not in the words of the proposing form
   (`moveProblem`). Both read the same check, `moveProblemKind`.
 
+## What the database guarantees for records (Phase 4)
+
+Operations records are the lists of Phase 4: vendors and order deadlines
+so far (`drizzle/0012` and `0013`); quotes, payments, to-dos, milestones
+and documents follow, each slice with its own pair of steps. These hold
+whatever the app code does, for the app's limited role:
+
+- Anyone who can read may read a record. Adding and changing need the
+  permission `manage_records` (Owners). Nothing can be deleted.
+- A record is added in your own name, at the real time, and not already
+  removed (the table's insert policy and `<table>_recent_time`). Who added
+  it and when are not among the columns the app may change, so they never
+  do.
+- "Last changed by / at" are stamped by the database on every change,
+  whatever is sent (`records_who_and_when`, one function for every kind of
+  record; each table attaches it with the words its refusals use).
+- A record is removed in your own name, at the real time
+  (`<table>_recent_removed_time`); restoring clears who removed it. For
+  everyone, full access included, removed means both when and who
+  (`<table>_removed_when_and_who`).
+- Where a record has a status, `status_at` and `status_by` are written by
+  that same trigger and never by the app: on a new record they are who
+  added it and when; on a change of status, the acting person and now;
+  otherwise they stay as they were. They are left out of the columns the
+  app may update. So the time of a status change is always the database's
+  own "now": a test that needs one in the past writes it with full access.
+- A one-line name holds no tab, line break or other control character and
+  is never an empty text (`public.one_line(text)`; an optional one that is
+  left empty is stored as nothing, null). `cleanLine` turns exactly those
+  characters into a space, and `tests/records.test.ts` checks that the two
+  lists agree. Stored long text is a document, or nothing.
+- A vendor has a name or a company. An order deadline points at a real
+  vendor and says what is ordered.
+- Which list a section is the home of (`sections.records_home`, at most
+  one section per list) is out of the app's reach: a section the app adds
+  is nobody's home, and the mark never changes (`sections_who_and_when`).
+  First-time setup sets it on the five starting sections; step `0013` set
+  it once on databases that already had them. Nothing in `src/` ever finds
+  a section by its name.
+
+A new table of records copies `0013`: row level security, the three
+policies, a column list for UPDATE (never the whole table, never `id`,
+`created_*`, `status_at`, `status_by`), the checks, and the three triggers
+`<table>_recent_time`, `<table>_recent_removed_time` and
+`<table>_who_and_when` (their names decide the order they run in: the two
+that check a time that was sent sort before the one that stamps). Then the
+two real-time triggers go into the pinned list in
+`tests/db-security-times.test.ts`, the table gets its cases in
+`tests/db-security-records.test.ts`, and the slice gets a case in
+`tests/carryover.test.ts` that starts from the last step of the slice
+before.
+
+## How the rules for records are built (Phase 4)
+
+- `src/lib/records.ts` holds what every kind shares: `cleanLine`,
+  `cleanAsTyped`, `parseDay`, `readLongText`, `requireChanged`, the guard
+  for two people editing one record (`parseSeen`, `requireNotChangedSince`),
+  the quiet history line (`recordHistory`, `historyLine`), the shared
+  refusal sentences, the list cap (`LIST_SHOWN`, `cutList`) and the home
+  sections (`loadRecordsHomes`, `homeSection`). Do not copy any of it into
+  a kind's own file. `src/lib/record-fields.ts` holds the lengths, the
+  lists' names and addresses and each kind's field labels and status
+  words; it touches no database, so a form in the browser imports from it
+  (never from `records.ts` or a kind's file, which would pull the database
+  into the browser's code). A refusal names a field by its label there, so
+  a form labels its boxes with the same words.
+- Each kind has one file (`vendors.ts`, `orders.ts`): a view type with
+  real dates; `add…`, `edit…`, `remove…`, `restore…`, the status setter
+  where there is a status; list readers that take `q` and stop at
+  `LIST_SHOWN` (`{ rows, more }`); `listRemoved…`; `load…` for the record's
+  page. Readers hand back the names of what a record points at, ready to
+  show: a removed vendor's label ends in "(removed)". Screens never work
+  that out. What a home section's page shows of its list comes from
+  `loadHomeBlock` (`src/lib/home-blocks.ts`); each slice adds its lists
+  there.
+- Every change: `assertCan(actor, "manage_records")`, read and check the
+  whole form before any transaction, one `asUser`, a quiet return when
+  nothing would change, the write with `.returning()` and `requireChanged`
+  (a change the database does not allow is silent), `logActivity` on the
+  same transaction. An INSERT the database refuses arrives as an error:
+  `.catch(notAllowedByDatabase)` puts it into the permission sentence.
+- Two people editing one record: the edit page hands its form `seen`, the
+  record's `updatedAt.toISOString()`; the form reads that prop at the
+  moment of sending. `edit…` locks the row and compares the two times as
+  numbers in TypeScript, never in the query (the database keeps a
+  millionth of a second, a page a thousandth). A save that would change
+  nothing is accepted before that check, so a second press that arrives
+  late is not answered with "someone changed this". Setting a status from
+  a list has no such check: the last press wins.
+- The forms never lose what was typed. No sentence an add or edit form can
+  be answered with says "reload" (`tests/record-forms.test.ts` walks every
+  refusal; a new one gets a case there). A refused press has the form's
+  page drawn again in place: every add and edit action hands `runAction`
+  an `afterRefusal` made by `redrawFormPage(stillShown)` in
+  `src/lib/actions.ts`, where `stillShown` asks what the page asks
+  (`canEditRecord` for an edit page). Where the page would no longer show
+  the form (the record was removed meanwhile), it is left as it is.
+  Buttons on a list or on a record's own page hold nothing typed and may
+  say "Reload the page".
+- A pick that has not changed is always kept. A record whose vendor has
+  been removed keeps the link; its edit form shows that vendor as the
+  current choice and saving leaves it. The rules check a pick against what
+  is on offer only when it differs from what is stored (`vendorForRecord`;
+  the same will hold for a section, a quote and "Assigned to", for which
+  `listAssignable` in `src/lib/users.ts` is the list on offer).
+- "New vendor" in another record's form: the picker sends `NEW_VENDOR` in
+  place of an id, with what was typed in "Company or name".
+  `vendorForRecord` then adds the vendor inside the record's own
+  transaction, so both are saved or neither.
+- Dates a person types (order by, last contacted) are calendar days in
+  `date` columns, past or future, read with `parseDay`; they are outside
+  the "real time" rule. What is overdue is worked out against the US
+  Central day the caller passes in (`centralDateKey()`), never stored.
+- Money is whole cents in a `bigint` (`drizzle` column mode `"bigint"`),
+  read with `parseMoney` and shown with `formatMoney`. A bigint never
+  leaves the rules: in the activity log's `data` and in anything handed to
+  a piece in the browser it travels as `String(cents)` or as the formatted
+  text. The project's TypeScript target has no `123n` literals: write
+  `BigInt(123)`.
+- Activity lines are plain sentences (`Added the vendor "Prairie Sign
+  Works"`, `Set the order "Spring annuals" to Submitted`); `data` carries
+  what changed from what to what. One-line names may appear in them; long
+  text never does (`notes: { changed: true }`).
+
 ## The proposal form never loses what was typed
 
 The form for a new proposal and the edit page (`ProposalForm`) hold the
@@ -330,6 +464,11 @@ section archived or marked as updated, a note sorted or removed
 code `PPF02`, which `runAction` turns into a message about the clock of the
 computer that runs the app.
 
+Operations records (Phase 4) are under the same rule for when they were
+added and removed. The dates a person types on them (due, order by,
+received, last contacted and the like) are not times something happened:
+they are plain calendar days and may be past or future.
+
 The `now` options on the rules exist for tests. A test or a test seed that
 needs a time in the past needs the `allow_set_time` switch: a row in
 `system_flags`, which only code with full database access can see or set.
@@ -343,8 +482,10 @@ before the app starts. Nothing in `src/` sets it, and nothing ever should.
 1. Add it to `src/db/schema.ts` with `created_at`, `created_by`, `updated_at`,
    `updated_by` where it makes sense, then run `npm run db:generate`.
 2. In a migration, turn on row level security for it, add policies, and grant
-   `ppf_app` only what is needed. Never grant DELETE. Follow
-   `drizzle/0001_security.sql`.
+   `ppf_app` only what is needed. Never grant DELETE. The standard to copy
+   is `drizzle/0013_records_security.sql` (see "What the database
+   guarantees for records" above), not `0001`, which later steps had to
+   tighten.
 3. `tests/db-security.test.ts` fails if a table has no row level security or
    if `ppf_app` can delete from it.
 
@@ -414,7 +555,12 @@ then what the screens' actions decide) and `.data/probes/r7/` (the fourth):
 `list.sh`
 has one line per rule, `all.sh` runs them all, and
 from `r5a` on `syntax.ts` first checks that a change has not simply broken
-the file, which would look like "noticed" for the wrong reason. Where two layers refuse the same thing with the same words (the app
+the file, which would look like "noticed" for the wrong reason. Phase 4
+keeps one folder per slice, `.data/probes/p4-1/` for the first (the
+permission, home sections, vendors, order deadlines): `probes.py` has one
+entry per rule (the exact text, and what replaces it), `run.py` runs them
+(`run.py D4` only those whose label matches), `syntax.py` is the check
+that nothing was merely broken. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
 outside: test each on its own where you can (as
 `tests/database-refusals.test.ts` does) and say so in your report where you

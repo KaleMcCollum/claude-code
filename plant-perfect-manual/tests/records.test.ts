@@ -31,6 +31,7 @@ import {
   removedWhileEditing,
   requireChanged,
   sameLongText,
+  statusSetLine,
 } from "@/lib/records";
 import type { RichDoc } from "@/lib/richtext";
 import { archiveSection, createSection, flattenTree, loadTree, moveSectionTo, renameSection, restoreSection } from "@/lib/sections";
@@ -144,6 +145,11 @@ describe("a phone number or an email address", () => {
       }
     }
     expect(refused(() => cleanAsTyped("7".repeat(201), PHONE))).toBe('"Phone" can be up to 200 characters. This is 201.');
+    expect(cleanAsTyped(` ${"7".repeat(200)} `, PHONE)).toHaveLength(200);
+    const halfAnEmoji = String.fromCodePoint(0x1f331).slice(0, 1);
+    expect(refused(() => cleanAsTyped(`701-555-0100 ${halfAnEmoji}`, PHONE))).toBe(
+      '"Phone" has a character in it that can\'t be saved (it may have come from a paste, or half of an emoji). Type that part again.',
+    );
     expect(refused(() => cleanAsTyped(7015550100, PHONE))).toBe(FORM_UNREADABLE);
   });
 });
@@ -260,6 +266,14 @@ describe("the quiet history line of a record", () => {
     const later = recordHistory({ createdAt: added, createdByName: "Kale", updatedAt: changed, updatedByName: "Casey" });
     expect(later).toEqual({ addedAt: added, addedByName: "Kale", changedAt: changed, changedByName: "Casey" });
     expect(historyLine(later)).toBe(`Added by Kale, Nov 3, 2026 ${String.fromCodePoint(0xb7)} Last changed by Casey, Nov 10, 2026`);
+  });
+
+  it("a record with a status also says who set the status it has now, once that is no longer the one it was added with", () => {
+    const history = recordHistory({ createdAt: added, createdByName: "Kale", updatedAt: changed, updatedByName: "Casey" });
+    expect(statusSetLine({ statusAt: added, statusByName: "Kale" }, history)).toBeNull();
+    expect(statusSetLine({ statusAt: null, statusByName: null }, history)).toBeNull();
+    expect(statusSetLine({ statusAt: changed, statusByName: "Casey" }, history)).toBe("Status set by Casey, Nov 10, 2026");
+    expect(statusSetLine({ statusAt: changed, statusByName: null }, history)).toBe("Status set, Nov 10, 2026");
   });
 
   it("leaves out a name it does not have", () => {

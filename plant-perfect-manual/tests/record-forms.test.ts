@@ -252,6 +252,10 @@ describe("the order deadline form", () => {
     const nothing = await press(() => addOrderAction(orderForm("", { what: "Syrups" })));
     expect(nothing.result).toEqual({ ok: false, error: 'Choose a vendor, or choose "New vendor" and type its name.' });
     expect(nothing.redrawn).toBe(true);
+    for (const notAForm of ["not a form", null, ["a", "list"], 7]) {
+      expect((await press(() => addOrderAction(notAForm))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+      expect((await press(async () => editOrderAction(id, notAForm, await orderSeen(id)))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+    }
     await restoreVendor(casey, closing);
   });
 
@@ -401,8 +405,9 @@ describe("no refusal of a record form asks for a reload", () => {
       signedIn.actor = casey;
       expect((await press(async () => editVendorAction(vendorId, vendorForm({ company: "Changed Co." }), await vendorSeen(vendorId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
       expect((await press(async () => editOrderAction(orderId, orderForm(vendorId, { what: "Changed" }), await orderSeen(orderId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
-      expect((await press(() => addVendorAction(vendorForm({ company: "Changed Co." })))).result.ok).toBe(false);
-      expect((await press(() => addOrderAction(orderForm(vendorId)))).result.ok).toBe(false);
+      expect((await press(() => addVendorAction(vendorForm({ company: "Changed Co." })))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addOrderAction(orderForm(vendorId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addOrderAction(orderForm("new", { newVendor: "Changed Co." })))).result).toEqual({ ok: false, error: NO_PERMISSION });
     } finally {
       await changeUserRole(kale, casey.id, "owner");
       signedIn.actor = kale;

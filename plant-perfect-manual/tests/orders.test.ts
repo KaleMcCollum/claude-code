@@ -22,6 +22,7 @@ import {
 import type { Actor } from "@/lib/permissions";
 import { FORM_UNREADABLE, HOME_BLOCK_SHOWN, overdueWords } from "@/lib/records";
 import type { RichDoc } from "@/lib/richtext";
+import { changeUserRole } from "@/lib/users";
 import { NEW_VENDOR, addVendor, listVendorChoices, loadVendor, removeVendor, restoreVendor } from "@/lib/vendors";
 import { actorFor, insertUser, withTestDatabase } from "./helpers/db";
 
@@ -165,6 +166,45 @@ describe("adding an order deadline", () => {
     expect((await asSystem((db) => db.select().from(orderDeadlines))).length).toBe(before);
     expect(await vendorNames()).not.toContain("Sneaky Supplies");
   });
+
+  it("the app asks for the permission itself, before the database is asked", async () => {
+    // Someone the database would let through (an Owner there), whose sign-in does not carry the
+    // permission: the rules refuse on their own, so neither check is hidden behind the other.
+    const withoutIt = { ...kale, permissions: kale.permissions.filter((permission) => permission !== "manage_records") };
+    const { id } = await addOrder(kale, form({ what: "Checked twice", dueDate: "2027-06-01" }));
+    const DENIED = "You don't have permission to do that.";
+    await expect(addOrder(withoutIt, form({ what: "Sneaky order" }))).rejects.toThrow(DENIED);
+    await expect(editOrder(withoutIt, id, form({ what: "Sneaky order", dueDate: "2027-06-01" }), await seenOf(id))).rejects.toThrow(DENIED);
+    await expect(setOrderStatus(withoutIt, id, "confirmed")).rejects.toThrow(DENIED);
+    await expect(removeOrder(withoutIt, id)).rejects.toThrow(DENIED);
+    expect(await view(id)).toMatchObject({ what: "Checked twice", status: "not_started", removedAt: null });
+    await removeOrder(kale, id);
+    await expect(restoreOrder(withoutIt, id)).rejects.toThrow(DENIED);
+    expect((await view(id)).removedAt).not.toBeNull();
+    expect(await asSystem((db) => db.select().from(orderDeadlines).where(eq(orderDeadlines.what, "Sneaky order")))).toEqual([]);
+  });
+
+  it("the database has the last word: someone who was an Owner a moment ago changes nothing, and nothing is logged", async () => {
+    const { id } = await addOrder(kale, form({ what: "Last word", dueDate: "2027-06-02" }));
+    const DENIED = "You don't have permission to do that.";
+    // Casey's open page still says Owner; Kale has just made her an Advisor.
+    await changeUserRole(kale, casey.id, "advisor");
+    try {
+      await expect(addOrder(casey, form({ what: "Sneaky order" }))).rejects.toThrow(DENIED);
+      await expect(editOrder(casey, id, form({ what: "Sneaky order", dueDate: "2027-06-02" }), await seenOf(id))).rejects.toThrow(DENIED);
+      await expect(setOrderStatus(casey, id, "confirmed")).rejects.toThrow(DENIED);
+      await expect(removeOrder(casey, id)).rejects.toThrow(DENIED);
+      await removeOrder(kale, id);
+      await expect(restoreOrder(casey, id)).rejects.toThrow(DENIED);
+    } finally {
+      await changeUserRole(kale, casey.id, "owner");
+    }
+    expect(await view(id)).toMatchObject({ what: "Last word", status: "not_started", removedByName: "Kale" });
+    expect((await logOf(id)).map((entry) => [entry.action, entry.userId])).toEqual([
+      ["order.added", kale.id],
+      ["order.removed", kale.id],
+    ]);
+  });
 });
 
 describe("the list of order deadlines", () => {
@@ -217,6 +257,12 @@ describe("the list of order deadlines", () => {
     ]);
     expect(confirmed.more).toBe(false);
     expect(await asSystem((db) => listConfirmedOrders(db, TODAY, 1))).toMatchObject({ more: true, rows: [{ what: "Seed potatoes" }] });
+    // A removed one is in neither list.
+    const { id } = await addOrder(kale, form({ what: "Confirmed, then removed", dueDate: "2026-11-15", status: "confirmed" }));
+    expect((await asSystem((db) => listConfirmedOrders(db, TODAY))).rows.map((order) => order.what)).toEqual(["Confirmed, then removed", "Seed potatoes", "Bulbs"]);
+    await removeOrder(kale, id);
+    expect((await asSystem((db) => listConfirmedOrders(db, TODAY))).rows.map((order) => order.what)).toEqual(["Seed potatoes", "Bulbs"]);
+    expect(await shown()).not.toContain("Confirmed, then removed");
   });
 
   it("stops at a number of rows and says there are more (a home section's page shows the first five)", async () => {
@@ -352,6 +398,16 @@ describe("changing an order deadline", () => {
     delete bare.notes;
     expect(await editOrder(kale, id, bare, await seenOf(id))).toEqual({ changed: false });
     expect(await row(id)).toEqual(before);
+    // Left out means "as it is", whatever it is: not "back to Not started".
+    await setOrderStatus(casey, id, "submitted");
+    expect(await editOrder(kale, id, bare, await seenOf(id))).toEqual({ changed: false });
+    expect(await view(id)).toMatchObject({ status: "submitted", statusByName: "Casey" });
+    await tick();
+    expect(await editOrder(kale, id, { ...bare, dueDate: "2026-12-06" }, await seenOf(id))).toEqual({ changed: true });
+    expect(await view(id)).toMatchObject({ status: "submitted", statusByName: "Casey", dueDate: "2026-12-06" });
+    await tick();
+    await editOrder(kale, id, now, await seenOf(id));
+    expect(await view(id)).toMatchObject({ status: "not_started", dueDate: "2026-12-05" });
   });
 
   it("is refused when someone else changed it while the form was open (a status set from the list counts), then goes through", async () => {
@@ -440,7 +496,14 @@ describe("removing an order deadline", () => {
     expect(removed).toMatchObject({ what: "Gift cards", removedBy: casey.id, updatedBy: casey.id, statusBy: kale.id });
     expect(Math.abs(removed.removedAt!.getTime() - Date.now())).toBeLessThan(60_000);
     expect(await view(id)).toMatchObject({ what: "Gift cards", removedByName: "Casey" });
-    expect((await asSystem((db) => listRemovedOrders(db, TODAY))).map((order) => order.what)).toEqual(["Gift cards"]);
+    // The most recently removed comes first (three others were removed by tests further up).
+    expect((await asSystem((db) => listRemovedOrders(db, TODAY))).map((order) => order.what)).toEqual([
+      "Gift cards",
+      "Confirmed, then removed",
+      "Last word",
+      "Checked twice",
+    ]);
+    expect((await asSystem((db) => listRemovedOrders(db, TODAY, 2))).map((order) => order.what)).toEqual(["Gift cards", "Confirmed, then removed"]);
     await removeOrder(kale, id);
     expect((await row(id)).removedBy).toBe(casey.id);
 
@@ -448,7 +511,7 @@ describe("removing an order deadline", () => {
     await restoreOrder(kale, id);
     expect(await view(id)).toMatchObject({ what: "Gift cards", notes: doc("500 to start."), removedAt: null, removedByName: null, status: "not_started" });
     expect(await shown()).toContain("Gift cards");
-    expect(await asSystem((db) => listRemovedOrders(db, TODAY))).toEqual([]);
+    expect((await asSystem((db) => listRemovedOrders(db, TODAY))).map((order) => order.what)).not.toContain("Gift cards");
     expect((await logOf(id)).map((entry) => [entry.action, entry.summary, entry.userId])).toEqual([
       ["order.added", 'Added the order "Gift cards" (Red River Roasters)', kale.id],
       ["order.removed", 'Removed the order "Gift cards" (Red River Roasters)', casey.id],

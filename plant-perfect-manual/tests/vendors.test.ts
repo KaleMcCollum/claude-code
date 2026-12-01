@@ -172,6 +172,22 @@ describe("adding a vendor", () => {
     await expect(addVendor(karen, form({ company: "Sneaky Supplies" }))).rejects.toThrow(AppError);
     expect((await asSystem((db) => db.select().from(vendors))).length).toBe(before);
   });
+
+  it("the app asks for the permission itself, before the database is asked", async () => {
+    // Someone the database would let through (an Owner there), whose sign-in does not carry the
+    // permission: the rules refuse on their own, so neither check is hidden behind the other.
+    const withoutIt = { ...kale, permissions: kale.permissions.filter((permission) => permission !== "manage_records") };
+    const { id } = await addVendor(kale, form({ company: "Checked Twice Co." }));
+    const seen = (await view(id)).updatedAt.toISOString();
+    await expect(addVendor(withoutIt, form({ company: "Sneaky Supplies" }))).rejects.toThrow("You don't have permission to do that.");
+    await expect(editVendor(withoutIt, id, form({ company: "Sneaky Supplies" }), seen)).rejects.toThrow("You don't have permission to do that.");
+    await expect(removeVendor(withoutIt, id)).rejects.toThrow("You don't have permission to do that.");
+    expect(await view(id)).toMatchObject({ label: "Checked Twice Co.", removedAt: null });
+    await removeVendor(kale, id);
+    await expect(restoreVendor(withoutIt, id)).rejects.toThrow("You don't have permission to do that.");
+    expect((await view(id)).removedAt).not.toBeNull();
+    expect(await labels()).not.toContain("Sneaky Supplies");
+  });
 });
 
 describe("the list of vendors", () => {
@@ -340,12 +356,21 @@ describe("changing a vendor", () => {
     try {
       await expect(editVendor(casey, id, { ...current, handles: "Everything" }, await seenOf(id))).rejects.toThrow("You don't have permission to do that.");
       await expect(removeVendor(casey, id)).rejects.toThrow("You don't have permission to do that.");
-      await expect(addVendor(casey, form({ company: "Sneaky Supplies" }))).rejects.toThrow();
+      await removeVendor(kale, id);
+      await expect(restoreVendor(casey, id)).rejects.toThrow("You don't have permission to do that.");
+      expect((await view(id)).removedAt).not.toBeNull();
+      await restoreVendor(kale, id);
+      await expect(addVendor(casey, form({ company: "Sneaky Supplies" }))).rejects.toThrow("You don't have permission to do that.");
+      await expect(addVendor(casey, form({ company: "Sneaky Supplies" }))).rejects.toThrow(AppError);
     } finally {
       await changeUserRole(kale, casey.id, "owner");
     }
     expect(await view(id)).toMatchObject({ handles: "Signs", removedAt: null });
-    expect(await logOf(id)).toHaveLength(lines);
+    // (Only Kale's own remove and restore above were written down.)
+    expect((await logOf(id)).slice(lines).map((entry) => [entry.action, entry.userId])).toEqual([
+      ["vendor.removed", kale.id],
+      ["vendor.restored", kale.id],
+    ]);
     expect(await labels()).not.toContain("Sneaky Supplies");
   });
 });

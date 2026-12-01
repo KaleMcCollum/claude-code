@@ -19,6 +19,7 @@ import {
   cutList,
   goneSentence,
   goneWhileEditing,
+  notAllowedByDatabase,
   parseDay,
   parseSeen,
   personName,
@@ -344,7 +345,8 @@ async function addVendorIn(
       updatedAt: now,
       updatedBy: actor.id,
     })
-    .returning({ id: vendors.id });
+    .returning({ id: vendors.id })
+    .catch(notAllowedByDatabase);
   const label = vendorLabel(values);
   await logActivity(tx, actor.id, {
     action: "vendor.added",

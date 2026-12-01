@@ -50,7 +50,8 @@ $$;
 -- table has the columns status, status_at and status_by.
 --  * On a new record "last changed by / at" start as who added it and
 --    when. (That it is added in your own name and not already removed is
---    in each table's insert policy.)
+--    in each table's insert policy; "removed by" without "removed at" is
+--    refused by the table's check that removed means both.)
 --  * A record is removed in your own name; when it is restored, who
 --    removed it is cleared with it.
 --  * "Last changed by / at" are stamped here on every change.
@@ -130,11 +131,11 @@ CREATE POLICY vendors_insert ON "vendors" FOR INSERT TO ppf_app
   WITH CHECK (
     public.app_can('manage_records')
     AND created_by = public.app_user_id()
-    AND removed_at IS NULL AND removed_by IS NULL
+    AND removed_at IS NULL
   );--> statement-breakpoint
+-- (An update policy with only USING applies it to the changed row as well.)
 CREATE POLICY vendors_update ON "vendors" FOR UPDATE TO ppf_app
-  USING (public.app_can('manage_records'))
-  WITH CHECK (public.app_can('manage_records'));--> statement-breakpoint
+  USING (public.app_can('manage_records'));--> statement-breakpoint
 
 -- A vendor has a person's name, a company, or both.
 ALTER TABLE "vendors" ADD CONSTRAINT vendors_name_or_company
@@ -182,11 +183,10 @@ CREATE POLICY order_deadlines_insert ON "order_deadlines" FOR INSERT TO ppf_app
   WITH CHECK (
     public.app_can('manage_records')
     AND created_by = public.app_user_id()
-    AND removed_at IS NULL AND removed_by IS NULL
+    AND removed_at IS NULL
   );--> statement-breakpoint
 CREATE POLICY order_deadlines_update ON "order_deadlines" FOR UPDATE TO ppf_app
-  USING (public.app_can('manage_records'))
-  WITH CHECK (public.app_can('manage_records'));--> statement-breakpoint
+  USING (public.app_can('manage_records'));--> statement-breakpoint
 
 -- "What is being ordered" is required, and a line.
 ALTER TABLE "order_deadlines" ADD CONSTRAINT order_deadlines_what_is_one_line
@@ -219,48 +219,45 @@ CREATE TRIGGER order_deadlines_who_and_when BEFORE INSERT OR UPDATE ON "order_de
 -- name, was added by first-time setup (nobody's name on it) and, for the
 -- four that sit under another section, still sits under one with the
 -- starting name. Otherwise that list has no home section on that database
--- and is reached from Today. (After this, nothing ever looks for a section
--- by its name again.)
+-- and is reached from Today. (The column is brand new here, so no section
+-- carries a mark yet and "at most one section per list" cannot be broken by
+-- marking one section for each list. After this, nothing ever looks for a
+-- section by its name again.)
 WITH candidates AS (
   SELECT c."id" FROM "sections" c JOIN "sections" p ON p."id" = c."parent_id"
   WHERE c."title" = 'Vendor Contacts' AND c."created_by" IS NULL AND p."title" = 'Vendors and Purchasing'
 )
 UPDATE "sections" SET "records_home" = 'vendors'
 WHERE "id" IN (SELECT "id" FROM candidates)
-  AND (SELECT count(*) FROM candidates) = 1
-  AND NOT EXISTS (SELECT 1 FROM "sections" WHERE "records_home" = 'vendors');--> statement-breakpoint
+  AND (SELECT count(*) FROM candidates) = 1;--> statement-breakpoint
 WITH candidates AS (
   SELECT c."id" FROM "sections" c JOIN "sections" p ON p."id" = c."parent_id"
   WHERE c."title" = 'Order Deadlines' AND c."created_by" IS NULL AND p."title" = 'Vendors and Purchasing'
 )
 UPDATE "sections" SET "records_home" = 'orders'
 WHERE "id" IN (SELECT "id" FROM candidates)
-  AND (SELECT count(*) FROM candidates) = 1
-  AND NOT EXISTS (SELECT 1 FROM "sections" WHERE "records_home" = 'orders');--> statement-breakpoint
+  AND (SELECT count(*) FROM candidates) = 1;--> statement-breakpoint
 WITH candidates AS (
   SELECT c."id" FROM "sections" c JOIN "sections" p ON p."id" = c."parent_id"
   WHERE c."title" = 'Quotes' AND c."created_by" IS NULL AND p."title" = 'Finance'
 )
 UPDATE "sections" SET "records_home" = 'quotes'
 WHERE "id" IN (SELECT "id" FROM candidates)
-  AND (SELECT count(*) FROM candidates) = 1
-  AND NOT EXISTS (SELECT 1 FROM "sections" WHERE "records_home" = 'quotes');--> statement-breakpoint
+  AND (SELECT count(*) FROM candidates) = 1;--> statement-breakpoint
 WITH candidates AS (
   SELECT c."id" FROM "sections" c JOIN "sections" p ON p."id" = c."parent_id"
   WHERE c."title" = 'Payments Log' AND c."created_by" IS NULL AND p."title" = 'Finance'
 )
 UPDATE "sections" SET "records_home" = 'payments'
 WHERE "id" IN (SELECT "id" FROM candidates)
-  AND (SELECT count(*) FROM candidates) = 1
-  AND NOT EXISTS (SELECT 1 FROM "sections" WHERE "records_home" = 'payments');--> statement-breakpoint
+  AND (SELECT count(*) FROM candidates) = 1;--> statement-breakpoint
 WITH candidates AS (
   SELECT c."id" FROM "sections" c
   WHERE c."title" = 'Opening Timeline' AND c."created_by" IS NULL
 )
 UPDATE "sections" SET "records_home" = 'timeline'
 WHERE "id" IN (SELECT "id" FROM candidates)
-  AND (SELECT count(*) FROM candidates) = 1
-  AND NOT EXISTS (SELECT 1 FROM "sections" WHERE "records_home" = 'timeline');--> statement-breakpoint
+  AND (SELECT count(*) FROM candidates) = 1;--> statement-breakpoint
 
 -- Which list a section is the home of is out of the app's reach: a section
 -- the app adds is nobody's home, and the mark never changes afterwards. So

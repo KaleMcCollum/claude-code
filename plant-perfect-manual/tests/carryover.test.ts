@@ -726,6 +726,15 @@ describe("a hardened database that gets the steps from the second review", () =>
 });
 
 describe("a database from before operations records that gets the first steps of Phase 4", () => {
+  /** The five starting sections that become the home of a list: the section above each (if any), and its name. */
+  const STARTING_HOMES: [above: string | null, title: string][] = [
+    ["Vendors and Purchasing", "Vendor Contacts"],
+    ["Vendors and Purchasing", "Order Deadlines"],
+    ["Finance", "Quotes"],
+    ["Finance", "Payments Log"],
+    [null, "Opening Timeline"],
+  ];
+
   /** The database as Phase 3 left it, with the starting sections as first-time setup made them (in nobody's name). */
   async function approvedPhase3Database() {
     const handle = await emptyDatabase();
@@ -745,6 +754,7 @@ describe("a database from before operations records that gets the first steps of
         await db.execute(sql`insert into sections (title, position, parent_id) values (${title}, ${j + 1}, ${parent.id})`);
       }
     }
+    /** The section first-time setup made under this name. */
     const sectionId = async (title: string) => (await one<{ id: string }>(sql`select id from sections where title = ${title} and created_by is null`)).id;
     return { handle, db, one, kale, casey, karen, sectionId };
   }
@@ -768,9 +778,9 @@ describe("a database from before operations records that gets the first steps of
     const { handle, db, one, kale, casey, sectionId } = await approvedPhase3Database();
 
     // What the owners did to their sections before the lists existed:
-    // renamed 7.1 Vendor Contacts,
-    const vendorContacts = await sectionId("Vendor Contacts");
-    await db.execute(sql`update sections set title = 'Suppliers', updated_by = ${kale}, updated_at = now() where id = ${vendorContacts}`);
+    // renamed 10 Opening Timeline,
+    const timeline = await sectionId("Opening Timeline");
+    await db.execute(sql`update sections set title = 'Road to opening', updated_by = ${kale}, updated_at = now() where id = ${timeline}`);
     // archived 7.2 Order Deadlines,
     const orderDeadlines = await sectionId("Order Deadlines");
     await db.execute(sql`update sections set archived_at = now(), archived_by = ${casey} where id = ${orderDeadlines}`);
@@ -807,7 +817,7 @@ describe("a database from before operations records that gets the first steps of
     await db.execute(sql`
       insert into notes (body, body_text, log_date, created_by, updated_by, created_at)
       values (${doc("Ask Red River Roasters about cups")}::jsonb, 'Ask Red River Roasters about cups', '2026-11-20', ${kale}, ${kale}, '2026-11-20T18:00:00Z')`);
-    await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'section.renamed', 'section', 'Renamed section "Vendor Contacts" to "Suppliers"')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'section.renamed', 'section', 'Renamed section "Opening Timeline" to "Road to opening"')`);
 
     const everything = async () => ({
       proposals: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(p) as row from proposals p order by p.id`)).map((r) => r.row),
@@ -817,23 +827,25 @@ describe("a database from before operations records that gets the first steps of
     });
     const before = await everything();
     expect(before.owner).not.toContain("manage_records");
+    expect(before.proposals).toHaveLength(2);
+    expect(before.sections).toHaveLength(40);
 
     // Now the first steps of Phase 4.
     await handle.migrate(REAL_FOLDER);
 
-    // Which lists got a home: not the renamed one; the archived one still does
+    // Which lists got a home: not the renamed one; the archived one does
     // (it shows its list again if it is restored); and where two sections
     // are called Quotes, the one first-time setup made.
     expect(await recordsHomes(db)).toEqual([
       ["orders", "Order Deadlines"],
       ["payments", "Payments Log"],
       ["quotes", "Quotes"],
-      ["timeline", "Opening Timeline"],
+      ["vendors", "Vendor Contacts"],
     ]);
     const homes = await loadRecordsHomes(db);
     expect(homes.byKind.get("quotes")).toBe(seededQuotes);
     expect(homes.bySection.has(quotesByHand)).toBe(false);
-    expect(homes.bySection.has(vendorContacts)).toBe(false);
+    expect(homes.bySection.has(timeline)).toBe(false);
     expect(homes.byKind.get("orders")).toBe(orderDeadlines);
 
     // Nothing else changed: no proposal, no line in the activity log, no section's name, place or dates.
@@ -871,35 +883,51 @@ describe("a database from before operations records that gets the first steps of
     expect(homeSection(homes, await loadTree(db), "orders")).toMatchObject({ id: orderDeadlines, number: "7.2" });
     await archiveSection(caseyNow, orderDeadlines);
     // The list that got no home stays without one: the app cannot hand it out.
-    expect(homeSection(homes, await loadTree(db), "vendors")).toBeNull();
+    expect(homeSection(homes, await loadTree(db), "timeline")).toBeNull();
     expect(flattenTree(await loadTree(db)).filter((node) => node.title === "Quotes")).toHaveLength(2);
   });
 
-  it("gives a list no home where its starting section can no longer be told apart, and never fails", async () => {
-    const { handle, db, one, kale, sectionId } = await approvedPhase3Database();
-
-    // The section above Quotes and Payments Log was renamed.
-    await db.execute(sql`update sections set title = 'Money' where id = ${await sectionId("Finance")}`);
-    // Order Deadlines was moved under another section.
-    await db.execute(sql`update sections set parent_id = ${await sectionId("Marketing and Events")}, position = 1 where id = ${await sectionId("Order Deadlines")}`);
-    // The starting sections were set up twice on this database: two called Opening Timeline, both in nobody's name.
-    await db.execute(sql`insert into sections (title, position) values ('Opening Timeline', 11)`);
-    // Vendor Contacts was renamed, and a person later added a new section under the old name in the same place.
-    const purchasing = await sectionId("Vendors and Purchasing");
-    await db.execute(sql`update sections set title = 'Old vendor list' where id = ${await sectionId("Vendor Contacts")}`);
-    await one(sql`insert into sections (title, position, parent_id, created_by, updated_by) values ('Vendor Contacts', 3, ${purchasing}, ${kale}, ${kale}) returning id`);
-
+  it("gives no home to a section a person added under a starting name, in the very place of the one that was renamed", async () => {
+    const { handle, db, kale, sectionId } = await approvedPhase3Database();
+    for (const [above, title] of STARTING_HOMES) {
+      const original = await sectionId(title);
+      const parent = above ? await sectionId(above) : null;
+      await db.execute(sql`update sections set title = ${`${title} (old)`} where id = ${original}`);
+      await db.execute(sql`insert into sections (title, position, parent_id, created_by, updated_by) values (${title}, 50, ${parent}, ${kale}, ${kale})`);
+    }
     await handle.migrate(REAL_FOLDER);
-
     expect(await recordsHomes(db)).toEqual([]);
     const homes = await loadRecordsHomes(db);
     expect([homes.byKind.size, homes.bySection.size]).toEqual([0, 0]);
     expect(homeSection(homes, await loadTree(db), "timeline")).toBeNull();
+    // The step wrote nothing into the activity log.
     expect(await db.select().from(schema.activityLog)).toEqual([]);
     // The lists themselves work all the same (they are reached from Today).
     useAsTheAppDatabase(handle);
     const kaleNow = await actor(db, "kale@example.com");
     await addOrder(kaleNow, { vendorId: NEW_VENDOR, newVendor: "Red River Roasters", what: "Syrups", dueDate: "2026-12-01", businessTag: "" });
     expect((await listOrders(db, "2026-11-30")).rows.map((order) => order.what)).toEqual(["Syrups"]);
+  });
+
+  it("gives no home to a starting section that no longer sits under the section it started under", async () => {
+    const { handle, db, sectionId } = await approvedPhase3Database();
+    // The two sections above were renamed; the four under them still have their starting names.
+    await db.execute(sql`update sections set title = 'Buying' where id = ${await sectionId("Vendors and Purchasing")}`);
+    await db.execute(sql`update sections set title = 'Money' where id = ${await sectionId("Finance")}`);
+    await handle.migrate(REAL_FOLDER);
+    // (Opening Timeline has no section above it, so nothing was asked of it.)
+    expect(await recordsHomes(db)).toEqual([["timeline", "Opening Timeline"]]);
+  });
+
+  it("gives no home where the starting sections were set up twice, and the step still goes through", async () => {
+    const { handle, db, sectionId } = await approvedPhase3Database();
+    for (const [above, title] of STARTING_HOMES) {
+      const parent = above ? await sectionId(above) : null;
+      // A second one of the same name, in the same place, also in nobody's name.
+      await db.execute(sql`insert into sections (title, position, parent_id) values (${title}, 60, ${parent})`);
+    }
+    await handle.migrate(REAL_FOLDER);
+    expect(await recordsHomes(db)).toEqual([]);
+    expect(rowsOf<{ n: number }>(await db.execute(sql`select count(*)::int as n from sections`))[0].n).toBe(44);
   });
 });

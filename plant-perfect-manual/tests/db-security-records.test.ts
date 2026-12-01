@@ -109,9 +109,9 @@ describe("database rules: vendors", () => {
   it("a vendor is added in your own name, and not already removed", async () => {
     expect(await refusal(add({ createdBy: casey.id }))).toMatch(BROKE_A_RULE);
     expect(await refusal(add({ removedAt: new Date(), removedBy: kale.id }))).toMatch(BROKE_A_RULE);
-    // (Each half on its own: the first is stopped by "removed means both when and who".)
-    expect(await refusal(add({ removedAt: new Date() }))).toMatch(/vendors_removed_when_and_who|row-level security policy/);
-    expect(await refusal(add({ removedBy: kale.id }))).toMatch(/vendors_removed_when_and_who|row-level security policy/);
+    expect(await refusal(add({ removedAt: new Date() }))).toMatch(BROKE_A_RULE);
+    // "Removed by" on its own is stopped by "removed means both when and who".
+    expect(await refusal(add({ removedBy: kale.id }))).toMatch(/23514[\s\S]*vendors_removed_when_and_who/);
   });
 
   it("'last changed by / at' start as who added it and when, whatever is sent", async () => {
@@ -258,6 +258,7 @@ describe("database rules: order deadlines", () => {
     expect(await refusal(add({}, gone))).toMatch(BROKE_A_RULE);
     expect(await refusal(add({ createdBy: casey.id }))).toMatch(BROKE_A_RULE);
     expect(await refusal(add({ removedAt: new Date(), removedBy: kale.id }))).toMatch(BROKE_A_RULE);
+    expect(await refusal(add({ removedBy: kale.id }))).toMatch(/23514[\s\S]*order_deadlines_removed_when_and_who/);
     expect(await add({}, keeper)).toHaveLength(1);
   });
 
@@ -291,6 +292,28 @@ describe("database rules: order deadlines", () => {
     expect(await refusal(change(made.id, { statusAt: OLD }))).toMatch(NOT_ALLOWED);
     expect(await refusal(change(made.id, { status: "confirmed", statusBy: casey.id }))).toMatch(NOT_ALLOWED);
     expect(await stored(made.id)).toMatchObject({ status: "submitted", statusBy: casey.id });
+  });
+
+  it("were the app ever allowed to send the stamp, the database would still write its own", async () => {
+    // (The app cannot send it at all, as the test above shows. This lifts
+    // that for a moment, to check the rule behind it on its own.)
+    await asSystem((db) => db.execute(sql`grant update (status_at, status_by) on order_deadlines to ppf_app`));
+    try {
+      const [made] = await add();
+      const [submitted] = await change(made.id, { status: "submitted" }, casey);
+      // Sent without a change of status: left as it was.
+      const [forged] = await change(made.id, { statusBy: kale.id, statusAt: OLD });
+      expect(forged.statusBy).toBe(casey.id);
+      expect(forged.statusAt).toEqual(submitted.statusAt);
+      // Sent with a change of status: the person making it, now.
+      const [confirmed] = await change(made.id, { status: "confirmed", statusBy: casey.id, statusAt: OLD });
+      expect(confirmed.statusBy).toBe(kale.id);
+      expect(isNow(confirmed.statusAt)).toBe(true);
+    } finally {
+      await asSystem((db) => db.execute(sql`revoke update (status_at, status_by) on order_deadlines from ppf_app`));
+    }
+    const [after] = await add();
+    expect(await refusal(change(after.id, { statusBy: casey.id }))).toMatch(NOT_ALLOWED);
   });
 
   it("changing needs the permission too, every change is stamped, and who added it never changes", async () => {
@@ -330,11 +353,14 @@ describe("database rules: order deadlines", () => {
     expect(await refusal(add({ what: `Cups${TAB}and lids` }))).toMatch(what);
     const [made] = await add();
     expect(await refusal(change(made.id, { what: "" }))).toMatch(what);
-    expect(await refusal(asUser(kale.id, (tx) => tx.execute(sql`update order_deadlines set due_date = null where id = ${made.id}`)))).toMatch(/23502/);
+    for (const required of [sql`vendor_id`, sql`what`, sql`due_date`, sql`status`]) {
+      expect(await refusal(asUser(kale.id, (tx) => tx.execute(sql`update order_deadlines set ${required} = null where id = ${made.id}`)))).toMatch(/23502/);
+    }
     expect(await refusal(asUser(kale.id, (tx) => tx.execute(sql`update order_deadlines set status = 'ordered' where id = ${made.id}`)))).toMatch(/22P02/);
     const notes = /23514[\s\S]*order_deadlines_notes_is_document/;
     expect(await refusal(add({ notes: "just words" }))).toMatch(notes);
     expect(await refusal(add({ notes: { type: "doc" } }))).toMatch(notes);
+    expect(await refusal(add({ notes: { type: "paragraph", content: [] } }))).toMatch(notes);
     expect(await add({ notes: doc("72 trays."), notesText: "72 trays." })).toHaveLength(1);
   });
 

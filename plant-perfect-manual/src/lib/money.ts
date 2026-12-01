@@ -53,11 +53,11 @@ export function parseMoney(text: unknown): bigint | null {
   // "4200." has nothing after the point: that is a slip of the finger, not an amount.
   if (after !== undefined && after.length === 0) throw new AppError(AMOUNT_NOT_READ);
   if (after !== undefined && after.length > 2) throw new AppError(AMOUNT_TOO_FINE);
-  // (More digits than the largest amount has: no need to work the number out.)
+  // The largest amount has nine digits of dollars, all of them nines: so
+  // "too large" is exactly "more than nine digits", and a number of any
+  // length typed or pasted into the box is never worked out.
   if (dollars.replace(/^0+/, "").length > 9) throw new AppError(AMOUNT_TOO_LARGE);
-  const cents = BigInt(dollars) * HUNDRED + BigInt((after ?? "").padEnd(2, "0"));
-  if (cents > MAX_CENTS) throw new AppError(AMOUNT_TOO_LARGE);
-  return cents;
+  return BigInt(dollars) * HUNDRED + BigInt((after ?? "").padEnd(2, "0"));
 }
 
 /** "$4,200.50" for 420050 cents. Always two digits after the point. */

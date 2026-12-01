@@ -16,6 +16,7 @@ import {
   cutList,
   goneSentence,
   goneWhileEditing,
+  notAllowedByDatabase,
   parseDay,
   parseSeen,
   personName,
@@ -325,7 +326,8 @@ export async function addOrder(
         updatedAt: now,
         updatedBy: actor.id,
       })
-      .returning({ id: orderDeadlines.id });
+      .returning({ id: orderDeadlines.id })
+      .catch(notAllowedByDatabase);
     await logActivity(tx, actor.id, {
       action: "order.added",
       entityType: "order",
@@ -396,8 +398,9 @@ export async function editOrder(
     if (words.length === 0 && !statusChanged) return { changed: false };
     await requireNotChangedSince(tx, actor, row, seenAt, THING);
 
-    // Only now, so that a refused save never leaves a new vendor behind.
-    // (A vendor that has not changed is kept, also when it has been removed since.)
+    // A vendor that has not changed is kept, also when it has been removed
+    // since; "New vendor" adds the vendor here. (All of this is one
+    // transaction: a save that is refused further down leaves no vendor behind.)
     const now = new Date();
     const vendor = await vendorForRecord(tx, actor, order.pick, { current: row.vendorId, now });
     if (vendorChanged) changes.vendorId = { from: row.vendorId, to: vendor.id };
