@@ -278,7 +278,8 @@ before.
 - `src/lib/records.ts` holds what every kind shares: `cleanLine`,
   `cleanAsTyped`, `parseDay`, `readLongText`, `requireChanged`, the guard
   for two people editing one record (`parseSeen`, `requireNotChangedSince`),
-  the quiet history line (`recordHistory`, `historyLine`), the shared
+  the quiet history line (`recordHistory`, `historyLine`, and
+  `statusSetLine` for a record with a status), the shared
   refusal sentences, the list cap (`LIST_SHOWN`, `cutList`) and the home
   sections (`loadRecordsHomes`, `homeSection`). Do not copy any of it into
   a kind's own file. `src/lib/record-fields.ts` holds the lengths, the

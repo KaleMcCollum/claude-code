@@ -103,8 +103,6 @@ export function homeSection(homes: RecordsHomes, tree: SectionNode[], kind: Reco
 export const STILL_ON_THIS_PAGE = "What you typed is still on this page: copy it if you want to keep it.";
 export const FORM_UNREADABLE =
   "That could not be read, so nothing was saved. What you typed is still on this page: press the button again.";
-/** For a button on a list or on a record's page (nothing typed is at stake). */
-export const UNREADABLE = "That could not be read. Reload the page and try again.";
 export const NO_PERMISSION = "You don't have permission to do that.";
 
 /**
