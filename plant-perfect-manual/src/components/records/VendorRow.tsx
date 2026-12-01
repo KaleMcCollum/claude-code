@@ -1,6 +1,7 @@
 import { BUSINESS_LABELS } from "@/lib/business";
 import type { VendorView } from "@/lib/vendors";
 import { RecordRow } from "./RecordList";
+import { DOT } from "./words";
 
 /**
  * A vendor's phone number and email address, exactly as they were typed.
@@ -39,7 +40,7 @@ export function VendorRow({ vendor }: { vendor: VendorView }) {
   const facts = [vendor.handles, vendor.businessTag ? BUSINESS_LABELS[vendor.businessTag] : null].filter(Boolean);
   return (
     <RecordRow href={`/vendors/${vendor.id}`} title={vendor.label}>
-      {facts.length > 0 && <p className="muted small">{facts.join(" · ")}</p>}
+      {facts.length > 0 && <p className="muted small">{facts.join(DOT)}</p>}
       {(vendor.phone || vendor.email) && (
         <p className="record-contact">
           <VendorPhone vendor={vendor} />

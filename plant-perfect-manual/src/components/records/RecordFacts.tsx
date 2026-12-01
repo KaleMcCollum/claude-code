@@ -4,6 +4,8 @@
  * last changed it.
  */
 
+import { tieDots } from "./words";
+
 /** The facts of a record. Put one `Fact` in it per field. */
 export function Facts({ children }: { children: React.ReactNode }) {
   return <dl className="record-facts">{children}</dl>;
@@ -46,7 +48,7 @@ export function HistoryLine({ lines }: { lines: (string | null)[] }) {
         (line) =>
           line && (
             <p key={line} className="muted small record-history">
-              {line}
+              {tieDots(line)}
             </p>
           ),
       )}

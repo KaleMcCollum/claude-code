@@ -360,7 +360,9 @@ onto them.
   that is folded away ("Confirmed (3)") and `RemovedFold` for "Removed
   (n)", which a page draws for Owners only. Each kind has its row
   (`VendorRow`, `OrderRow`), used by its list, by the home section's block
-  and by the pages of what points at it.
+  and by the pages of what points at it. Facts on one line are joined with
+  `DOT` from `words.ts` (a dot tied to the word before it, so that a line
+  on a phone never starts with the dot).
 - A record's page: `Facts` and `Fact` (every field is shown; an empty one
   says "Not filled in"), `HistoryLine` for the quiet lines (the sentences
   come from `historyLine`, `statusSetLine` and `removedLine` in

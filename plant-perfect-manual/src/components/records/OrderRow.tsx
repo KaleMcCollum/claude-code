@@ -4,6 +4,7 @@ import { ORDER_STATUS_LABELS, type OrderView } from "@/lib/orders";
 import { overdueWords } from "@/lib/records";
 import { formatDateKeyShort } from "@/lib/time";
 import { RecordRow } from "./RecordList";
+import { DOT } from "./words";
 
 type Props = {
   order: OrderView;
@@ -42,7 +43,7 @@ export function OrderRow({ order, today, showStatus = false, hideVendor = false,
           {facts.map((fact, index) => (
             // (The facts of one row never change places.)
             <span key={index}>
-              {index > 0 && " · "}
+              {index > 0 && DOT}
               {fact}
             </span>
           ))}

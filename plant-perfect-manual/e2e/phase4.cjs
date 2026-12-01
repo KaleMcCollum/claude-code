@@ -197,10 +197,17 @@ async function sentWhile(page, action) {
   return sent;
 }
 
+/**
+ * The dot between two facts on one line is tied to the word before it by a
+ * space that does not break (so no line on a phone starts with a dot). For
+ * comparing, that space is read as an ordinary one.
+ */
+const plainSpaces = (text) => text.replace(/\u00a0/g, " ");
+
 /** The rows of a list of records, each as one line: what it says, top to bottom, joined with " / ". */
 async function rowsOf(list) {
   const rows = await list.locator(".record-row-main").allInnerTexts();
-  return rows.map((row) => row.split(/\n+/).map((line) => line.trim()).filter(Boolean).join(" / "));
+  return rows.map((row) => plainSpaces(row).split(/\n+/).map((line) => line.trim()).filter(Boolean).join(" / "));
 }
 /** Only the first line of each row (its name), joined with "|". (Read as written, so that a fold that is closed can be asked too.) */
 async function namesOf(list) {
@@ -227,7 +234,7 @@ function factsOf(page) {
 }
 /** The quiet lines under the facts: who added it, who last changed it, who set the status. */
 async function historyOf(page) {
-  return (await page.locator(".record-history").allInnerTexts()).join(" | ");
+  return plainSpaces((await page.locator(".record-history").allInnerTexts()).join(" | "));
 }
 
 const chosenIn = (group) => group.locator("label").filter({ has: group.page().locator("input:checked") }).innerText();
@@ -938,6 +945,12 @@ async function main() {
   await mobile.getByRole("heading", { level: 1, name: "Order deadlines", exact: true }).waitFor();
   await phoneShot("p4-phone-08-orders");
   await fits("Order deadlines");
+  // "Order by Dec 3 · Coffee Shop": where such a line is too long for the phone, it breaks after a dot, never before one.
+  const dotsTied = await mainOf(mobile).evaluate((main) => {
+    const dots = [...main.querySelectorAll(".record-row-main p")].flatMap((line) => [...line.innerText.matchAll(/(.)·/g)].map((found) => found[1]));
+    return dots.length > 0 && dots.every((before) => before === "\u00a0");
+  });
+  check("on a phone no line of a row can start with the dot that stands between two facts", dotsTied);
   const mobileStatus = mobile.getByRole("combobox", { name: "Status of Coffee beans for opening week" });
   const statusHeights = await orderList(mobile).getByRole("combobox").evaluateAll((boxes) => boxes.map((box) => box.getBoundingClientRect().height));
   check("on a phone each status box sits under its row's words, full size", statusHeights.every((tall) => tall >= 44) && (await mobileStatus.evaluate((box) => box.getBoundingClientRect().top > box.closest("li").querySelector(".record-row-main").getBoundingClientRect().bottom - 1)), `${Math.min(...statusHeights)}`);

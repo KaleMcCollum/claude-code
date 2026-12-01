@@ -4,7 +4,7 @@ import { ActionButton } from "@/components/decisions/ActionButton";
 import { OrderRow } from "@/components/records/OrderRow";
 import { ListCut, RecordList, RecordRow, RecordsFold, RemovedFold } from "@/components/records/RecordList";
 import { StatusSelect } from "@/components/records/StatusSelect";
-import { ADD_LABELS } from "@/components/records/words";
+import { ADD_LABELS, DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import {
@@ -127,7 +127,9 @@ export default async function OrdersPage() {
               }
             >
               <p className="muted small">
-                {order.vendor.label} · {removedLine(order)}
+                {order.vendor.label}
+                {DOT}
+                {removedLine(order)}
               </p>
             </RecordRow>
           ))}
