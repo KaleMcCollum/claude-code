@@ -37,7 +37,7 @@ const PRAIRIE_NOTES = "Made the roadside sign.  Slow in December -- call, do not
 
 // ---- What the test types.
 const JO = "Jo Nilsen, Fargo Awning Company";
-const JO_NOTES = "Quoted twice.  Prefers a call -- *mornings* only";
+const JO_NOTES = "Quoted twice.  Prefers a call -- *mornings* only.";
 const JO_HANDLES = "Awnings and shade sails";
 const DAKOTA = "Dakota Mulch and Stone";
 const MULCH = "Cedar mulch, 40 yards";
@@ -344,6 +344,14 @@ async function main() {
     check(`${name} fits a phone without sideways scrolling`, overflow <= 0 && narrow <= 0, `overflow ${overflow}px at ${size.width}px, ${narrow}px at 360px`);
   };
 
+  // A picture of the phone's whole page. After a tap it waits for the tap's gray
+  // flash to fade, and takes the pointer off whatever was tapped last.
+  const phoneShot = async (name) => {
+    await mobile.mouse.move(1, 1);
+    await mobile.waitForTimeout(700);
+    await shot(mobile, name, { fullPage: true });
+  };
+
   const vendorList = (page) => page.getByRole("list", { name: "Vendors", exact: true });
   const orderList = (page) => page.getByRole("list", { name: "Order deadlines", exact: true });
   const fold = (page, name) => page.locator("details.records-fold").filter({ has: page.locator("summary", { hasText: name }) });
@@ -441,6 +449,8 @@ async function main() {
   check("Formatting shows the formatting buttons", await newVendor.getByRole("toolbar", { name: "Formatting" }).isVisible());
   await newVendor.getByRole("button", { name: "Bold" }).click();
   await kale.keyboard.type("only");
+  await newVendor.getByRole("button", { name: "Bold" }).click();
+  await kale.keyboard.type(".");
   await newVendor.getByRole("button", { name: "Formatting" }).click();
   check("and hides them again", (await newVendor.getByRole("toolbar", { name: "Formatting" }).count()) === 0);
   check("what is typed in the notes is kept on this device until it is saved", await eventually(async () => (await draftKeys(kale, "vendor:new")).length === 1), (await draftKeys(kale)).join(", "));
@@ -478,7 +488,7 @@ async function main() {
   await editVendor.getByLabel("What they handle").fill("Awnings, shade sails and repairs");
   await editVendor.getByRole("textbox", { name: "Notes" }).click();
   await kale.keyboard.press("Control+End");
-  await kale.keyboard.type(". Kale typed this.");
+  await kale.keyboard.type(" Kale typed this.");
   await eventually(async () => (await draftKeys(kale, "vendor:")).length === 1);
   const kaleTyped = await heldByVendorForm(editVendor);
   // Meanwhile Casey changes the same vendor and saves.
@@ -500,7 +510,7 @@ async function main() {
   check("nothing of his was saved by the refused press", (await factsOf(casey)).includes("Phone: 701 555  0101 (cell) | Email: jo.nilsen@example.com"), await factsOf(casey));
   await saveVendor.click();
   await kale.waitForURL(joUrl);
-  check("pressing Save again replaces her changes with what is in his form", (await eventually(async () => (await factsOf(kale)) === `Name: Jo Nilsen | Company: Fargo Awning Company | Phone: 701 555 0102 | Email: jo@example.com | What they handle: Awnings, shade sails and repairs | Business: Garden Center | Last contacted: ${fullDay(day(-1))} | Notes: ${JO_NOTES}. Kale typed this.`)) && (await historyOf(kale)) === `Added by Kale, ${today()} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  check("pressing Save again replaces her changes with what is in his form", (await eventually(async () => (await factsOf(kale)) === `Name: Jo Nilsen | Company: Fargo Awning Company | Phone: 701 555 0102 | Email: jo@example.com | What they handle: Awnings, shade sails and repairs | Business: Garden Center | Last contacted: ${fullDay(day(-1))} | Notes: ${JO_NOTES} Kale typed this.`)) && (await historyOf(kale)) === `Added by Kale, ${today()} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
 
   // The same person on two pages: the sentence does not blame "someone".
   await editLink(kale).click();
@@ -573,6 +583,7 @@ async function main() {
   check("an order that was submitted in time is not overdue, though its day has passed", rows[2] === ORDER_POTATOES() && day(-3) < dateKey(new Date()));
   check("an order from a vendor that was removed since still names it, with (removed)", (await orderList(kale).getByRole("link", { name: "Old Mill Pottery (removed)" }).count()) === 1);
   check("the list names its home section", (await linksOf(kale.getByRole("navigation", { name: "Manual section" }))) === "7.2 Order Deadlines");
+  check("it says how it is ordered, and that choosing a status saves it", (await kale.locator(".page-head .meta").innerText()) === "What is not confirmed yet: overdue first, then soonest first. Choosing another status in a row saves it right away.", await kale.locator(".page-head .meta").innerText());
   const statusBoxes = async (page) => (await orderList(page).getByRole("combobox").evaluateAll((boxes) => boxes.map((box) => `${box.getAttribute("aria-label")}: ${box.selectedOptions[0].textContent}`))).join("|");
   check("an Owner has each status in a box in its row, named after the order", (await statusBoxes(kale)) === "Status of Coffee beans for opening week: Not started|Status of Hanging baskets: Not started|Status of Seed potatoes: Submitted|Status of Clay pots for the patio: Not started|Status of Spring annuals: Not started|Status of Patio string lights: Submitted", await statusBoxes(kale));
   const confirmed = fold(kale, "Confirmed");
@@ -802,6 +813,7 @@ async function main() {
   await openList(karen, "/orders", "Order deadlines");
   rows = await rowsOf(orderList(karen));
   check("on her list of order deadlines every status is a word, and nothing can be changed", rows.join(" || ") === [WORD_BEANS(), WORD_POTATOES(), `Hanging baskets / Order by ${nearDay(day(-2))} · Valley Greenhouse Supply · Submitted · Garden Center`, `Paper cups, first order / Order by ${nearDay(day(3))} · Lena Brandt, Brandt Paper Goods · Not started · Coffee Shop`, `Clay pots for the patio / Order by ${nearDay(day(6))} · Old Mill Pottery (removed) · Not started`, `${MULCH} / Order by ${nearDay(day(9))} · ${DAKOTA} · Submitted · Garden Center`, `${ANNUALS_NOW} / Order by ${nearDay(day(12))} · Valley Greenhouse Supply · Not started · Garden Center`, `Patio string lights / Order by ${nearDay(day(30))} · Sam Ortega, Northside Electric · Submitted`].join(" || ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${rows.join(" || ")} / ${await controlsOf(karen)}`);
+  check("her list does not speak of choosing a status", (await karen.locator(".page-head .meta").innerText()) === "What is not confirmed yet: overdue first, then soonest first.", await karen.locator(".page-head .meta").innerText());
   await fold(karen, "Confirmed").locator("summary").click();
   check("she can open the Confirmed fold, and has no Removed fold", (await rowsOf(fold(karen, "Confirmed"))).join(" || ") === `Opening banner / Order by ${nearDay(day(-10))} · ${PRAIRIE} · Confirmed` && (await fold(karen, "Removed").count()) === 0 && (await mainOf(karen).getByRole("link", { name: AWNING }).count()) === 0, (await rowsOf(fold(karen, "Confirmed"))).join(" || "));
   await shot(karen, "p4-desktop-12-advisor-orders", { fullPage: true });
@@ -855,8 +867,7 @@ async function main() {
   // (Casey's phone, signed in since the start.)
   await mobile.getByRole("button", { name: "Open menu" }).tap();
   await goToSection(mobile, "Vendors and Purchasing", "7.1 Vendor Contacts");
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-01-home-section-vendors", { fullPage: true });
+  await phoneShot("p4-phone-01-home-section-vendors");
   await fits("7.1 Vendor Contacts with the vendors");
   const mobileBlock = mobile.getByRole("region", { name: "Vendors", exact: true });
   const blockLinks = mobileBlock.locator(".block-head").getByRole("link");
@@ -865,8 +876,7 @@ async function main() {
   check("a vendor can be called with one tap from there: the number is a link, full size", (await callLink.getAttribute("href")) === "tel:7015550188" && (await height(callLink)) >= 44 && (await height(mobileBlock.getByRole("link", { name: "jo@example.com" }))) >= 44, `${await height(callLink)}`);
   await blockLinks.first().tap();
   await mobile.getByRole("heading", { level: 1, name: "Vendors", exact: true }).waitFor();
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-02-vendors", { fullPage: true });
+  await phoneShot("p4-phone-02-vendors");
   await fits("Vendors");
   const titleHeights = await vendorList(mobile).locator(".title").evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
   check("on a phone every vendor's name, Add vendor and Filters are easy to tap", titleHeights.every((tall) => tall >= 36) && (await height(mobile.getByRole("link", { name: "Add vendor" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44, `${Math.min(...titleHeights)} / ${await height(mobile.getByRole("link", { name: "Add vendor" }))} / ${await height(mobile.locator("details.filters-plain summary"))}`);
@@ -875,14 +885,12 @@ async function main() {
   await mobile.locator("details.filters-plain").getByRole("button", { name: "Apply" }).tap();
   await mobile.waitForURL(/business=coffee_shop$/);
   await eventually(async () => (await rowsOf(vendorList(mobile))).length === 3);
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-03-vendors-filter", { fullPage: true });
+  await phoneShot("p4-phone-03-vendors-filter");
   await fits("Vendors with the filter open");
   check("on a phone the filter's box, Apply and Clear are full size", (await height(mobile.locator("details.filters-plain").getByLabel("Business"))) >= 42 && (await height(mobile.locator("details.filters-plain").getByRole("button", { name: "Apply" }))) >= 44 && (await height(mobile.locator("details.filters-plain").getByRole("link", { name: "Clear" }))) >= 44);
   await vendorList(mobile).getByRole("link", { name: PRAIRIE }).tap();
   await mobile.getByRole("heading", { level: 1, name: PRAIRIE }).waitFor();
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-04-vendor", { fullPage: true });
+  await phoneShot("p4-phone-04-vendor");
   await fits("A vendor's page");
   const mobileActions = mainOf(mobile).locator(".record-actions");
   check("on a phone Edit and Remove are full size", (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44);
@@ -892,8 +900,7 @@ async function main() {
   await mobileVendor.getByRole("textbox", { name: "Notes" }).waitFor();
   await mobileVendor.getByRole("button", { name: "Formatting" }).tap();
   await mobileVendor.getByRole("toolbar", { name: "Formatting" }).waitFor();
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-05-vendor-form", { fullPage: true });
+  await phoneShot("p4-phone-05-vendor-form");
   await fits("The vendor form with the formatting buttons showing");
   const boxHeights = await mobileVendor.locator("input.input").evaluateAll((boxes) => boxes.map((box) => box.getBoundingClientRect().height));
   const radioHeights = await mobileVendor.locator("label.check").evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect().height));
@@ -916,8 +923,7 @@ async function main() {
   check("on a phone the refusal appears on screen, right above the button", (await mobileAlert.innerText()) === changedBy("Kale", "vendor") && (await inView(mobileAlert)), await mobileAlert.innerText());
   check("on a phone nothing typed is lost", (await heldByVendorForm(mobileVendor)) === phoneTyped, await heldByVendorForm(mobileVendor));
   await eventually(() => mobileSave.isEnabled());
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-06-vendor-changed-meanwhile", { fullPage: true });
+  await phoneShot("p4-phone-06-vendor-changed-meanwhile");
   await fits("The vendor form with a refusal");
   await mobileSave.tap();
   await mobile.waitForURL(prairieUrl);
@@ -926,13 +932,11 @@ async function main() {
   // Order deadlines on the phone.
   await mobile.getByRole("button", { name: "Open menu" }).tap();
   await goToSection(mobile, "Vendors and Purchasing", "7.2 Order Deadlines");
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-07-home-section-orders", { fullPage: true });
+  await phoneShot("p4-phone-07-home-section-orders");
   await fits("7.2 Order Deadlines with the order deadlines");
   await mobile.getByRole("region", { name: "Order deadlines", exact: true }).getByRole("link", { name: "Open the full list" }).tap();
   await mobile.getByRole("heading", { level: 1, name: "Order deadlines", exact: true }).waitFor();
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-08-orders", { fullPage: true });
+  await phoneShot("p4-phone-08-orders");
   await fits("Order deadlines");
   const mobileStatus = mobile.getByRole("combobox", { name: "Status of Coffee beans for opening week" });
   const statusHeights = await orderList(mobile).getByRole("combobox").evaluateAll((boxes) => boxes.map((box) => box.getBoundingClientRect().height));
@@ -950,16 +954,14 @@ async function main() {
   await eventually(async () => (await orderList(mobile).locator(".record-flag").count()) === 1);
   await orderList(mobile).getByRole("link", { name: "Coffee beans for opening week" }).tap();
   await mobile.getByRole("heading", { level: 1, name: "Coffee beans for opening week" }).waitFor();
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-09-order", { fullPage: true });
+  await phoneShot("p4-phone-09-order");
   await fits("An order deadline's page");
   check("on a phone the status box on the page, Edit and Remove are full size", (await height(mobile.getByRole("combobox", { name: "Status" }))) >= 44 && (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44);
   await mobileActions.getByRole("button", { name: "Remove" }).tap();
   const mobileQuestion = mobile.getByRole("group", { name: "Remove" });
   await mobileQuestion.waitFor();
   check("on a phone Remove asks in place, on screen, with two full-size buttons", (await inView(mobileQuestion)) && (await height(mobileQuestion.getByRole("button", { name: "Remove order deadline" }))) >= 44 && (await height(mobileQuestion.getByRole("button", { name: "Keep it" }))) >= 44 && (await mobile.getByRole("dialog").count()) === 0);
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-10-order-remove-question", { fullPage: true });
+  await phoneShot("p4-phone-10-order-remove-question");
   await fits("An order deadline's page with the question");
   await mobileQuestion.getByRole("button", { name: "Keep it" }).tap();
 
@@ -979,8 +981,7 @@ async function main() {
   await orderAlert.waitFor();
   check("on a phone the form's refusal is on screen when it appears", (await orderAlert.innerText()) === 'Choose a date for "Order by".' && (await inView(orderAlert)), await orderAlert.innerText());
   await eventually(() => mobileAdd.isEnabled());
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-11-new-order-new-vendor", { fullPage: true });
+  await phoneShot("p4-phone-11-new-order-new-vendor");
   await fits("The order deadline form with New vendor");
   const orderBoxHeights = await mobileOrder.locator("input.input, select.select").evaluateAll((boxes) => boxes.map((box) => box.getBoundingClientRect().height));
   check("on a phone the form's boxes are full size, and the date box is the phone's own", orderBoxHeights.every((tall) => tall >= 44) && (await mobileOrder.getByLabel("Order by").getAttribute("type")) === "date", `${Math.min(...orderBoxHeights)}`);
@@ -1005,8 +1006,7 @@ async function main() {
   await mobile.waitForURL(new RegExp(`/vendors/${ID}$`));
   await mobile.getByRole("heading", { level: 1, name: LONG_NAME }).waitFor();
   const longUrl = mobile.url();
-  await mobile.waitForTimeout(700);
-  await shot(mobile, "p4-phone-12-long-names", { fullPage: true });
+  await phoneShot("p4-phone-12-long-names");
   await fits("A vendor's page with a name, an address and notes that are one long word each");
   await mobile.goto(`${BASE_URL}/vendors`);
   await mobile.getByRole("heading", { level: 1, name: "Vendors", exact: true }).waitFor();
