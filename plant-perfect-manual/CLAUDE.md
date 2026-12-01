@@ -278,9 +278,9 @@ before.
 - `src/lib/records.ts` holds what every kind shares: `cleanLine`,
   `cleanAsTyped`, `parseDay`, `readLongText`, `requireChanged`, the guard
   for two people editing one record (`parseSeen`, `requireNotChangedSince`),
-  the quiet history line (`recordHistory`, `historyLine`, and
-  `statusSetLine` for a record with a status), the shared
-  refusal sentences, the list cap (`LIST_SHOWN`, `cutList`) and the home
+  the quiet history line (`recordHistory`, `historyLine`,
+  `statusSetLine` for a record with a status, `removedLine` for one that
+  was removed), the shared refusal sentences, the list cap (`LIST_SHOWN`, `cutList`) and the home
   sections (`loadRecordsHomes`, `homeSection`). Do not copy any of it into
   a kind's own file. `src/lib/record-fields.ts` holds the lengths, the
   lists' names and addresses and each kind's field labels and status
@@ -345,6 +345,66 @@ before.
   Works"`, `Set the order "Spring annuals" to Submitted`); `data` carries
   what changed from what to what. One-line names may appear in them; long
   text never does (`notes: { changed: true }`).
+
+## How the screens for records are built (Phase 4)
+
+One style sheet, `src/app/records.css`, and small shared pieces under
+`src/components/records/`. A new kind of record is put together from them;
+do not write a second copy, and do not move the screens of Phases 2 and 3
+onto them.
+
+- A list: `RecordList` and `RecordRow` (a name that leads to the record,
+  lines of facts under it, and at most one thing that can be changed right
+  in the row, which moves under the words on a phone), `ListCut` for the
+  sentence under a list that stopped at its limit, `RecordsFold` for a part
+  that is folded away ("Confirmed (3)") and `RemovedFold` for "Removed
+  (n)", which a page draws for Owners only. Each kind has its row
+  (`VendorRow`, `OrderRow`), used by its list, by the home section's block
+  and by the pages of what points at it.
+- A record's page: `Facts` and `Fact` (every field is shown; an empty one
+  says "Not filled in"), `HistoryLine` for the quiet lines (the sentences
+  come from `historyLine`, `statusSetLine` and `removedLine` in
+  `src/lib/records.ts`), `RemoveButton` (asks in place and brings its
+  question into view) and `ActionButton` for Restore. The page's
+  `<article>` has the class `record`, which lets a long name wrap.
+- A form: `RecordForm` is the frame (the refusal right above the one
+  button, Cancel as a link, Return in a one-line box puts the keyboard
+  away instead of sending) and `useRecordForm` does the sending and holds
+  the notes box. The boxes are `TextBox`, `DateBox`, `MoneyBox`, `Choices`
+  (`Field.tsx`), `BusinessChoice`, `SectionSelect`, `VendorPicker` and
+  `NotesBox` (the small editor without buttons of its own; its
+  "Formatting" button is drawn by `RichTextEditor` when it is `compact`
+  and inside a form). Label every box with the words in
+  `src/lib/record-fields.ts`: refusals name fields by them.
+- What a box of choices shows is what is sent: `offered` (and
+  `pickedVendor` for the vendor box) turn a choice that is no longer in
+  the list into "nothing chosen", for the box and for what the form sends.
+  A choice the record already has, and that has gone since (a removed
+  vendor), is handed to the box as `current` and stays.
+- An edit form gets `seen` as a prop, reads it when it sends, never keeps
+  it in state, and never gets a `key` that changes with the record: after
+  a refused press the page is drawn again around the form as it stands.
+- The status of a record is changed with `StatusSelect`, in a list row or
+  on the record's page: choosing saves (two taps on a phone). Someone who
+  cannot change it is shown the word instead, by the page.
+- A home section's page draws `HomeBlock` from what `loadHomeBlock` hands
+  back; a later slice adds its kind's rows there and its add link's words
+  to `words.ts`.
+- Pages decide who sees what with `can(user, "manage_records")` and
+  `canEditRecord`, and send anyone else away from a form's address
+  (`redirect`). They never work out a rule or write a refusal.
+
+The browser test is `e2e/phase4.cjs`, with `e2e/phase4.seed.ts` (which
+leaves the day and the moment it ran in `phase4-seed.json` beside the test
+database, so the test can say which dates to expect). Each slice adds its
+numbered parts before "Phone", its phone checks to "Phone", and its lists
+to the last part ("Lists with nothing in them"). Every new control that
+only an Owner may have goes into `OWNER_CONTROLS` there, and the Advisor's
+pages are also checked whole with `controlsOf`, so a control nobody thought
+of cannot slip through. `rowsOf`, `factsOf` and `historyOf` read a list or
+a record's page as one line of text. One thing to know: what sits in a
+fold that is closed has no `innerText`; read it with `textContent` (as
+`namesOf` does) or open the fold first.
 
 ## The proposal form never loses what was typed
 
@@ -561,7 +621,13 @@ keeps one folder per slice, `.data/probes/p4-1/` for the first (the
 permission, home sections, vendors, order deadlines): `probes.py` has one
 entry per rule (the exact text, and what replaces it), `run.py` runs them
 (`run.py D4` only those whose label matches), `syntax.py` is the check
-that nothing was merely broken. Where two layers refuse the same thing with the same words (the app
+that nothing was merely broken. What the screens of that slice decide
+(who is shown which control, what a form sends, the sizes and wrapping on
+a phone) was tried the same way against the browser test, from
+`.data/probes/p4-1s/`: `probes.py` lists each change with the check that
+has to fail, `run.py batch2` applies a group of changes that cannot hide
+one another and runs `e2e/phase4.cjs` on the development server, and
+`run.py S1` runs one that stops the test on its own. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
 outside: test each on its own where you can (as
 `tests/database-refusals.test.ts` does) and say so in your report where you

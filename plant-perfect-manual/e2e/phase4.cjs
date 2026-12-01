@@ -356,7 +356,7 @@ async function main() {
   const vendorBlock = kale.getByRole("region", { name: "Vendors", exact: true });
   const blockRows = await rowsOf(vendorBlock.getByRole("list", { name: "Vendors" }));
   check("the block lists the first five vendors, A to Z, as the full list does", blockRows.join(" || ") === [ROW_BRANDT, ROW_MIKE, ROW_NORTHSIDE, ROW_PRAIRIE, ROW_ROASTERS].join(" || "), blockRows.join(" || "));
-  check("it says that there are more", (await vendorBlock.locator(".record-list-note").innerText()) === "These are the first 5. The rest are in the full list.");
+  check("it says that there are more", (await vendorBlock.locator(".record-list-note").innerText().catch(() => "missing")) === "These are the first 5. The rest are in the full list.");
   check("an Owner gets Open the full list and Add vendor there, as plain links", (await linksOf(vendorBlock.locator(".block-head"))) === "Open the full list|Add vendor", await linksOf(vendorBlock.locator(".block-head")));
   check("the block is drawn like neither Official nor Discussion, and has no button of theirs", (await vendorBlock.locator(".official-box, .discussion-box").count()) === 0 && (await vendorBlock.getByRole("button").count()) === 0 && (await kale.getByRole("button", { name: "Edit official" }).count()) === 1);
   await shot(kale, "p4-desktop-01-home-section-vendors", { fullPage: true });
@@ -548,6 +548,10 @@ async function main() {
   await saveVendor.click();
   check("Save on a vendor that was removed meanwhile says who removed it, and that what was typed is still there", await eventually(async () => (await alertText(editVendor)) === removedBy("Casey", "vendor")), await alertText(editVendor));
   check("the form stays, with everything typed", (await heldByVendorForm(editVendor)) === mikeTyped && kale.url() === `${mikeUrl}/edit` && (await saveVendor.isVisible()), await heldByVendorForm(editVendor));
+  // (Opened again by its address, the edit form of a removed vendor is not there any more.)
+  await kale.goto(`${mikeUrl}/edit`);
+  await kale.getByRole("heading", { level: 1 }).waitFor();
+  check("the edit form of a removed vendor cannot be opened: its address leads to the vendor's page, which has Restore", kale.url() === mikeUrl && (await mainOf(kale).locator("form").count()) === 0 && (await removedNotice(kale).getByRole("button", { name: "Restore" }).isVisible()), kale.url());
   await openList(kale, "/vendors", "Vendors");
   check("the removed vendor has left the list", (await namesOf(vendorList(kale))) === `Lena Brandt, Brandt Paper Goods|${JO}|Sam Ortega, Northside Electric|${PRAIRIE}|Red River Roasters|Valley Greenhouse Supply`, await namesOf(vendorList(kale)));
   await fold(kale, "Removed").locator("summary").click();
@@ -563,7 +567,9 @@ async function main() {
   await openList(kale, "/orders", "Order deadlines");
   rows = await rowsOf(orderList(kale));
   check("what is not confirmed is listed overdue first, then soonest first, each with its vendor", rows.join(" || ") === [ORDER_BEANS(), ORDER_BASKETS(), ORDER_POTATOES(), ORDER_POTS(), ORDER_ANNUALS(), ORDER_LIGHTS()].join(" || "), rows.join(" || "));
-  check("overdue is said in words that stand out without colour", (await orderList(kale).locator(".record-flag").allInnerTexts()).join("|") === `Overdue, was due ${nearDay(day(-8))}|Overdue, was due ${nearDay(day(-2))}` && (await orderList(kale).locator(".record-flag").first().evaluate((el) => `${getComputedStyle(el).color} ${getComputedStyle(el).fontWeight}`)) === "rgb(0, 0, 0) 700");
+  const flags = orderList(kale).locator(".record-flag");
+  const flagLook = (await flags.count()) > 0 ? await flags.first().evaluate((el) => `${getComputedStyle(el).color} ${getComputedStyle(el).fontWeight}`) : "missing";
+  check("overdue is said in words that stand out without colour", (await flags.allInnerTexts()).join("|") === `Overdue, was due ${nearDay(day(-8))}|Overdue, was due ${nearDay(day(-2))}` && flagLook === "rgb(0, 0, 0) 700", `${(await flags.allInnerTexts()).join("|")} / ${flagLook}`);
   check("an order that was submitted in time is not overdue, though its day has passed", rows[2] === ORDER_POTATOES() && day(-3) < dateKey(new Date()));
   check("an order from a vendor that was removed since still names it, with (removed)", (await orderList(kale).getByRole("link", { name: "Old Mill Pottery (removed)" }).count()) === 1);
   check("the list names its home section", (await linksOf(kale.getByRole("navigation", { name: "Manual section" }))) === "7.2 Order Deadlines");
@@ -688,9 +694,11 @@ async function main() {
   const saveOrder = editOrder.getByRole("button", { name: "Save changes" });
   check("a vendor that was removed since stays the order's choice, named with (removed)", (await shownIn(editVendorBox)) === "Old Mill Pottery (removed)" && (await heldByOrderForm(editOrder)) === JSON.stringify({ vendor: "Old Mill Pottery (removed)", newVendor: null, what: "Clay pots for the patio", dueDate: day(5), status: "Not started", business: "None", notes: "" }), await heldByOrderForm(editOrder));
   await editOrder.getByLabel("Order by").fill(day(6));
-  await saveOrder.click();
+  // Saved from the keyboard: Ctrl+Enter in the notes presses the form's button.
+  await editOrder.getByRole("textbox", { name: "Notes" }).click();
+  await kale.keyboard.press("Control+Enter");
   await kale.waitForURL(potsUrl);
-  check("saving something else leaves that vendor as it is", (await eventually(async () => (await factsOf(kale)) === `Vendor: Old Mill Pottery (removed) | Order by: ${fullDay(day(6))} | Status: [Not started] | Business: None | Notes: Not filled in`)) && (await historyOf(kale)) === `Added by Kale, ${addedOn(20)} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  check("saving something else (with Ctrl+Enter in the notes) leaves that vendor as it is", (await eventually(async () => (await factsOf(kale)) === `Vendor: Old Mill Pottery (removed) | Order by: ${fullDay(day(6))} | Status: [Not started] | Business: None | Notes: Not filled in`)) && (await historyOf(kale)) === `Added by Kale, ${addedOn(20)} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
   await kale.locator(".record-facts").getByRole("link", { name: "Old Mill Pottery (removed)" }).click();
   await kale.getByRole("heading", { level: 1, name: "Old Mill Pottery", exact: true }).waitFor();
   check("the link leads to the removed vendor's page, which lists the order", (await removedNotice(kale).locator("p").innerText()).startsWith(`Removed by Kale, ${addedOn(0)}.`) && (await namesOf(kale.getByRole("region", { name: "Order deadlines (1)" }))) === "Clay pots for the patio");
@@ -756,7 +764,7 @@ async function main() {
   await openList(kale, "/orders", "Order deadlines");
   await orderList(kale).getByRole("link", { name: "Coffee beans for opening week" }).click();
   await kale.getByRole("heading", { level: 1, name: "Coffee beans for opening week" }).waitFor();
-  check("an overdue one says so above its facts, in the same words as the list", (await kale.locator(".record-head-flag").innerText()) === `Overdue, was due ${nearDay(day(-8))}` && (await factsOf(kale)) === `Vendor: Red River Roasters | Order by: ${fullDay(day(-8))} | Status: [Not started] | Business: Coffee Shop | Notes: Not filled in`, await factsOf(kale));
+  check("an overdue one says so above its facts, in the same words as the list", (await kale.locator(".record-head-flag").innerText({ timeout: 3000 }).catch(() => "missing")) === `Overdue, was due ${nearDay(day(-8))}` && (await factsOf(kale)) === `Vendor: Red River Roasters | Order by: ${fullDay(day(-8))} | Status: [Not started] | Business: Coffee Shop | Notes: Not filled in`, await factsOf(kale));
   await kale.goto(awningUrl);
   await removeHere(kale, "Remove order deadline");
   await openList(kale, "/orders", "Order deadlines");
@@ -780,12 +788,16 @@ async function main() {
   await karen.getByRole("heading", { level: 1, name: PRAIRIE }).waitFor();
   check("a vendor's page shows her every field and the history, with no control at all", (await factsOf(karen)) === `Name: Dana Whitfield | Company: Prairie Sign Works | Phone: (701) 555-0142 | Email: dana@example.com | What they handle: Outdoor signs and banners | Business: Both | Last contacted: ${fullDay(day(-6))} | Notes: ${PRAIRIE_NOTES}` && (await historyOf(karen)) === `Added by Kale, ${addedOn(21)}` && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await historyOf(karen)} / ${await controlsOf(karen)}`);
   const prairieUrl = karen.url();
-  await karen.goto(`${prairieUrl}/edit`);
-  await karen.waitForURL(prairieUrl);
-  check("the address of the edit form sends her back to the vendor's page", (await karen.getByRole("form").count()) === 0 && (await karen.getByRole("heading", { level: 1 }).innerText()) === PRAIRIE);
-  await karen.goto(`${BASE_URL}/vendors/new`);
-  await karen.waitForURL(`${BASE_URL}/vendors`);
-  check("and the address of the New vendor form sends her to the list", (await karen.getByRole("form").count()) === 0 && (await karen.getByRole("heading", { level: 1 }).innerText()) === "Vendors");
+  // Where an Advisor ends up when she opens an address by hand, and whether a form is there.
+  const landsOn = async (address) => {
+    await karen.goto(address);
+    await karen.getByRole("heading", { level: 1 }).waitFor();
+    return `${karen.url().replace(BASE_URL, "")} ${await karen.getByRole("heading", { level: 1 }).innerText()} (${await mainOf(karen).locator("form").count()} forms)`;
+  };
+  let landed = await landsOn(`${prairieUrl}/edit`);
+  check("the address of the edit form sends her back to the vendor's page", landed === `${prairieUrl.replace(BASE_URL, "")} ${PRAIRIE} (0 forms)`, landed);
+  landed = await landsOn(`${BASE_URL}/vendors/new`);
+  check("and the address of the New vendor form sends her to the list", landed === "/vendors Vendors (1 forms)" && (await controlsOf(karen)) === "select:business|button:Apply", landed);
 
   await openList(karen, "/orders", "Order deadlines");
   rows = await rowsOf(orderList(karen));
@@ -796,11 +808,10 @@ async function main() {
   await orderList(karen).getByRole("link", { name: ANNUALS_NOW }).click();
   await karen.getByRole("heading", { level: 1, name: ANNUALS_NOW }).waitFor();
   check("an order deadline's page shows her the status as a word, and no control", (await factsOf(karen)).includes("| Status: Not started |") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await historyOf(karen)) === `Added by Kale, ${addedOn(7)} · Last changed by Kale, ${today()} | Status set by Kale, ${today()}`, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
-  await karen.goto(`${annualsUrl}/edit`);
-  await karen.waitForURL(annualsUrl);
-  await karen.goto(`${BASE_URL}/orders/new`);
-  await karen.waitForURL(`${BASE_URL}/orders`);
-  check("the addresses of the two order forms send her back as well", (await karen.getByRole("form").count()) === 0 && (await karen.getByRole("heading", { level: 1 }).innerText()) === "Order deadlines");
+  landed = await landsOn(`${annualsUrl}/edit`);
+  check("the address of an order deadline's edit form sends her back to its page", landed === `${annualsUrl.replace(BASE_URL, "")} ${ANNUALS_NOW} (0 forms)`, landed);
+  landed = await landsOn(`${BASE_URL}/orders/new`);
+  check("and the address of the New order deadline form sends her to the list", landed === "/orders Order deadlines (0 forms)", landed);
   await karen.goto(potsUrl);
   await karen.locator(".record-facts").getByRole("link", { name: "Old Mill Pottery (removed)" }).click();
   await karen.getByRole("heading", { level: 1, name: "Old Mill Pottery", exact: true }).waitFor();
@@ -1035,7 +1046,7 @@ async function main() {
   section("12. Lists with nothing in them");
   // Kale confirms every order deadline that is waiting, from the list.
   await openList(kale, "/orders", "Order deadlines");
-  for (;;) {
+  for (let turn = 0; turn < 30; turn += 1) {
     const waiting = orderList(kale).getByRole("combobox");
     const left = await waiting.count();
     if (left === 0) break;
@@ -1047,7 +1058,7 @@ async function main() {
   check("the home section still draws its block, with one sentence and both links", (await kale.getByRole("region", { name: "Order deadlines", exact: true }).locator("p.muted").innerText()) === "No order deadlines are waiting. The confirmed ones are in the full list." && (await linksOf(kale.getByRole("region", { name: "Order deadlines", exact: true }))) === "Open the full list|Add order deadline" && (await headings(kale)) === "Official|Order deadlines|Discussion");
   // Then he removes them all, and every vendor, each from its own page.
   const removeAll = async (address, heading, list, yes) => {
-    for (;;) {
+    for (let turn = 0; turn < 30; turn += 1) {
       await openList(kale, address, heading);
       if (list === "confirmed" && (await fold(kale, "Confirmed").count()) > 0) await fold(kale, "Confirmed").locator("summary").click();
       const links = list === "confirmed" ? fold(kale, "Confirmed").locator(".title") : vendorList(kale).locator(".title");

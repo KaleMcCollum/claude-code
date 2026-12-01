@@ -70,12 +70,12 @@
   gap: 0 20px;
 }
 
+/* (A long number or address wraps: the line they are in already says so.) */
 .record-contact a,
 .record-contact span {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  overflow-wrap: anywhere;
 }
 
 /* Kept as typed, spaces included (a phone number, an email address). */
