@@ -156,6 +156,11 @@
   margin-top: 8px;
 }
 
+/* A record's name is typed by a person and can be one long word. */
+.record .page-head h1 {
+  overflow-wrap: anywhere;
+}
+
 /* Said above the facts: "Overdue, was due Nov 3". */
 .record-head-flag {
   margin: -12px 0 16px;
@@ -172,6 +177,12 @@
 
 .record-actions {
   margin-top: 16px;
+}
+
+/* "Remove this vendor?" is brought into view when it opens: keep it clear
+   of the edge of the screen (and, on a phone, of the bar at the top). */
+.record-remove-question {
+  scroll-margin: calc(var(--topbar-height) + 12px) 0 16px;
 }
 
 /* ---------- A record's form ---------- */

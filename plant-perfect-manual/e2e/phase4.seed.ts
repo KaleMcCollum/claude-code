@@ -85,10 +85,12 @@ async function main() {
   // Opening the database creates it, with the starting sections and owners.
   const kale = await actorFor("kale@example.com");
   const casey = await actorFor("casey@example.com");
-  const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
-  // The day the dates below are counted from (US Central). The browser test
-  // reads it back, so the two can never disagree about what "today" was.
-  const today = centralDateKey();
+  // The moment and the day (US Central) everything below is counted from.
+  // The browser test reads both back, so the two can never disagree about
+  // what "today" and "21 days ago" were.
+  const startedAt = Date.now();
+  const daysAgo = (days: number) => new Date(startedAt - days * DAY_MS);
+  const today = centralDateKey(new Date(startedAt));
   const day = (offset: number) => addDays(today, offset);
 
   await asSystem((db) => db.insert(systemFlags).values({ key: "allow_set_time", value: true }).onConflictDoNothing());
@@ -206,7 +208,7 @@ async function main() {
 
   // Next to the test database, for the browser test to read.
   const folder = process.env.PGLITE_DIR ? path.dirname(process.env.PGLITE_DIR) : null;
-  if (folder) writeFileSync(path.join(folder, "phase4-seed.json"), JSON.stringify({ today }));
+  if (folder) writeFileSync(path.join(folder, "phase4-seed.json"), JSON.stringify({ today, at: startedAt }));
 
   await closeDb();
   console.log(`Added 7 vendors (1 removed) and 8 order deadlines (1 removed), counted from ${today}.`);

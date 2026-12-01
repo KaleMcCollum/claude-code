@@ -76,7 +76,7 @@ export default async function OrdersPage() {
           </nav>
         )}
         <h1>{RECORDS_KIND_LABELS.orders}</h1>
-        <p className="meta">What is not confirmed yet, soonest first.</p>
+        <p className="meta">What is not confirmed yet: overdue first, then soonest first.</p>
       </div>
 
       {canManage && (

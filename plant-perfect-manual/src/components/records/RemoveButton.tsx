@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import type { ActionResult } from "@/lib/actions";
 
 /** Shown when a request never reached the app (for example no phone signal). */
@@ -24,6 +24,14 @@ export function RemoveButton({ question, yes, action }: Props) {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, startWork] = useTransition();
+  const asked = useRef<HTMLDivElement>(null);
+
+  // The question is taller than the button it takes the place of. At the
+  // foot of a page on a phone its two buttons would open below the screen,
+  // and it would look as if nothing had happened: bring it into view.
+  useEffect(() => {
+    if (asking) asked.current?.scrollIntoView({ block: "nearest" });
+  }, [asking]);
 
   const problem = error && (
     <p className="notice error action-error" role="alert">
@@ -50,7 +58,7 @@ export function RemoveButton({ question, yes, action }: Props) {
   }
 
   return (
-    <div className="action-confirm" role="group" aria-label="Remove">
+    <div ref={asked} className="action-confirm record-remove-question" role="group" aria-label="Remove">
       <p>{question}</p>
       <div className="row">
         <button

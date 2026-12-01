@@ -50,7 +50,7 @@ export default async function VendorPage({ params }: PageProps) {
   const removed = removedLine(vendor);
 
   return (
-    <article>
+    <article className="record">
       <header className="page-head">
         <nav className="crumbs" aria-label="Back">
           <Link href="/vendors">{RECORDS_KIND_LABELS.vendors}</Link>
@@ -90,7 +90,7 @@ export default async function VendorPage({ params }: PageProps) {
             Edit
           </Link>
           <RemoveButton
-            question="Remove this vendor? It is hidden, not deleted, and can be restored from the list of vendors. Records that point at it keep their link."
+            question="Remove this vendor? It is hidden, not deleted, and can be restored from the list of vendors. What was recorded with this vendor still names it, with (removed) after the name."
             yes="Remove vendor"
             action={removeVendorAction.bind(null, vendor.id)}
           />

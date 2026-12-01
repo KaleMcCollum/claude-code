@@ -54,7 +54,7 @@ export default async function OrderPage({ params }: PageProps) {
   const removed = removedLine(order);
 
   return (
-    <article>
+    <article className="record">
       <header className="page-head">
         <nav className="crumbs" aria-label="Back">
           <Link href="/orders">{RECORDS_KIND_LABELS.orders}</Link>
