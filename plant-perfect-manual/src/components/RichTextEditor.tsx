@@ -19,7 +19,9 @@ import { type RichDoc, isEmptyDoc } from "@/lib/richtext";
  * It has two looks. The full one (official text) shows the formatting
  * buttons all the time. The compact one (notes and comments) is a small text
  * area that grows as you type, with Save right under it and the same
- * formatting buttons behind one "Formatting" button.
+ * formatting buttons behind one "Formatting" button. Inside a larger form
+ * (the notes of an operations record) the compact one has no Save of its
+ * own, and its "Formatting" button sits alone under the text.
  */
 
 /** Editors whose text is on its way to the server right now. */
@@ -522,6 +524,22 @@ export default function RichTextEditor({
     </button>
   );
 
+  // Compact look only: the one button that shows and hides the formatting buttons.
+  const toolsToggle = (
+    <button
+      type="button"
+      className="btn-text editor-tools-toggle"
+      aria-expanded={toolsOpen}
+      onMouseDown={keepCursor}
+      onClick={() => {
+        setToolsOpen(!toolsOpen);
+        setLinkOpen(false);
+      }}
+    >
+      Formatting
+    </button>
+  );
+
   return (
     <div ref={rootRef} className={compact ? "editor-block compact" : "editor-block"}>
       {outOfDate ? (
@@ -654,7 +672,11 @@ export default function RichTextEditor({
         </p>
       )}
 
-      {insideForm ? null : confirmDiscard ? (
+      {insideForm ? (
+        // The form has the buttons. The small look still needs its way to the
+        // formatting buttons: it sits alone under the text.
+        compact && <div className="editor-actions editor-in-form">{toolsToggle}</div>
+      ) : confirmDiscard ? (
         <div className="editor-actions">
           <span>{startsEmpty ? "Throw away what you typed?" : "Throw away your changes?"}</span>
           <button type="button" className="btn btn-danger" onClick={discard}>
@@ -689,20 +711,7 @@ export default function RichTextEditor({
           >
             Cancel
           </button>
-          {compact && (
-            <button
-              type="button"
-              className="btn-text editor-tools-toggle"
-              aria-expanded={toolsOpen}
-              onMouseDown={keepCursor}
-              onClick={() => {
-                setToolsOpen(!toolsOpen);
-                setLinkOpen(false);
-              }}
-            >
-              Formatting
-            </button>
-          )}
+          {compact && toolsToggle}
           {note && <span className="muted small">{note}</span>}
         </div>
       )}

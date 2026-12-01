@@ -27,6 +27,7 @@ import {
   parseSeen,
   readLongText,
   recordHistory,
+  removedLine,
   removedSentence,
   removedWhileEditing,
   requireChanged,
@@ -280,6 +281,14 @@ describe("the quiet history line of a record", () => {
     expect(historyLine({ addedAt: added, addedByName: null, changedAt: changed, changedByName: null })).toBe(
       `Added, Nov 3, 2026 ${String.fromCodePoint(0xb7)} Last changed, Nov 10, 2026`,
     );
+  });
+
+  it("a removed record says who removed it and when, and one that is not removed says nothing", () => {
+    expect(removedLine({ removedAt: changed, removedByName: "Casey" })).toBe("Removed by Casey, Nov 10, 2026");
+    expect(removedLine({ removedAt: changed, removedByName: null })).toBe("Removed, Nov 10, 2026");
+    expect(removedLine({ removedAt: null, removedByName: null })).toBeNull();
+    // (Who removed it is only kept together with when: without a time there is nothing to say.)
+    expect(removedLine({ removedAt: null, removedByName: "Casey" })).toBeNull();
   });
 });
 

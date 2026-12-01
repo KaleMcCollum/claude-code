@@ -425,3 +425,13 @@ export function statusSetLine(
   if (!record.statusAt || record.statusAt.getTime() === history.addedAt.getTime()) return null;
   return `Status set${record.statusByName ? ` by ${record.statusByName}` : ""}, ${formatDate(record.statusAt)}`;
 }
+
+/**
+ * "Removed by Kale, Nov 12, 2026": said on a removed record's own page and
+ * on its row in the "Removed" fold of its list. Nothing (null) while the
+ * record has not been removed.
+ */
+export function removedLine(record: { removedAt: Date | null; removedByName: string | null }): string | null {
+  if (!record.removedAt) return null;
+  return `Removed${record.removedByName ? ` by ${record.removedByName}` : ""}, ${formatDate(record.removedAt)}`;
+}

@@ -8,9 +8,11 @@ import { ActionButton } from "@/components/decisions/ActionButton";
 import { endorseConfirm } from "@/components/decisions/endorse";
 import { NoteBlock } from "@/components/notes/NoteBlock";
 import { toNoteBlockData } from "@/components/notes/data";
+import { HomeBlock } from "@/components/records/HomeBlock";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { loadHomeBlock } from "@/lib/home-blocks";
 import { loadDiscussion } from "@/lib/notes";
 import { approvalLine, endorsementLine, loadOfficial } from "@/lib/official";
 import { can } from "@/lib/permissions";
@@ -26,7 +28,7 @@ import {
 } from "@/lib/proposals";
 import { isEmptyDoc } from "@/lib/richtext";
 import { isUuid, loadTree, pathTo } from "@/lib/sections";
-import { formatDate } from "@/lib/time";
+import { centralDateKey, formatDate } from "@/lib/time";
 import { loadUserNames } from "@/lib/users";
 import { addApprovalAction, endorseProposalAction } from "../../proposals/actions";
 
@@ -64,6 +66,8 @@ function Choice({ href, current, children }: { href: string; current: boolean; c
 const loadPage = cache(async (id: string) => {
   const user = await requireUser();
   if (!isUuid(id)) return null;
+  // The US Central day, for what is overdue in a list of records shown here.
+  const today = centralDateKey();
   return asUser(user.id, async (tx) => {
     const tree = await loadTree(tx);
     const path = pathTo(tree, id);
@@ -75,6 +79,10 @@ const loadPage = cache(async (id: string) => {
       tree,
       path,
       node,
+      today,
+      // A section that is the home of a list of operations records (7.1
+      // Vendor Contacts, 7.2 Order Deadlines) shows that list; null otherwise.
+      homeBlock: await loadHomeBlock(tx, id, today),
       official,
       // The approved change behind the text on screen: its approvals can still grow.
       officialProposal: official ? await loadProposal(tx, official.proposalId) : null,
@@ -93,7 +101,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function SectionPage({ params, searchParams }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, tree, path, node, official, officialProposal, waiting, approvers, names } = data;
+  const { user, tree, path, node, today, homeBlock, official, officialProposal, waiting, approvers, names } = data;
 
   // The Discussion's order and business filter live in the address.
   const query = await searchParams;
@@ -226,6 +234,9 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
           )}
         </div>
       </OfficialBlock>
+
+      {/* The list this section is the home of, if any: between Official and Discussion, and part of neither. */}
+      {homeBlock && <HomeBlock block={homeBlock} canManage={can(user, "manage_records")} today={today} />}
 
       <section className="block" aria-labelledby="discussion-heading">
         <div className="block-head">
