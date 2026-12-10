@@ -16,7 +16,7 @@ import {
   waitingText,
 } from "@/lib/proposals";
 import { loadTree } from "@/lib/sections";
-import { type StaleSection, loadToday } from "@/lib/today";
+import { type StaleSection, countdown, loadToday } from "@/lib/today";
 import { formatDate, formatDateKey, formatDateKeyLong } from "@/lib/time";
 import { addApprovalAction } from "./proposals/actions";
 
@@ -24,13 +24,6 @@ export const metadata: Metadata = { title: "Today" };
 
 /** How many stale sections are listed before the "Show all" line. */
 const STALE_SHOWN = 8;
-
-function countdown(days: number): string {
-  if (days > 1) return `${days} days until opening`;
-  if (days === 1) return "1 day until opening";
-  if (days === 0) return "Opening day is today";
-  return days === -1 ? "Opened 1 day ago" : `Opened ${-days} days ago`;
-}
 
 /**
  * What an earlier one-person change of a section is called in the line under

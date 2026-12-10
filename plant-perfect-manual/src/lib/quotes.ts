@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Queryable, type Tx, asUser } from "@/db/client";
 import { quotes, sections, users, vendors } from "@/db/schema";
@@ -334,6 +334,47 @@ export async function listQuotesOfVendor(
   const rows = await selectQuotes(q)
     .where(and(eq(quotes.vendorId, vendorId), isNull(quotes.removedAt)))
     .orderBy(desc(quotes.createdAt), desc(quotes.id))
+    .limit(limit + 1);
+  return cutList(
+    rows.map((row) => toView(row, around)),
+    limit,
+  );
+}
+
+/**
+ * The quotes linked to one manual section that are not removed, whatever
+ * their status, newest first (for "Linked records" on the section's page).
+ */
+export async function listQuotesOfSection(
+  q: Queryable,
+  sectionId: string,
+  limit: number = LIST_SHOWN,
+): Promise<RecordList<QuoteView>> {
+  if (!isUuid(sectionId)) return { rows: [], more: false };
+  const around = await loadAround(q);
+  const rows = await selectQuotes(q)
+    .where(and(eq(quotes.sectionId, sectionId), isNull(quotes.removedAt)))
+    .orderBy(desc(quotes.createdAt), desc(quotes.id))
+    .limit(limit + 1);
+  return cutList(
+    rows.map((row) => toView(row, around)),
+    limit,
+  );
+}
+
+/**
+ * The quotes to follow up, for "Coming up" on Today: Requested or
+ * Received, with a "Valid until" date up to and including `until` (so
+ * every one whose date has passed, and those that run out in the days
+ * ahead), the earliest date first. A quote with no "Valid until" date is
+ * never among them, and neither is one that was Approved or Declined.
+ * Removed ones are left out.
+ */
+export async function listQuoteFollowUps(q: Queryable, until: string, limit: number = LIST_SHOWN): Promise<RecordList<QuoteView>> {
+  const around = await loadAround(q);
+  const rows = await selectQuotes(q)
+    .where(and(isNull(quotes.removedAt), inArray(quotes.status, ["requested", "received"]), lte(quotes.validUntil, until)))
+    .orderBy(asc(quotes.validUntil), asc(quotes.createdAt), asc(quotes.id))
     .limit(limit + 1);
   return cutList(
     rows.map((row) => toView(row, around)),

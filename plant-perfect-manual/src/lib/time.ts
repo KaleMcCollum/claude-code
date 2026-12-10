@@ -90,6 +90,13 @@ export function addDays(dateKey: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** The Monday of the week a date key is in. Weeks run from Monday to Sunday. */
+export function mondayOf(dateKey: string): string {
+  // (0 is Sunday, 1 is Monday.)
+  const weekday = dateKeyAtNoon(dateKey).getUTCDay();
+  return addDays(dateKey, -((weekday + 6) % 7));
+}
+
 /** Whole days from `from` to `to` (negative if `to` is earlier). */
 export function daysBetween(from: string, to: string): number {
   return Math.round((dateKeyAtNoon(to).getTime() - dateKeyAtNoon(from).getTime()) / 86_400_000);

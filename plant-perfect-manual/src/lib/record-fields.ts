@@ -385,3 +385,10 @@ export function tiedRecordPath(kind: TieKind, id: string): string {
   if (kind === "todo") return todoPath(id);
   return `${kind === "order" ? RECORDS_KIND_PATHS.orders : RECORDS_KIND_PATHS.quotes}/${id}`;
 }
+
+/** What the timeline calls the two days it names that are not milestones, and a milestone that has no date. */
+export const TIMELINE_WORDS = {
+  today: "Today",
+  openingDay: "Opening day",
+  noDate: "No date yet",
+} as const;

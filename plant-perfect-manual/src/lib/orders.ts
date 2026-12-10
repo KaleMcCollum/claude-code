@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Queryable, type Tx, asUser } from "@/db/client";
 import { orderDeadlines, users, vendors } from "@/db/schema";
@@ -205,6 +205,28 @@ export async function listOrders(
       asc(orderDeadlines.createdAt),
       asc(orderDeadlines.id),
     )
+    .limit(limit + 1);
+  return cutList(
+    rows.map((row) => toView(row, today)),
+    limit,
+  );
+}
+
+/**
+ * The order deadlines that belong under "Coming up" on Today: Not started,
+ * with an order-by date up to and including `until` (so everything that is
+ * overdue, and what is due in the days ahead), soonest first. Removed ones
+ * are left out.
+ */
+export async function listOrdersDue(
+  q: Queryable,
+  today: string,
+  until: string,
+  limit: number = LIST_SHOWN,
+): Promise<RecordList<OrderView>> {
+  const rows = await selectOrders(q)
+    .where(and(isNull(orderDeadlines.removedAt), eq(orderDeadlines.status, "not_started"), lte(orderDeadlines.dueDate, until)))
+    .orderBy(asc(orderDeadlines.dueDate), asc(orderDeadlines.createdAt), asc(orderDeadlines.id))
     .limit(limit + 1);
   return cutList(
     rows.map((row) => toView(row, today)),

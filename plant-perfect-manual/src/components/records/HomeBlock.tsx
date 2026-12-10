@@ -44,6 +44,8 @@ function rowsOf(block: HomeBlockData, today: string) {
  * pages). Each later slice adds its list's rows here.
  */
 export function HomeBlock({ block, canManage, today }: Props) {
+  // The timeline's rows are drawn by the screens of its slice; until then its home section shows nothing.
+  if (block.kind === "timeline") return null;
   const addLabel = ADD_LABELS[block.kind];
   return (
     <section className="block records-home" aria-labelledby="records-heading">

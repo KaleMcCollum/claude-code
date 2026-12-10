@@ -8,6 +8,7 @@ import {
   formatDateKeyLong,
   formatTime,
   isDateKey,
+  mondayOf,
 } from "@/lib/time";
 
 describe("dates are in US Central time", () => {
@@ -30,6 +31,20 @@ describe("dates are in US Central time", () => {
     expect(daysBetween("2026-11-10", "2027-03-01")).toBe(111);
     expect(daysBetween("2027-03-01", "2026-11-10")).toBe(-111);
     expect(daysBetween("2026-11-10", "2026-11-10")).toBe(0);
+  });
+
+  it("finds the Monday a week starts on, also across a month and a year", () => {
+    // Nov 9, 2026 is a Monday.
+    expect(formatDateKeyLong("2026-11-09")).toBe("Monday, November 9, 2026");
+    expect(mondayOf("2026-11-09")).toBe("2026-11-09");
+    expect(mondayOf("2026-11-10")).toBe("2026-11-09");
+    expect(mondayOf("2026-11-14")).toBe("2026-11-09");
+    // Sunday is the last day of its week, not the first of the next.
+    expect(mondayOf("2026-11-15")).toBe("2026-11-09");
+    expect(mondayOf("2026-11-16")).toBe("2026-11-16");
+    expect(mondayOf("2026-12-01")).toBe("2026-11-30");
+    expect(mondayOf("2027-01-01")).toBe("2026-12-28");
+    expect(mondayOf("2027-03-14")).toBe("2027-03-08");
   });
 
   it("formats date keys without shifting the day", () => {

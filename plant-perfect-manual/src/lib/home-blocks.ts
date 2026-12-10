@@ -1,8 +1,10 @@
 import type { Queryable } from "@/db/client";
+import { type MilestoneView, listMilestones, listMilestonesAhead } from "./milestones";
 import { type OrderView, listConfirmedOrders, listOrders } from "./orders";
 import { type PaymentView, listPayments } from "./payments";
-import { type QuoteView, listQuotes } from "./quotes";
-import { HOME_BLOCK_SHOWN, RECORDS_KIND_LABELS, RECORDS_KIND_PATHS, loadRecordsHomes } from "./records";
+import { type QuoteView, listQuotes, listQuotesOfSection } from "./quotes";
+import { HOME_BLOCK_SHOWN, LIST_SHOWN, RECORDS_KIND_LABELS, RECORDS_KIND_PATHS, loadRecordsHomes } from "./records";
+import { type TodoView, listTodosOfSection } from "./todos";
 import { type VendorView, listVendors } from "./vendors";
 
 /**
@@ -17,9 +19,12 @@ import { type VendorView, listVendors } from "./vendors";
  * when the list is empty, so that the first record can be added from
  * there.
  *
- * Each slice of Phase 4 adds its lists here: vendors and order deadlines
- * first, then quotes and payments; the timeline follows. Until a list is
- * built, its home section draws nothing (`loadHomeBlock` hands back null).
+ * All five lists have their block: vendors, order deadlines, quotes,
+ * payments and the timeline (10 Opening Timeline shows the milestones
+ * still to come).
+ *
+ * Any section, a home section or not, also shows the records that are
+ * linked to it, under "Linked records": see `loadLinkedRecords` below.
  */
 
 type BlockBase = {
@@ -37,12 +42,13 @@ export type HomeBlock =
   | (BlockBase & { kind: "vendors"; rows: VendorView[] })
   | (BlockBase & { kind: "orders"; rows: OrderView[] })
   | (BlockBase & { kind: "quotes"; rows: QuoteView[] })
-  | (BlockBase & { kind: "payments"; rows: PaymentView[] });
+  | (BlockBase & { kind: "payments"; rows: PaymentView[] })
+  | (BlockBase & { kind: "timeline"; rows: MilestoneView[] });
 
 /**
  * The block for this section's page, or null when the section is not the
- * home of a list (or of one that is not built yet). `today` is the US
- * Central day (`centralDateKey()`), for saying what is overdue.
+ * home of a list. `today` is the US Central day (`centralDateKey()`), for
+ * saying what is overdue.
  */
 export async function loadHomeBlock(q: Queryable, sectionId: string, today: string): Promise<HomeBlock | null> {
   const kind = (await loadRecordsHomes(q)).bySection.get(sectionId);
@@ -76,5 +82,54 @@ export async function loadHomeBlock(q: Queryable, sectionId: string, today: stri
     const { rows, more } = await listPayments(q, {}, HOME_BLOCK_SHOWN);
     return { kind, label: RECORDS_KIND_LABELS.payments, path: RECORDS_KIND_PATHS.payments, rows, more, emptyText: "No payments yet." };
   }
+  if (kind === "timeline") {
+    // The milestones still to come: what is overdue first, then by date. (Opening day and the weeks are on the timeline page.)
+    const { rows, more } = await listMilestonesAhead(q, today, HOME_BLOCK_SHOWN);
+    const allBehind = rows.length === 0 && (await listMilestones(q, today)).length > 0;
+    return {
+      kind,
+      label: RECORDS_KIND_LABELS.timeline,
+      path: RECORDS_KIND_PATHS.timeline,
+      rows,
+      more,
+      emptyText: allBehind ? "No milestones are still to come. The ones that are done are in the full list." : "No milestones yet.",
+    };
+  }
   return null;
+}
+
+// ------------------------------------------------------------ linked records
+
+/**
+ * The records linked to one manual section, for "Linked records" on that
+ * section's page (between Official and Discussion, like a home block):
+ * its to-dos that are not done, and its quotes. (Documents join them in
+ * the slice that builds the documents library.)
+ */
+export type LinkedRecords = {
+  /** The to-dos linked to this section that are not done, by due date. */
+  todos: TodoView[];
+  /** True when there are more to-dos than are shown. */
+  moreTodos: boolean;
+  /** The quotes linked to this section, newest first, whatever their status. */
+  quotes: QuoteView[];
+  moreQuotes: boolean;
+};
+
+/**
+ * What is linked to this section, or null when nothing is: the page then
+ * draws no "Linked records" at all. Only records linked to this very
+ * section count, not those of the sections under it. Removed records are
+ * left out. `today` is the US Central day (`centralDateKey()`).
+ */
+export async function loadLinkedRecords(
+  q: Queryable,
+  sectionId: string,
+  today: string,
+  limit: number = LIST_SHOWN,
+): Promise<LinkedRecords | null> {
+  const todos = await listTodosOfSection(q, sectionId, today, limit);
+  const quotes = await listQuotesOfSection(q, sectionId, limit);
+  if (todos.rows.length === 0 && quotes.rows.length === 0) return null;
+  return { todos: todos.rows, moreTodos: todos.more, quotes: quotes.rows, moreQuotes: quotes.more };
 }
