@@ -69,6 +69,7 @@ export {
   type TimelineView,
   isMilestoneStatus,
   isTimelineView,
+  milestoneOnTimelinePath,
   milestonePath,
   tieValue,
   tiedRecordPath,

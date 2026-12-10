@@ -380,6 +380,16 @@ export function milestonePath(milestoneId: string): string {
   return `${RECORDS_KIND_PATHS.timeline}/${milestoneId}`;
 }
 
+/**
+ * Where a milestone stands on the timeline page: the page, at the
+ * milestone. Search leads here. (The timeline page gives each milestone's
+ * row the id `milestone-<id>`, as the Daily Log gives each note
+ * `note-<id>`.)
+ */
+export function milestoneOnTimelinePath(milestoneId: string): string {
+  return `${RECORDS_KIND_PATHS.timeline}#milestone-${milestoneId}`;
+}
+
 /** Where the page of the record a milestone is tied to is. */
 export function tiedRecordPath(kind: TieKind, id: string): string {
   if (kind === "todo") return todoPath(id);

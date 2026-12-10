@@ -274,7 +274,9 @@ describe("search", () => {
     // Search text is taken literally, not as a pattern.
     expect((await run("%")).official).toEqual([]);
     expect((await run("100%_")).sections).toEqual([]);
-    // Too short to search.
-    expect(await run("c")).toEqual({ sections: [], official: [], notes: [], comments: [], proposals: [], moreNotes: false, moreComments: false });
+    // Too short to search: every group is there (the lists of records too), and empty.
+    const nothing = await run("c");
+    expect(nothing).toMatchObject({ sections: [], official: [], notes: [], comments: [], proposals: [], moreNotes: false, moreComments: false });
+    expect(Object.values(nothing).filter((group) => (Array.isArray(group) ? group.length > 0 : group !== false))).toEqual([]);
   });
 });

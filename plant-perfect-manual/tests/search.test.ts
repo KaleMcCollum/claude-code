@@ -27,6 +27,33 @@ const doc = (text: string): RichDoc => ({
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
 
+/**
+ * What a search that finds nothing hands back: every group the page draws,
+ * empty. (The six groups of operations records have their own tests, in
+ * tests/search-records.test.ts.)
+ */
+const NOTHING_FOUND = {
+  sections: [],
+  official: [],
+  notes: [],
+  comments: [],
+  proposals: [],
+  todos: [],
+  quotes: [],
+  vendors: [],
+  payments: [],
+  orders: [],
+  milestones: [],
+  moreNotes: false,
+  moreComments: false,
+  moreTodos: false,
+  moreQuotes: false,
+  moreVendors: false,
+  morePayments: false,
+  moreOrders: false,
+  moreMilestones: false,
+};
+
 const tree = () => asSystem((db) => loadTree(db));
 const run = (query: string, filters?: SearchFilters) =>
   asSystem(async (db) => search(db, await loadTree(db), query, filters));
@@ -120,7 +147,8 @@ describe("search", () => {
     expect((await run("C:\\plants")).notes.map((n) => n.excerpt)).toEqual(["plant list is in C:\\plants\\2027"]);
     expect((await run("plants\\")).notes).toHaveLength(1);
     expect((await run("\\screws")).notes).toHaveLength(0);
-    expect(await run("s")).toEqual({ sections: [], official: [], notes: [], comments: [], proposals: [], moreNotes: false, moreComments: false });
+    // Too short to search: every group is there, empty.
+    expect(await run("s")).toEqual(NOTHING_FOUND);
   });
 
   it("filters by date range (Central days)", async () => {
@@ -145,15 +173,7 @@ describe("search", () => {
     expect((await run("coffee", { sectionId: people })).official.map((s) => s.title)).toEqual(["Wages"]);
     expect((await run("scanners can wait", { sectionId: people })).comments).toHaveLength(1);
     expect((await run("scanners can wait", { sectionId: pos })).comments).toEqual([]);
-    expect(await run("scanners", { sectionId: "00000000-0000-4000-8000-000000000000" })).toEqual({
-      sections: [],
-      official: [],
-      notes: [],
-      comments: [],
-      proposals: [],
-      moreNotes: false,
-      moreComments: false,
-    });
+    expect(await run("scanners", { sectionId: "00000000-0000-4000-8000-000000000000" })).toEqual(NOTHING_FOUND);
   });
 
   it("filters by business, where Both counts for each", async () => {

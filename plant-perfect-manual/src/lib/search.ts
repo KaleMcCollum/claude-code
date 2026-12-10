@@ -28,6 +28,7 @@ import {
   type QuoteStatus,
   RECORDS_KIND_PATHS,
   type TodoStatus,
+  milestoneOnTimelinePath,
   todoPath,
 } from "./record-fields";
 import { type SectionNode, findNode, flattenTree } from "./sections";
@@ -221,7 +222,25 @@ export type SearchResults = {
 };
 
 export const MAX_PER_TYPE = 50;
-const NO_RECORDS = {
+
+/** The part of the results that holds the operations records. */
+type RecordResults = Pick<
+  SearchResults,
+  | "todos"
+  | "quotes"
+  | "vendors"
+  | "payments"
+  | "orders"
+  | "milestones"
+  | "moreTodos"
+  | "moreQuotes"
+  | "moreVendors"
+  | "morePayments"
+  | "moreOrders"
+  | "moreMilestones"
+>;
+
+const NO_RECORDS: RecordResults = {
   todos: [],
   quotes: [],
   vendors: [],
@@ -558,7 +577,7 @@ async function searchRecords(
   words: string[],
   filters: SearchFilters,
   scope: { businessTags: BusinessTag[] | null; sectionIds: string[] | null },
-): Promise<typeof NO_RECORDS & Pick<SearchResults, "todos" | "quotes" | "vendors" | "payments" | "orders" | "milestones">> {
+): Promise<RecordResults> {
   const { businessTags, sectionIds } = scope;
   const hasDate = Boolean(filters.from || filters.to);
   /** Every word must appear somewhere in the text a kind is searched by. */
@@ -830,7 +849,7 @@ async function searchRecords(
     })),
     milestones: foundMilestones.hits.map((found) => ({
       id: found.view.id,
-      href: milestoneOnTimeline(found.view.id),
+      href: milestoneOnTimelinePath(found.view.id),
       name: found.view.name,
       date: found.view.date,
       statusWords: found.view.statusWords,
@@ -845,13 +864,4 @@ async function searchRecords(
     moreOrders: foundOrders.more,
     moreMilestones: foundMilestones.more,
   };
-}
-
-/**
- * Where a milestone that was found leads: the timeline page, at the
- * milestone. (The timeline page gives each milestone's row the id
- * `milestone-<id>`, as the Daily Log gives each note `note-<id>`.)
- */
-export function milestoneOnTimeline(milestoneId: string): string {
-  return `${RECORDS_KIND_PATHS.timeline}#milestone-${milestoneId}`;
 }
