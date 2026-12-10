@@ -14,6 +14,7 @@ import {
   NO_PERMISSION,
   type RecordHistory,
   type RecordList,
+  aToZ,
   cleanAsTyped,
   cleanLine,
   cutList,
@@ -208,13 +209,6 @@ function toView(row: VendorRow): VendorView {
     removedByName: row.removedByName,
   };
 }
-
-/**
- * A to Z the way a person reads a list: capitals and accents do not
- * count, and "Shop 9" comes before "Shop 10". Done here and not by the
- * database, so that the order is the same on every database the app runs on.
- */
-const aToZ = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 
 /** A to Z by what is shown: the company (the name, for a person without one), then the name. */
 function byLabel(a: { name: string | null; company: string | null; id: string }, b: typeof a): number {

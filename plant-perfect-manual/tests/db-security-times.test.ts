@@ -11,16 +11,20 @@ import {
   notes,
   officialVersions,
   orderDeadlines,
+  payments,
   proposalNotes,
   proposals,
+  quotes,
   sections,
   vendors,
 } from "@/db/schema";
 import { addNote } from "@/lib/notes";
 import { loadOfficial, saveOfficial } from "@/lib/official";
 import { addOrder, loadOrder, removeOrder, restoreOrder, setOrderStatus } from "@/lib/orders";
+import { addPayment, loadPayment, removePayment, restorePayment } from "@/lib/payments";
 import type { Actor } from "@/lib/permissions";
 import { approveAlone, createProposal, listOneOwnerDecisions } from "@/lib/proposals";
+import { addQuote, loadQuote, removeQuote, restoreQuote, setQuoteStatus } from "@/lib/quotes";
 import type { RichDoc } from "@/lib/richtext";
 import { centralDateKey } from "@/lib/time";
 import { NEW_VENDOR, addVendor, loadVendor, removeVendor, restoreVendor } from "@/lib/vendors";
@@ -298,6 +302,84 @@ describe("database rules: times are the real time", () => {
     });
   });
 
+  it("a quote and a payment cannot be added, or removed, at a time in the past or the future", async () => {
+    const [supplier] = await asUser(kale.id, (tx) => tx.insert(vendors).values({ company: "Dated Sign Works", createdBy: kale.id }).returning());
+    const quote = (createdAt?: Date) =>
+      asUser(kale.id, (tx) =>
+        tx.insert(quotes).values({ project: "Dated quote", vendorId: supplier.id, businessTag: "garden_center", createdBy: kale.id, createdAt }).returning(),
+      );
+    const payment = (createdAt?: Date) =>
+      asUser(kale.id, (tx) =>
+        tx
+          .insert(payments)
+          .values({ paidOn: "2026-11-10", vendorId: supplier.id, amountCents: BigInt(5000), method: "check", businessTag: "garden_center", createdBy: kale.id, createdAt })
+          .returning(),
+      );
+    const [quoted] = await quote(new Date());
+    const [paid] = await payment(new Date());
+    const removeQuoteAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) => tx.update(quotes).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(quotes.id, quoted.id)).returning());
+    const removePaymentAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) => tx.update(payments).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(payments.id, paid.id)).returning());
+    await withRealTimeOnly(async () => {
+      for (const add of [quote, payment]) {
+        expect(await refusal(add(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(add(FUTURE))).toMatch(NOT_NOW);
+        expect(await refusal(add(new Date(Date.now() - 2 * HOURS)))).toMatch(NOT_NOW);
+        expect(await add(new Date(Date.now() - HOURS / 2))).toHaveLength(1);
+        expect(await add(new Date())).toHaveLength(1);
+        expect(await add()).toHaveLength(1);
+      }
+      for (const remove of [removeQuoteAt, removePaymentAt]) {
+        expect(await refusal(remove(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(remove(FUTURE))).toMatch(NOT_NOW);
+        expect(await remove(new Date())).toMatchObject([{ removedBy: kale.id }]);
+        // Restoring carries no time; removing again at a made-up time is refused again.
+        expect(await remove(null)).toMatchObject([{ removedAt: null, removedBy: null }]);
+        expect(await refusal(remove(OLD))).toMatch(NOT_NOW);
+      }
+      // The days a person types on them (received, valid until, work date, paid on) are not times
+      // something happened: any day is fine, long past or far off.
+      const [dated] = await asUser(kale.id, (tx) =>
+        tx
+          .insert(quotes)
+          .values({ project: "Old and far", vendorId: supplier.id, businessTag: "both", receivedOn: "2019-05-01", validUntil: "2031-03-01", workDate: "2032-06-15", createdBy: kale.id })
+          .returning(),
+      );
+      expect(dated).toMatchObject({ receivedOn: "2019-05-01", validUntil: "2031-03-01", workDate: "2032-06-15" });
+      const [longAgo] = await asUser(kale.id, (tx) =>
+        tx.insert(payments).values({ paidOn: "2019-05-01", vendorId: supplier.id, amountCents: BigInt(100), method: "cash", businessTag: "both", createdBy: kale.id }).returning(),
+      );
+      expect(longAgo.paidOn).toBe("2019-05-01");
+    });
+    // With the switch on (as in every other test file) a set time is taken.
+    expect(await quote(OLD)).toMatchObject([{ createdAt: OLD, statusAt: OLD }]);
+    expect(await payment(OLD)).toMatchObject([{ createdAt: OLD }]);
+  });
+
+  it("the rules for quotes and payments cannot be used to back-date either, and work at the real time", async () => {
+    const quoteForm = { project: "Back-dated", vendorId: NEW_VENDOR, newVendor: "Back-dated Paving", amount: "100", receivedOn: "", validUntil: "", workDate: "", businessTag: "both", sectionId: "" };
+    const paymentForm = { paidOn: "2026-11-10", vendorId: NEW_VENDOR, newVendor: "Back-dated Wiring", amount: "100", method: "check", purpose: "", businessTag: "both", quoteId: "" };
+    await withRealTimeOnly(async () => {
+      expect(await refusal(addQuote(kale, { ...quoteForm, now: OLD }))).toMatch(NOT_NOW);
+      expect(await refusal(addPayment(kale, { ...paymentForm, now: OLD }))).toMatch(NOT_NOW);
+      expect(await asSystem((db) => db.select().from(vendors).where(eq(vendors.company, "Back-dated Paving")))).toEqual([]);
+      expect(await asSystem((db) => db.select().from(vendors).where(eq(vendors.company, "Back-dated Wiring")))).toEqual([]);
+
+      const { id: quoteId, vendorId } = await addQuote(kale, { ...quoteForm, project: "Real time quote", newVendor: "Real Time Paving" });
+      const { id: paymentId } = await addPayment(casey, { ...paymentForm, vendorId, quoteId });
+      await setQuoteStatus(casey, quoteId, "approved");
+      await removePayment(casey, paymentId);
+      await removeQuote(casey, quoteId);
+      const near = (time: Date | null | undefined) => time != null && Math.abs(time.getTime() - Date.now()) < HOURS;
+      const quote = (await asSystem((db) => loadQuote(db, quoteId)))!;
+      const payment = (await asSystem((db) => loadPayment(db, paymentId)))!;
+      expect([near(quote.statusAt), near(quote.removedAt), near(payment.removedAt), near(payment.updatedAt)]).toEqual([true, true, true, true]);
+      await restoreQuote(kale, quoteId);
+      await restorePayment(kale, paymentId);
+    });
+  });
+
   it("only binds the app's role, and only someone with full database access can lift it", async () => {
     await withRealTimeOnly(async () => {
       const allowed = async (userId: string) => {
@@ -346,9 +428,13 @@ describe("database rules: times are the real time", () => {
       "official_versions.created_at on insert",
       "order_deadlines.created_at on insert",
       "order_deadlines.removed_at on update",
+      "payments.created_at on insert",
+      "payments.removed_at on update",
       "proposal_notes.created_at on insert",
       "proposals.created_at on insert",
       "proposals.decided_at on update",
+      "quotes.created_at on insert",
+      "quotes.removed_at on update",
       "sections.archived_at on update",
       "sections.created_at on insert",
       "sections.updated_at on update",

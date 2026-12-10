@@ -1,9 +1,11 @@
 import { asc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem } from "@/db/client";
-import { activityLog, orderDeadlines, vendors } from "@/db/schema";
+import { activityLog, orderDeadlines, payments, vendors } from "@/db/schema";
 import { addOrder, loadOrder, setOrderStatus } from "@/lib/orders";
+import { type PaymentInput, addPayment, editPayment, listPaymentsOfQuote, loadPayment, paymentTotals, removePayment } from "@/lib/payments";
 import { type Actor, AppError } from "@/lib/permissions";
+import { type QuoteInput, addQuote, editQuote, loadQuote, setQuoteStatus } from "@/lib/quotes";
 import { type VendorInput, addVendor, editVendor, loadVendor, removeVendor } from "@/lib/vendors";
 import { actorFor, withTestDatabase } from "./helpers/db";
 
@@ -54,6 +56,27 @@ const form = (fields: Partial<VendorInput>): VendorInput => ({
   ...fields,
 });
 const vendor = async (id: string) => (await asSystem((db) => loadVendor(db, id)))!;
+const quoteForm = (vendorId: string, fields: Partial<QuoteInput>): QuoteInput => ({
+  project: "Parking lot striping",
+  vendorId,
+  amount: "4200",
+  receivedOn: "",
+  validUntil: "",
+  workDate: "",
+  businessTag: "garden_center",
+  sectionId: "",
+  ...fields,
+});
+const paymentForm = (vendorId: string, fields: Partial<PaymentInput>): PaymentInput => ({
+  paidOn: "2026-11-10",
+  vendorId,
+  amount: "100",
+  method: "check",
+  purpose: "",
+  businessTag: "garden_center",
+  quoteId: "",
+  ...fields,
+});
 const linesOf = (id: string) =>
   asSystem((db) => db.select().from(activityLog).where(eq(activityLog.entityId, id)).orderBy(asc(activityLog.id)));
 
@@ -164,5 +187,102 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       const [row] = await asSystem((db) => db.select().from(orderDeadlines).where(eq(orderDeadlines.id, id)));
       expect(row.updatedBy).toBe(order.status === "submitted" ? kale.id : casey.id);
     }
+  });
+  it("two people save the same quote from pages opened at the same time: one goes through, the other is told who changed it", async () => {
+    const supplier = await addVendor(kale, form({ company: "Lakeside Paving" }));
+    const { id } = await addQuote(kale, quoteForm(supplier.id, {}));
+    for (let round = 0; round < 12; round += 1) {
+      await sleep(3);
+      const seen = (await asSystem((db) => loadQuote(db, id)))!.updatedAt.toISOString();
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => editQuote(kale, id, quoteForm(supplier.id, { amount: `${4300 + round}` }), seen),
+        () => editQuote(casey, id, quoteForm(supplier.id, { amount: "4200", workDate: `2027-04-${String(round + 1).padStart(2, "0")}` }), seen),
+        round % 3,
+      );
+      // Exactly one of the two was saved.
+      expect([byKale.ok, byCasey.ok].filter(Boolean)).toHaveLength(1);
+      const now = (await asSystem((db) => loadQuote(db, id)))!;
+      if (byKale.ok) {
+        expect(shown(byCasey)).toBe(
+          "Kale changed this quote while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now.amountCents).toBe(`${4300 + round}00`);
+      } else {
+        expect(shown(byKale)).toBe(
+          "Casey changed this quote while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ amountCents: "420000", workDate: `2027-04-${String(round + 1).padStart(2, "0")}` });
+      }
+      expect((await linesOf(id)).length).toBe(before + 1);
+      // Back to where each round starts.
+      await editQuote(kale, id, quoteForm(supplier.id, {}), now.updatedAt.toISOString());
+    }
+  });
+
+  it("two people set a quote's status at the same moment: both presses are taken, and the quote says who set the status it has", async () => {
+    const supplier = await addVendor(kale, form({ company: "Valley Line Painting" }));
+    const { id } = await addQuote(kale, quoteForm(supplier.id, {}));
+    for (let round = 0; round < 12; round += 1) {
+      await setQuoteStatus(kale, id, "requested");
+      const [byKale, byCasey] = await together(
+        () => setQuoteStatus(kale, id, "approved"),
+        () => setQuoteStatus(casey, id, "declined"),
+        round % 3,
+      );
+      expect(byKale.ok && byCasey.ok).toBe(true);
+      const quote = (await asSystem((db) => loadQuote(db, id)))!;
+      // The last press won, and the database stamped that person.
+      expect([
+        ["approved", "Kale"],
+        ["declined", "Casey"],
+      ]).toContainEqual([quote.status, quote.statusByName]);
+    }
+  });
+
+  it("payments added, changed and removed at the same moment: the sums are always exactly the payments that are there", async () => {
+    const supplier = await addVendor(kale, form({ company: "Northside Wiring" }));
+    const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Greenhouse wiring" }));
+    /** What the database says the sums are, against the rows added up one by one. */
+    const sumsAgree = async () => {
+      const rows = (await asSystem((db) => db.select().from(payments))).filter((row) => row.removedAt === null);
+      const added = rows.reduce((sum, row) => sum + row.amountCents, BigInt(0));
+      expect((await asSystem((db) => paymentTotals(db))).cents.all).toBe(String(added));
+      const ofQuote = rows.filter((row) => row.quoteId === quote.id);
+      const paid = await asSystem((db) => listPaymentsOfQuote(db, quote.id));
+      expect([paid.count, paid.totalCents]).toEqual([ofQuote.length, String(ofQuote.reduce((sum, row) => sum + row.amountCents, BigInt(0)))]);
+    };
+    for (let round = 0; round < 12; round += 1) {
+      // Two payments for the same quote at once: both are saved, and both are in the sum.
+      const [first, second] = await together(
+        () => addPayment(kale, paymentForm(supplier.id, { amount: "100.10", quoteId: quote.id })),
+        () => addPayment(casey, paymentForm(supplier.id, { amount: "200.20", quoteId: quote.id })),
+        round % 3,
+      );
+      expect(first.ok && second.ok).toBe(true);
+      await sumsAgree();
+      if (!first.ok || !second.ok) continue;
+      // Save against Remove on one of them: either the save came first, or it is refused because the payment was removed.
+      const id = first.value.id;
+      await sleep(3);
+      const seen = (await asSystem((db) => loadPayment(db, id)))!.updatedAt.toISOString();
+      const [saved, removed] = await together(
+        () => editPayment(kale, id, paymentForm(supplier.id, { amount: "150", quoteId: quote.id }), seen),
+        () => removePayment(casey, id),
+        round % 3,
+      );
+      expect(removed.ok).toBe(true);
+      if (!saved.ok) {
+        expect(shown(saved)).toBe(
+          "Casey removed this payment while you had it open, so nothing was saved. What you typed is still on this page: copy it if you want to keep it.",
+        );
+      }
+      const now = (await asSystem((db) => loadPayment(db, id)))!;
+      expect(now.removedByName).toBe("Casey");
+      expect(now.amount).toBe(saved.ok ? "$150.00" : "$100.10");
+      await sumsAgree();
+    }
+    // Twelve payments of $200.20 are left for the quote, and nothing else.
+    expect(await asSystem((db) => listPaymentsOfQuote(db, quote.id))).toMatchObject({ count: 12, total: "$2,402.40" });
   });
 });

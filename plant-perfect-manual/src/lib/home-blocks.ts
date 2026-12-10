@@ -1,5 +1,7 @@
 import type { Queryable } from "@/db/client";
 import { type OrderView, listConfirmedOrders, listOrders } from "./orders";
+import { type PaymentView, listPayments } from "./payments";
+import { type QuoteView, listQuotes } from "./quotes";
 import { HOME_BLOCK_SHOWN, RECORDS_KIND_LABELS, RECORDS_KIND_PATHS, loadRecordsHomes } from "./records";
 import { type VendorView, listVendors } from "./vendors";
 
@@ -16,7 +18,7 @@ import { type VendorView, listVendors } from "./vendors";
  * there.
  *
  * Each slice of Phase 4 adds its lists here: vendors and order deadlines
- * now, quotes and payments next, then the timeline. Until a list is
+ * first, then quotes and payments; the timeline follows. Until a list is
  * built, its home section draws nothing (`loadHomeBlock` hands back null).
  */
 
@@ -33,7 +35,9 @@ type BlockBase = {
 
 export type HomeBlock =
   | (BlockBase & { kind: "vendors"; rows: VendorView[] })
-  | (BlockBase & { kind: "orders"; rows: OrderView[] });
+  | (BlockBase & { kind: "orders"; rows: OrderView[] })
+  | (BlockBase & { kind: "quotes"; rows: QuoteView[] })
+  | (BlockBase & { kind: "payments"; rows: PaymentView[] });
 
 /**
  * The block for this section's page, or null when the section is not the
@@ -61,6 +65,16 @@ export async function loadHomeBlock(q: Queryable, sectionId: string, today: stri
         ? "No order deadlines are waiting. The confirmed ones are in the full list."
         : "No order deadlines yet.",
     };
+  }
+  if (kind === "quotes") {
+    // Newest first, as on the quotes page.
+    const { rows, more } = await listQuotes(q, {}, HOME_BLOCK_SHOWN);
+    return { kind, label: RECORDS_KIND_LABELS.quotes, path: RECORDS_KIND_PATHS.quotes, rows, more, emptyText: "No quotes yet." };
+  }
+  if (kind === "payments") {
+    // The newest payment date first, as on the payments page. (The sums are on that page, not here.)
+    const { rows, more } = await listPayments(q, {}, HOME_BLOCK_SHOWN);
+    return { kind, label: RECORDS_KIND_LABELS.payments, path: RECORDS_KIND_PATHS.payments, rows, more, emptyText: "No payments yet." };
   }
   return null;
 }

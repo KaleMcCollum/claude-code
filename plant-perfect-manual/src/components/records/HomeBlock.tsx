@@ -27,6 +27,11 @@ type Props = {
  * pages). Each later slice adds its list's rows here.
  */
 export function HomeBlock({ block, canManage, today }: Props) {
+  // The rules already hand over the quotes and the payments (slice 2); their
+  // rows and pages are not built yet. Until they are, the home sections of
+  // those two lists draw nothing, as before. Whoever builds those screens
+  // takes this line away and adds the two kinds' rows below.
+  if (block.kind !== "vendors" && block.kind !== "orders") return null;
   const addLabel = ADD_LABELS[block.kind];
   return (
     <section className="block records-home" aria-labelledby="records-heading">

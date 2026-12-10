@@ -1,15 +1,18 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asSystem } from "@/db/client";
 import { loadOrder, setOrderStatus } from "@/lib/orders";
+import { editPayment, loadPayment, paymentTotals } from "@/lib/payments";
 import { type Actor, AppError } from "@/lib/permissions";
+import { loadQuote, removeQuote, restoreQuote, setQuoteStatus } from "@/lib/quotes";
 import type { RichDoc } from "@/lib/richtext";
+import { archiveSection, flattenTree, loadTree, restoreSection } from "@/lib/sections";
 import { changeUserRole } from "@/lib/users";
 import { addVendor, editVendor, listVendorChoices, loadVendor, removeVendor, restoreVendor } from "@/lib/vendors";
 import { actorFor, insertUser, withRealTimeOnly, withTestDatabase } from "./helpers/db";
 
 /**
- * The forms of operations records (a vendor, an order deadline; new and
- * edit) hold several typed fields in the open page. Two promises follow,
+ * The forms of operations records (a vendor, an order deadline, a quote,
+ * a payment; new and edit) hold several typed fields in the open page. Two promises follow,
  * the same two the proposal form makes:
  *
  *  - No refusal of such a form ever says "reload": that would lose what
@@ -40,6 +43,8 @@ vi.mock("@/lib/auth/session", () => ({ getCurrentUser: async () => signedIn.acto
 
 const { addVendorAction, editVendorAction, removeVendorAction, restoreVendorAction } = await import("@/app/(app)/vendors/actions");
 const { addOrderAction, editOrderAction, removeOrderAction, restoreOrderAction, setOrderStatusAction } = await import("@/app/(app)/orders/actions");
+const { addQuoteAction, editQuoteAction, removeQuoteAction, restoreQuoteAction, setQuoteStatusAction } = await import("@/app/(app)/quotes/actions");
+const { addPaymentAction, editPaymentAction, removePaymentAction, restorePaymentAction } = await import("@/app/(app)/payments/actions");
 const { redrawFormPage, runAction } = await import("@/lib/actions");
 
 withTestDatabase();
@@ -72,6 +77,36 @@ const orderForm = (vendorId: string, fields: Record<string, unknown> = {}) => ({
   notes: null,
   ...fields,
 });
+/** What the quote form sends. */
+const quoteForm = (vendorId: string, fields: Record<string, unknown> = {}) => ({
+  project: "Parking lot striping",
+  vendorId,
+  newVendor: "",
+  amount: "4200",
+  receivedOn: "",
+  validUntil: "",
+  workDate: "",
+  status: "requested",
+  businessTag: "garden_center",
+  sectionId: "",
+  notes: null,
+  ...fields,
+});
+/** What the payment form sends. */
+const paymentForm = (vendorId: string, fields: Record<string, unknown> = {}) => ({
+  paidOn: "2026-11-10",
+  vendorId,
+  newVendor: "",
+  paidTo: "",
+  amount: "1200",
+  method: "check",
+  purpose: "",
+  businessTag: "garden_center",
+  quoteId: "",
+  ...fields,
+});
+const quoteSeen = async (id: string) => (await asSystem((db) => loadQuote(db, id)))!.updatedAt.toISOString();
+const paymentSeen = async (id: string) => (await asSystem((db) => loadPayment(db, id)))!.updatedAt.toISOString();
 const vendorSeen = async (id: string) => (await asSystem((db) => loadVendor(db, id)))!.updatedAt.toISOString();
 const orderSeen = async (id: string) => (await asSystem((db) => loadOrder(db, id, TODAY)))!.updatedAt.toISOString();
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -324,7 +359,334 @@ describe("the order deadline form", () => {
   });
 });
 
+describe("the quote form", () => {
+  let vendorId: string;
+  let id: string;
+
+  beforeAll(async () => {
+    vendorId = (await asSystem((db) => listVendorChoices(db))).find((choice) => choice.label === "Kim Olsen, Prairie Sign Works")!.id;
+  });
+
+  it("Add hands back the new record's id, and New vendor adds the vendor in the same step", async () => {
+    signedIn.actor = kale;
+    const added = await press(() => addQuoteAction(quoteForm(vendorId, { amount: "$4,200.50", notes: doc("Two coats.") })));
+    expect(added.result).toMatchObject({ ok: true, data: { id: expect.any(String) } });
+    expect(added.redrawn).toBe(false);
+    id = (added.result as { data: { id: string } }).data.id;
+    expect(await asSystem((db) => loadQuote(db, id))).toMatchObject({ project: "Parking lot striping", vendor: { id: vendorId }, amount: "$4,200.50", status: "requested", notes: doc("Two coats.") });
+
+    const withNew = await press(() => addQuoteAction(quoteForm("new", { newVendor: "Valley Line Painting", amount: "3600" })));
+    expect(withNew.result).toMatchObject({ ok: true });
+    expect((await asSystem((db) => listVendorChoices(db))).map((choice) => choice.label)).toContain("Valley Line Painting");
+  });
+
+  it("a refused Add says what to fill in or choose, and the page is drawn again with the form kept", async () => {
+    signedIn.actor = kale;
+    const noBusiness = await press(() => addQuoteAction(quoteForm(vendorId, { businessTag: "" })));
+    expect(noBusiness.result).toEqual({ ok: false, error: "Choose a business: Garden Center, Coffee Shop or Both." });
+    expect(noBusiness.redrawn).toBe(true);
+    const badAmount = await press(() => addQuoteAction(quoteForm(vendorId, { amount: "four thousand" })));
+    expect(badAmount.result).toEqual({ ok: false, error: "That amount could not be read. Type it in dollars and cents, like 4200 or $4,200.50." });
+    expect(badAmount.redrawn).toBe(true);
+    // A section that was archived while the form was open: the redrawn page offers the sections there are.
+    const signage = flattenTree(await asSystem((db) => loadTree(db))).find((node) => node.title === "Signage")!.id;
+    await archiveSection(casey, signage);
+    const archived = await press(() => addQuoteAction(quoteForm(vendorId, { sectionId: signage })));
+    expect(archived.result).toEqual({ ok: false, error: 'That section can no longer be chosen (it may have been archived). Choose another section, or "No section".' });
+    expect(archived.redrawn).toBe(true);
+    await restoreSection(casey, signage);
+    for (const notAForm of ["not a form", null, ["a", "list"], 7]) {
+      expect((await press(() => addQuoteAction(notAForm))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+      expect((await press(async () => editQuoteAction(id, notAForm, await quoteSeen(id)))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+    }
+  });
+
+  it("someone set the status from the list meanwhile: Save is refused with their name, the page is drawn again, and the next press goes through", async () => {
+    const mine = quoteForm(vendorId, { amount: "4,350", notes: doc("Two coats.") });
+    const opened = await quoteSeen(id);
+    await tick();
+    await setQuoteStatus(casey, id, "received");
+
+    signedIn.actor = kale;
+    const stale = await press(() => editQuoteAction(id, mine, opened));
+    expect(stale.result).toEqual({
+      ok: false,
+      error:
+        "Casey changed this quote while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+    });
+    expect(stale.redrawn).toBe(true);
+    await tick();
+    const again = await press(async () => editQuoteAction(id, mine, await quoteSeen(id)));
+    expect(again.result).toEqual({ ok: true, message: "Saved.", data: { id } });
+    expect(await asSystem((db) => loadQuote(db, id))).toMatchObject({ amount: "$4,350.00", status: "requested" });
+    const same = await press(async () => editQuoteAction(id, mine, await quoteSeen(id)));
+    expect(same.result).toEqual({ ok: true, message: "No changes to save.", data: { id } });
+  });
+
+  it("removed meanwhile, not found, or by someone who may not: refused in its own sentence, and the page is left as it is", async () => {
+    const mine = quoteForm(vendorId, { amount: "4,400", notes: doc("Two coats.") });
+    const opened = await quoteSeen(id);
+    signedIn.actor = casey;
+    expect(await removeQuoteAction(id)).toEqual({ ok: true });
+    signedIn.actor = kale;
+    const removed = await press(() => editQuoteAction(id, mine, opened));
+    expect(removed.result).toEqual({ ok: false, error: `Casey removed this quote while you had it open, so nothing was saved. ${STILL_HERE}` });
+    expect(removed.redrawn).toBe(false);
+    expect(await restoreQuoteAction(id)).toEqual({ ok: true });
+
+    for (const bad of [NO_SUCH_ID, "not-an-id", 7, undefined]) {
+      const missing = await press(async () => editQuoteAction(bad, mine, await quoteSeen(id)));
+      expect(missing.result).toEqual({ ok: false, error: `That quote could not be found, so nothing was saved. ${STILL_HERE}` });
+      expect(missing.redrawn).toBe(false);
+    }
+    signedIn.actor = karen;
+    const advisor = await press(async () => editQuoteAction(id, mine, await quoteSeen(id)));
+    expect(advisor.result).toEqual({ ok: false, error: NO_PERMISSION });
+    expect(advisor.redrawn).toBe(false);
+    expect((await press(() => addQuoteAction(quoteForm(vendorId)))).redrawn).toBe(false);
+    signedIn.actor = null;
+    expect((await press(() => addQuoteAction(quoteForm(vendorId)))).result).toEqual({ ok: false, error: SIGNED_OUT });
+    expect((await press(async () => editQuoteAction(id, mine, await quoteSeen(id)))).result).toEqual({ ok: false, error: SIGNED_OUT });
+  });
+
+  it("the status is set with one press, by any Owner, and the last press wins; Remove and Restore are buttons too", async () => {
+    signedIn.actor = casey;
+    expect(await setQuoteStatusAction(id, "received")).toEqual({ ok: true });
+    signedIn.actor = kale;
+    expect(await setQuoteStatusAction(id, "approved")).toEqual({ ok: true });
+    expect(await setQuoteStatusAction(id, "approved")).toEqual({ ok: true });
+    expect(await asSystem((db) => loadQuote(db, id))).toMatchObject({ status: "approved", statusByName: "Kale" });
+    expect(await setQuoteStatusAction(id, "accepted")).toEqual({ ok: false, error: "Choose Requested, Received, Approved or Declined." });
+    for (const bad of [NO_SUCH_ID, "not-an-id", 42, undefined]) {
+      expect(await setQuoteStatusAction(bad, "received")).toEqual({ ok: false, error: "That quote could not be found. Reload the page and try again." });
+      expect(await removeQuoteAction(bad)).toEqual({ ok: false, error: "That quote could not be found. Reload the page and try again." });
+      expect(await restoreQuoteAction(bad)).toEqual({ ok: false, error: "That quote could not be found. Reload the page and try again." });
+    }
+    signedIn.actor = karen;
+    expect(await setQuoteStatusAction(id, "declined")).toEqual({ ok: false, error: NO_PERMISSION });
+    expect(await removeQuoteAction(id)).toEqual({ ok: false, error: NO_PERMISSION });
+    signedIn.actor = null;
+    expect(await setQuoteStatusAction(id, "declined")).toEqual({ ok: false, error: SIGNED_OUT });
+    expect(await removeQuoteAction(id)).toEqual({ ok: false, error: SIGNED_OUT });
+    expect(await asSystem((db) => loadQuote(db, id))).toMatchObject({ status: "approved", removedAt: null });
+  });
+});
+
+describe("the payment form", () => {
+  let vendorId: string;
+  let quoteId: string;
+  let id: string;
+
+  beforeAll(async () => {
+    vendorId = (await asSystem((db) => listVendorChoices(db))).find((choice) => choice.label === "Kim Olsen, Prairie Sign Works")!.id;
+    signedIn.actor = kale;
+    quoteId = ((await addQuoteAction(quoteForm(vendorId, { project: "Front sign", amount: "900" }))) as { data: { id: string } }).data.id;
+  });
+
+  it("Add hands back the new record's id; it can be paid to a vendor, a new vendor, or a name that is typed in", async () => {
+    signedIn.actor = kale;
+    const added = await press(() => addPaymentAction(paymentForm(vendorId, { amount: "$450.00", purpose: "Deposit", quoteId })));
+    expect(added.result).toMatchObject({ ok: true, data: { id: expect.any(String) } });
+    expect(added.redrawn).toBe(false);
+    id = (added.result as { data: { id: string } }).data.id;
+    expect(await asSystem((db) => loadPayment(db, id))).toMatchObject({ amount: "$450.00", paidTo: { kind: "vendor", id: vendorId }, quote: { id: quoteId, label: "Front sign (Kim Olsen, Prairie Sign Works)" } });
+
+    expect((await press(() => addPaymentAction(paymentForm("new", { newVendor: "Northside Electric", amount: "75" })))).result).toMatchObject({ ok: true });
+    expect((await asSystem((db) => listVendorChoices(db))).map((choice) => choice.label)).toContain("Northside Electric");
+    const typed = await press(() => addPaymentAction(paymentForm("typed", { paidTo: "County permit office", amount: "85.50", method: "card", businessTag: "both" })));
+    expect(typed.result).toMatchObject({ ok: true });
+    const typedId = (typed.result as { data: { id: string } }).data.id;
+    expect((await asSystem((db) => loadPayment(db, typedId)))!.paidTo).toEqual({ kind: "typed", label: "County permit office" });
+    expect((await asSystem((db) => paymentTotals(db))).all).toBe("$610.50");
+  });
+
+  it("a refused Add says what to fill in or choose, and the page is drawn again with the form kept", async () => {
+    signedIn.actor = kale;
+    const nobody = await press(() => addPaymentAction(paymentForm("")));
+    expect(nobody.result).toEqual({ ok: false, error: 'Choose who was paid: a vendor, "New vendor", or "Someone else (type the name)".' });
+    expect(nobody.redrawn).toBe(true);
+    const zero = await press(() => addPaymentAction(paymentForm(vendorId, { amount: "0" })));
+    expect(zero.result).toEqual({ ok: false, error: "A payment has to be for more than $0.00. Type the amount that was paid." });
+    expect(zero.redrawn).toBe(true);
+    // A quote that was removed while the form was open: the redrawn page offers the quotes there are.
+    await removeQuote(casey, quoteId);
+    const removedQuote = await press(() => addPaymentAction(paymentForm(vendorId, { quoteId })));
+    expect(removedQuote.result).toEqual({
+      ok: false,
+      error: 'The quote Front sign (Kim Olsen, Prairie Sign Works) has been removed, so it can\'t be chosen. Choose another quote, or "No quote".',
+    });
+    expect(removedQuote.redrawn).toBe(true);
+    await restoreQuote(casey, quoteId);
+    for (const notAForm of ["not a form", null, ["a", "list"], 7]) {
+      expect((await press(() => addPaymentAction(notAForm))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+      expect((await press(async () => editPaymentAction(id, notAForm, await paymentSeen(id)))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+    }
+  });
+
+  it("someone else changed the payment meanwhile: Save is refused with their name, the page is drawn again, and the next press goes through", async () => {
+    const mine = paymentForm(vendorId, { amount: "475", purpose: "Deposit", quoteId });
+    const opened = await paymentSeen(id);
+    await tick();
+    await editPayment(casey, id, paymentForm(vendorId, { amount: "450", purpose: "Deposit", quoteId, method: "card" }), opened);
+
+    signedIn.actor = kale;
+    const stale = await press(() => editPaymentAction(id, mine, opened));
+    expect(stale.result).toEqual({
+      ok: false,
+      error:
+        "Casey changed this payment while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+    });
+    expect(stale.redrawn).toBe(true);
+    await tick();
+    const again = await press(async () => editPaymentAction(id, mine, await paymentSeen(id)));
+    expect(again.result).toEqual({ ok: true, message: "Saved.", data: { id } });
+    expect(await asSystem((db) => loadPayment(db, id))).toMatchObject({ amount: "$475.00", method: "check" });
+    const same = await press(async () => editPaymentAction(id, mine, await paymentSeen(id)));
+    expect(same.result).toEqual({ ok: true, message: "No changes to save.", data: { id } });
+  });
+
+  it("removed meanwhile, not found, or by someone who may not: refused in its own sentence, and the page is left as it is", async () => {
+    const mine = paymentForm(vendorId, { amount: "480", purpose: "Deposit", quoteId });
+    const opened = await paymentSeen(id);
+    signedIn.actor = casey;
+    expect(await removePaymentAction(id)).toEqual({ ok: true });
+    signedIn.actor = kale;
+    const removed = await press(() => editPaymentAction(id, mine, opened));
+    expect(removed.result).toEqual({ ok: false, error: `Casey removed this payment while you had it open, so nothing was saved. ${STILL_HERE}` });
+    expect(removed.redrawn).toBe(false);
+    expect(await restorePaymentAction(id)).toEqual({ ok: true });
+
+    for (const bad of [NO_SUCH_ID, "not-an-id", 7, undefined]) {
+      const missing = await press(async () => editPaymentAction(bad, mine, await paymentSeen(id)));
+      expect(missing.result).toEqual({ ok: false, error: `That payment could not be found, so nothing was saved. ${STILL_HERE}` });
+      expect(missing.redrawn).toBe(false);
+      expect(await removePaymentAction(bad)).toEqual({ ok: false, error: "That payment could not be found. Reload the page and try again." });
+      expect(await restorePaymentAction(bad)).toEqual({ ok: false, error: "That payment could not be found. Reload the page and try again." });
+    }
+    signedIn.actor = karen;
+    const advisor = await press(async () => editPaymentAction(id, mine, await paymentSeen(id)));
+    expect(advisor.result).toEqual({ ok: false, error: NO_PERMISSION });
+    expect(advisor.redrawn).toBe(false);
+    expect((await press(() => addPaymentAction(paymentForm(vendorId)))).redrawn).toBe(false);
+    expect(await removePaymentAction(id)).toEqual({ ok: false, error: NO_PERMISSION });
+    signedIn.actor = null;
+    expect((await press(() => addPaymentAction(paymentForm(vendorId)))).result).toEqual({ ok: false, error: SIGNED_OUT });
+    expect((await press(async () => editPaymentAction(id, mine, await paymentSeen(id)))).result).toEqual({ ok: false, error: SIGNED_OUT });
+    expect(await removePaymentAction(id)).toEqual({ ok: false, error: SIGNED_OUT });
+    expect(await asSystem((db) => loadPayment(db, id))).toMatchObject({ amount: "$475.00", removedAt: null });
+  });
+});
+
 describe("no refusal of a record form asks for a reload", () => {
+  it("every way a press of the quote form and the payment form can be refused", async () => {
+    signedIn.actor = kale;
+    const vendorId = (await asSystem((db) => listVendorChoices(db)))[0].id;
+    const quoteId = ((await addQuoteAction(quoteForm(vendorId, { project: "Walked through" }))) as { data: { id: string } }).data.id;
+    const paymentId = ((await addPaymentAction(paymentForm(vendorId, { purpose: "Walked through" }))) as { data: { id: string } }).data.id;
+    const long = "x".repeat(201);
+    const half = String.fromCodePoint(0x1f331).slice(0, 1);
+
+    const badQuoteForms = [
+      null,
+      [],
+      "text",
+      quoteForm("", {}),
+      quoteForm("not-an-id", {}),
+      quoteForm(NO_SUCH_ID, {}),
+      quoteForm("new", { newVendor: "" }),
+      quoteForm("new", { newVendor: long }),
+      quoteForm("typed", { paidTo: "A payee is not a vendor" }),
+      quoteForm(vendorId, { project: "" }),
+      quoteForm(vendorId, { project: long }),
+      quoteForm(vendorId, { project: half }),
+      quoteForm(vendorId, { project: 5 }),
+      quoteForm(vendorId, { amount: "lots" }),
+      quoteForm(vendorId, { amount: "-5" }),
+      quoteForm(vendorId, { amount: "4.555" }),
+      quoteForm(vendorId, { amount: "99999999999" }),
+      quoteForm(vendorId, { amount: 4200 }),
+      quoteForm(vendorId, { receivedOn: "2026-02-30" }),
+      quoteForm(vendorId, { validUntil: "soon" }),
+      quoteForm(vendorId, { workDate: 12 }),
+      quoteForm(vendorId, { status: "accepted" }),
+      quoteForm(vendorId, { businessTag: "" }),
+      quoteForm(vendorId, { businessTag: "bakery" }),
+      quoteForm(vendorId, { sectionId: "not-an-id" }),
+      quoteForm(vendorId, { sectionId: NO_SUCH_ID }),
+      quoteForm(vendorId, { notes: "words" }),
+    ];
+    const badPaymentForms = [
+      null,
+      [],
+      "text",
+      paymentForm("", {}),
+      paymentForm("not-an-id", {}),
+      paymentForm(NO_SUCH_ID, {}),
+      paymentForm("new", { newVendor: "" }),
+      paymentForm("new", { newVendor: long }),
+      paymentForm("typed", { paidTo: "" }),
+      paymentForm("typed", { paidTo: long }),
+      paymentForm("typed", { paidTo: half }),
+      paymentForm("typed", { paidTo: 9 }),
+      paymentForm(vendorId, { paidOn: "" }),
+      paymentForm(vendorId, { paidOn: "2026-02-30" }),
+      paymentForm(vendorId, { amount: "" }),
+      paymentForm(vendorId, { amount: "0" }),
+      paymentForm(vendorId, { amount: "lots" }),
+      paymentForm(vendorId, { amount: "-5" }),
+      paymentForm(vendorId, { amount: "4.555" }),
+      paymentForm(vendorId, { amount: "99999999999" }),
+      paymentForm(vendorId, { method: "" }),
+      paymentForm(vendorId, { method: "barter" }),
+      paymentForm(vendorId, { purpose: long }),
+      paymentForm(vendorId, { purpose: half }),
+      paymentForm(vendorId, { businessTag: "" }),
+      paymentForm(vendorId, { businessTag: "bakery" }),
+      paymentForm(vendorId, { quoteId: "not-an-id" }),
+      paymentForm(vendorId, { quoteId: NO_SUCH_ID }),
+    ];
+    let refusals = 0;
+    for (const form of badQuoteForms) {
+      for (const send of [() => addQuoteAction(form), async () => editQuoteAction(quoteId, form, await quoteSeen(quoteId))]) {
+        const { result } = await press(send);
+        expect(result.ok, JSON.stringify(form)).toBe(false);
+        refusals += 1;
+      }
+    }
+    for (const form of badPaymentForms) {
+      for (const send of [() => addPaymentAction(form), async () => editPaymentAction(paymentId, form, await paymentSeen(paymentId))]) {
+        const { result } = await press(send);
+        expect(result.ok, JSON.stringify(form)).toBe(false);
+        refusals += 1;
+      }
+    }
+    // A time the form sends back that cannot be read, on both edit forms.
+    for (const seen of [undefined, null, "", "last Tuesday", 12, "2026-11-30"]) {
+      expect((await press(() => editQuoteAction(quoteId, quoteForm(vendorId, { project: "Changed" }), seen))).result.ok).toBe(false);
+      expect((await press(() => editPaymentAction(paymentId, paymentForm(vendorId, { purpose: "Changed" }), seen))).result.ok).toBe(false);
+      refusals += 2;
+    }
+    // Someone who was an Owner when the page was drawn and is not any more.
+    await changeUserRole(kale, casey.id, "advisor");
+    try {
+      signedIn.actor = casey;
+      expect((await press(async () => editQuoteAction(quoteId, quoteForm(vendorId, { project: "Changed" }), await quoteSeen(quoteId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(async () => editPaymentAction(paymentId, paymentForm(vendorId, { purpose: "Changed" }), await paymentSeen(paymentId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addQuoteAction(quoteForm(vendorId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addQuoteAction(quoteForm("new", { newVendor: "Changed Co." })))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addPaymentAction(paymentForm(vendorId)))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addPaymentAction(paymentForm("new", { newVendor: "Changed Co." })))).result).toEqual({ ok: false, error: NO_PERMISSION });
+      expect((await press(() => addPaymentAction(paymentForm("typed", { paidTo: "Changed Co." })))).result).toEqual({ ok: false, error: NO_PERMISSION });
+    } finally {
+      await changeUserRole(kale, casey.id, "owner");
+      signedIn.actor = kale;
+    }
+    expect(refusals).toBe(2 * badQuoteForms.length + 2 * badPaymentForms.length + 12);
+    // Nothing was saved along the way.
+    expect(await asSystem((db) => loadQuote(db, quoteId))).toMatchObject({ project: "Walked through" });
+    expect(await asSystem((db) => loadPayment(db, paymentId))).toMatchObject({ purpose: "Walked through" });
+  });
+
   it("every way a press of the four forms can be refused", async () => {
     signedIn.actor = kale;
     const vendors = await asSystem((db) => listVendorChoices(db));

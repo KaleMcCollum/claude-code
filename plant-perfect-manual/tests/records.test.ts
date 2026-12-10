@@ -7,10 +7,12 @@ import {
   FORM_UNREADABLE,
   NAME_MAX,
   NOT_IN_ONE_LINE,
+  NO_SECTION_CHOICE,
   RECORDS_KINDS,
   RECORDS_KIND_LABELS,
   RECORDS_KIND_PATHS,
   SHORT_LINE_MAX,
+  aToZ,
   canEditRecord,
   changedByYouWhileEditing,
   changedWhileEditing,
@@ -21,17 +23,21 @@ import {
   goneWhileEditing,
   historyLine,
   homeSection,
+  linkedSection,
   loadRecordsHomes,
   overdueWords,
   parseDay,
+  parseSectionPick,
   parseSeen,
   readLongText,
   recordHistory,
   removedLine,
   removedSentence,
   removedWhileEditing,
+  requireBusinessTag,
   requireChanged,
   sameLongText,
+  sectionForRecord,
   statusSetLine,
 } from "@/lib/records";
 import type { RichDoc } from "@/lib/richtext";
@@ -299,6 +305,18 @@ describe("lists that grow", () => {
     expect(cutList([], 2)).toEqual({ rows: [], more: false });
   });
 
+  it("A to Z is the way a person reads a list: capitals and accents do not count, and 9 comes before 10", () => {
+    const accent = String.fromCodePoint(0xe9);
+    expect(["shop 10", "Zinnia", "apple", "Shop 9", `Caf${accent} cups`, "cafe beans"].sort(aToZ.compare)).toEqual([
+      "apple",
+      "cafe beans",
+      `Caf${accent} cups`,
+      "Shop 9",
+      "shop 10",
+      "Zinnia",
+    ]);
+  });
+
   it("the five lists without a sidebar entry have a name and a page each", () => {
     expect(RECORDS_KINDS.map((kind) => [RECORDS_KIND_LABELS[kind], RECORDS_KIND_PATHS[kind]])).toEqual([
       ["Order deadlines", "/orders"],
@@ -401,5 +419,84 @@ describe("which manual section is the home of which list", () => {
     const karen = await insertUser("Karen", "karen@example.com", "advisor");
     const seen = await asUser(karen.id, (tx) => loadRecordsHomes(tx));
     expect(seen.byKind.size).toBe(5);
+  });
+});
+
+describe("a record that must have a business (a quote, a payment)", () => {
+  it("takes one of the three, and refuses none at all in a sentence that says what to choose", () => {
+    expect(requireBusinessTag("garden_center")).toBe("garden_center");
+    expect(requireBusinessTag("coffee_shop")).toBe("coffee_shop");
+    expect(requireBusinessTag("both")).toBe("both");
+    for (const none of ["", null, undefined]) {
+      expect(refused(() => requireBusinessTag(none))).toBe("Choose a business: Garden Center, Coffee Shop or Both.");
+    }
+    expect(refused(() => requireBusinessTag("bakery"))).toBe("Choose Garden Center, Coffee Shop or Both.");
+    expect(refused(() => requireBusinessTag(3))).toBe("Choose Garden Center, Coffee Shop or Both.");
+  });
+});
+
+describe("the manual section a record is linked to", () => {
+  const tree = () => asSystem((db) => loadTree(db));
+  const idOf = async (title: string) =>
+    rowsOf<{ id: string }>(await asSystem((db) => db.execute(sql`select id from sections where title = ${title}`)))[0].id;
+  const pick = (sectionId: string | null, current?: string | null) =>
+    asSystem((db) => db.transaction((tx) => sectionForRecord(tx, sectionId, { current })));
+  const NOT_ON_OFFER = 'That section can no longer be chosen (it may have been archived). Choose another section, or "No section".';
+  const NO_SUCH_ID = "00000000-0000-4000-8000-000000000000";
+
+  it("the box of a form sends a section's id, or nothing for no section", () => {
+    const id = "3f2b8c1e-0000-4000-8000-00000000abcd";
+    expect(parseSectionPick(id)).toBe(id);
+    for (const none of ["", null, undefined]) expect(parseSectionPick(none)).toBeNull();
+    for (const bad of ["Hiring", "2.3", 7, {}, [id]]) expect(refused(() => parseSectionPick(bad))).toBe(FORM_UNREADABLE);
+    expect(NO_SECTION_CHOICE).toBe("No section");
+  });
+
+  it("is named by its number and name while it is in use, and by its stored name with (archived) once it is not", async () => {
+    const hiring = await idOf("Hiring");
+    expect(linkedSection(await tree(), hiring, "Hiring")).toEqual({ id: hiring, label: "2.3 Hiring", archived: false });
+    expect(linkedSection(await tree(), null, null)).toBeNull();
+    const kale = await actorFor("kale@example.com");
+    await archiveSection(kale, hiring);
+    try {
+      expect(linkedSection(await tree(), hiring, "Hiring")).toEqual({ id: hiring, label: "Hiring (archived)", archived: true });
+      // (Readers always hand the stored name over; without one it still reads as a sentence.)
+      expect(linkedSection(await tree(), hiring, null)).toEqual({ id: hiring, label: "A section (archived)", archived: true });
+    } finally {
+      await restoreSection(kale, hiring);
+    }
+    // It reads the name as it is now: renamed, it is named by the new name.
+    await renameSection(kale, hiring, "Hiring and Onboarding");
+    expect(linkedSection(await tree(), hiring, "Hiring and Onboarding")!.label).toMatch(/^2\.\d Hiring and Onboarding$/);
+    await renameSection(kale, hiring, "Hiring");
+  });
+
+  it("a new pick has to be among the sections in use; a pick that has not changed is always kept", async () => {
+    const [benefits, training] = [await idOf("Benefits"), await idOf("Training")];
+    expect(await pick(benefits)).toBe(benefits);
+    expect(await pick(null)).toBeNull();
+    expect(await pick(null, benefits)).toBeNull();
+    expect(await pick(training, benefits)).toBe(training);
+    await expect(pick(NO_SUCH_ID)).rejects.toThrow(NOT_ON_OFFER);
+    const kale = await actorFor("kale@example.com");
+    await archiveSection(kale, benefits);
+    try {
+      await expect(pick(benefits)).rejects.toThrow(NOT_ON_OFFER);
+      await expect(pick(benefits, training)).rejects.toThrow(NOT_ON_OFFER);
+      // The record already points at it: it stays, archived or not.
+      expect(await pick(benefits, benefits)).toBe(benefits);
+    } finally {
+      await restoreSection(kale, benefits);
+    }
+    // Under an archived section it is not in use either.
+    const people = await idOf("People");
+    await archiveSection(kale, people);
+    try {
+      await expect(pick(training)).rejects.toThrow(NOT_ON_OFFER);
+      expect(await pick(training, training)).toBe(training);
+    } finally {
+      await restoreSection(kale, people);
+    }
+    expect(await pick(training)).toBe(training);
   });
 });

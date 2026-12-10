@@ -5,9 +5,11 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { type Db, sqlErrorText } from "@/db/client";
 import * as schema from "@/db/schema";
-import { SEED_SECTIONS } from "@/db/seed";
+import { SEED_RECORDS_HOMES, SEED_SECTIONS } from "@/db/seed";
+import { loadHomeBlock } from "@/lib/home-blocks";
 import { approvalLine, listVersions, loadOfficial, saveOfficial } from "@/lib/official";
-import { addOrder, listOrders } from "@/lib/orders";
+import { addOrder, listConfirmedOrders, listOrders, listOrdersOfVendor } from "@/lib/orders";
+import { addPayment, listPayments, listPaymentsOfQuote, listPaymentsOfVendor, paymentTotals } from "@/lib/payments";
 import type { Actor } from "@/lib/permissions";
 import {
   type ProposalView,
@@ -23,11 +25,12 @@ import {
   loadTextChange,
   waitingText,
 } from "@/lib/proposals";
+import { addQuote, compareQuotes, listQuotes, listQuotesOfVendor, setQuoteStatus } from "@/lib/quotes";
 import { homeSection, loadRecordsHomes } from "@/lib/records";
 import { docToText } from "@/lib/richtext";
 import { archiveSection, flattenTree, loadTree, renameSection, restoreSection } from "@/lib/sections";
 import { addUser, listAssignable, removeUser } from "@/lib/users";
-import { NEW_VENDOR, addVendor, listVendors } from "@/lib/vendors";
+import { NEW_VENDOR, addVendor, listRemovedVendors, listVendors } from "@/lib/vendors";
 
 /**
  * Official text saved before proposals existed (Phases 1 and 2) must come
@@ -45,6 +48,10 @@ import { NEW_VENDOR, addVendor, listVendors } from "@/lib/vendors";
  * starting sections become the "home" of a list of records, but only where
  * a section can still be told to be the one first-time setup made.
  *
+ * The fifth starts from the database as the first slice of Phase 4 left it
+ * (step 0013), with vendors and order deadlines in every state, and applies
+ * the steps for quotes and payments.
+ *
  * All write their starting data with full database access, which the rule
  * against back-dating does not bind, so they need no `allow_set_time` switch.
  */
@@ -58,6 +65,8 @@ const LAST_PHASE_3_STEP = "0007_decisions_security";
 const LAST_HARDENING_STEP = "0009_decisions_hardening_security";
 /** The last database step of Phase 3 as the owner approved it. */
 const LAST_PHASE_3_REVIEW_STEP = "0011_decisions_review_security";
+/** The last database step of Phase 4's first slice (vendors and order deadlines). */
+const LAST_RECORDS_SLICE_1_STEP = "0013_records_security";
 
 type Handle = {
   db: Db;
@@ -929,5 +938,199 @@ describe("a database from before operations records that gets the first steps of
     await handle.migrate(REAL_FOLDER);
     expect(await recordsHomes(db)).toEqual([]);
     expect(rowsOf<{ n: number }>(await db.execute(sql`select count(*)::int as n from sections`))[0].n).toBe(44);
+  });
+});
+
+describe("a database with vendors and order deadlines that gets the steps for quotes and payments", () => {
+  const actor = async (db: Db, email: string): Promise<Actor> => {
+    const [row] = await db
+      .select({
+        id: schema.users.id,
+        name: schema.users.name,
+        email: schema.users.email,
+        roleKey: schema.users.roleKey,
+        roleName: schema.roles.name,
+        permissions: schema.roles.permissions,
+      })
+      .from(schema.users)
+      .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+      .where(eq(schema.users.email, email));
+    return row;
+  };
+
+  it("keeps every record exactly as it was, adds the two lists empty, and people carry on with all four", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_RECORDS_SLICE_1_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    const casey = await person("Casey", "casey@example.com", "owner");
+    await person("Karen", "karen@example.com", "advisor");
+    // The starting sections as first-time setup made them on a database of that time, the five home sections marked.
+    const homeOf = (top: string, child: string | null) =>
+      Object.entries(SEED_RECORDS_HOMES).find(([, place]) => place.top === top && place.child === child)?.[0] ?? null;
+    for (const [i, top] of SEED_SECTIONS.entries()) {
+      const parent = await one<{ id: string }>(
+        sql`insert into sections (title, position, records_home) values (${top.title}, ${i + 1}, ${homeOf(top.title, null)}::records_kind) returning id`,
+      );
+      for (const [j, title] of top.children.entries()) {
+        await db.execute(
+          sql`insert into sections (title, position, parent_id, records_home) values (${title}, ${j + 1}, ${parent.id}, ${homeOf(top.title, title)}::records_kind)`,
+        );
+      }
+    }
+    expect(await recordsHomes(db)).toEqual([
+      ["orders", "Order Deadlines"],
+      ["payments", "Payments Log"],
+      ["quotes", "Quotes"],
+      ["timeline", "Opening Timeline"],
+      ["vendors", "Vendor Contacts"],
+    ]);
+
+    // What the owners recorded with the first slice: vendors (one with notes, one removed since) ...
+    const roasters = (
+      await one<{ id: string }>(sql`
+        insert into vendors (name, company, phone, email, handles, business_tag, last_contacted, notes, notes_text, created_by, updated_by, created_at, updated_at)
+        values ('Sam', 'Red River Roasters', '(701) 555-0100', 'sam@example.com', 'Coffee beans', 'coffee_shop', '2026-11-10',
+                ${doc("Net 30.")}::jsonb, 'Net 30.', ${kale}, ${casey}, now() - interval '9 days', now() - interval '2 days')
+        returning id`)
+    ).id;
+    const pottery = (
+      await one<{ id: string }>(sql`
+        insert into vendors (company, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Old Mill Pottery', ${casey}, ${kale}, now() - interval '8 days', now() - interval '1 day', now() - interval '1 day', ${kale})
+        returning id`)
+    ).id;
+    // ... and order deadlines: one waiting, one confirmed by someone else, one with the removed vendor, one removed.
+    await db.execute(sql`
+      insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, business_tag, notes, notes_text, created_by, updated_by, created_at, updated_at)
+      values (${roasters}, 'House blend, first order', '2026-12-03', 'not_started', now() - interval '7 days', ${kale}, 'coffee_shop',
+              ${doc("Whole bean.")}::jsonb, 'Whole bean.', ${kale}, ${kale}, now() - interval '7 days', now() - interval '7 days')`);
+    await db.execute(sql`
+      insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at)
+      values (${roasters}, 'Syrups', '2026-11-01', 'confirmed', now() - interval '3 days', ${casey}, ${kale}, ${casey}, now() - interval '6 days', now() - interval '3 days')`);
+    await db.execute(sql`
+      insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at)
+      values (${pottery}, 'Clay pots', '2026-12-10', 'submitted', now() - interval '4 days', ${kale}, ${casey}, ${kale}, now() - interval '5 days', now() - interval '4 days')`);
+    await db.execute(sql`
+      insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+      values (${roasters}, 'Paper cups', '2026-12-05', 'not_started', now() - interval '5 days', ${casey}, ${casey}, ${casey}, now() - interval '5 days', now() - interval '2 days', now() - interval '2 days', ${casey})`);
+    // And what any database of the app holds: official text with its approved proposal, a note, lines in the activity log.
+    const wages = (await one<{ id: string }>(sql`select id from sections where title = 'Wages'`)).id;
+    await db.transaction(async (tx) => {
+      const [{ id }] = rowsOf<{ id: string }>(
+        await tx.execute(sql`
+          insert into proposals (type, title, section_id, proposed_official, proposed_official_text, proposed_by, status, decided_at, decided_by, decided_alone, direct, created_at)
+          values ('decision', 'Edited directly', ${wages}, ${doc("$15.00/hr")}::jsonb, '$15.00/hr', ${kale}, 'approved', now() - interval '3 days', ${kale}, true, true, now() - interval '3 days')
+          returning id`),
+      );
+      await tx.execute(sql`insert into approvals (proposal_id, user_id, revision, created_at) values (${id}, ${kale}, 1, now() - interval '3 days')`);
+      await tx.execute(sql`
+        insert into official_versions (section_id, version, content, content_text, created_by, created_at, proposal_id)
+        values (${wages}, 1, ${doc("$15.00/hr")}::jsonb, '$15.00/hr', ${kale}, now() - interval '3 days', ${id})`);
+    });
+    await db.execute(sql`insert into daily_logs (log_date, created_by) values ('2026-11-20', ${kale})`);
+    await db.execute(sql`
+      insert into notes (body, body_text, log_date, created_by, updated_by, created_at)
+      values (${doc("Ask for a second striping quote")}::jsonb, 'Ask for a second striping quote', '2026-11-20', ${kale}, ${kale}, '2026-11-20T18:00:00Z')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'vendor.added', 'vendor', ${roasters}, 'Added the vendor "Sam, Red River Roasters"')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'vendor.removed', 'vendor', ${pottery}, 'Removed the vendor "Old Mill Pottery"')`);
+
+    const whole = async (table: ReturnType<typeof sql>) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    const everything = async () => ({
+      vendors: await whole(sql`vendors`),
+      orders: await whole(sql`order_deadlines`),
+      sections: await whole(sql`sections`),
+      proposals: await whole(sql`proposals`),
+      versions: await whole(sql`official_versions`),
+      notes: await whole(sql`notes`),
+      users: await whole(sql`users`),
+      log: await whole(sql`activity_log`),
+      roles: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(r) as row from roles r order by r.key`)).map((r) => r.row),
+    });
+    const before = await everything();
+    expect([before.vendors.length, before.orders.length, before.sections.length, before.proposals.length, before.log.length]).toEqual([2, 4, 39, 1, 2]);
+    const tables = async () =>
+      rowsOf<{ name: string }>(await db.execute(sql`select tablename as name from pg_tables where schemaname = 'public' and tablename in ('quotes', 'payments') order by 1`)).map((t) => t.name);
+    expect(await tables()).toEqual([]);
+
+    // Now the steps for quotes and payments.
+    await handle.migrate(REAL_FOLDER);
+
+    // Not one existing row changed: no vendor, no order deadline, no section (homes included), no proposal,
+    // no person, no role, and no line was written into the activity log.
+    expect(await everything()).toEqual(before);
+    // The two new lists are there, empty, and protected like the others.
+    expect(await tables()).toEqual(["payments", "quotes"]);
+    expect(await db.select().from(schema.quotes)).toEqual([]);
+    expect(await db.select().from(schema.payments)).toEqual([]);
+    const guarded = rowsOf<{ name: string; protected: boolean; deletes: boolean }>(
+      await db.execute(sql`
+        select c.relname as name, c.relrowsecurity as protected, has_table_privilege('ppf_app', c.oid, 'DELETE') as deletes
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname in ('quotes', 'payments') order by 1`),
+    );
+    expect(guarded).toEqual([
+      { name: "payments", protected: true, deletes: false },
+      { name: "quotes", protected: true, deletes: false },
+    ]);
+
+    // And people carry on, with what was there and with the new lists together.
+    useAsTheAppDatabase(handle);
+    const [kaleNow, caseyNow, karenNow] = [await actor(db, "kale@example.com"), await actor(db, "casey@example.com"), await actor(db, "karen@example.com")];
+    const today = "2026-11-30";
+    expect((await listVendors(db)).rows.map((v) => v.label)).toEqual(["Sam, Red River Roasters"]);
+    expect((await listRemovedVendors(db)).map((v) => [v.label, v.removedByName])).toEqual([["Old Mill Pottery", "Kale"]]);
+    expect((await listOrders(db, today)).rows.map((order) => [order.what, order.vendor.label, order.status])).toEqual([
+      ["House blend, first order", "Sam, Red River Roasters", "not_started"],
+      ["Clay pots", "Old Mill Pottery (removed)", "submitted"],
+    ]);
+    expect((await listConfirmedOrders(db, today)).rows.map((order) => [order.what, order.statusByName])).toEqual([["Syrups", "Casey"]]);
+
+    // A quote from a vendor that was already there, and one from a new vendor, for the same project.
+    const first = await addQuote(kaleNow, { project: "Espresso machine install", vendorId: roasters, amount: "1,850", receivedOn: "2026-11-25", validUntil: "2026-12-20", workDate: "2027-01-12", businessTag: "coffee_shop", sectionId: "" });
+    const second = await addQuote(caseyNow, { project: "espresso machine install", vendorId: NEW_VENDOR, newVendor: "Northside Electric", amount: "2,100", receivedOn: "", validUntil: "", workDate: "", status: "received", businessTag: "coffee_shop", sectionId: wages });
+    await expect(addQuote(kaleNow, { project: "Patio pots", vendorId: pottery, amount: "", receivedOn: "", validUntil: "", workDate: "", businessTag: "garden_center", sectionId: "" })).rejects.toThrow(
+      "Old Mill Pottery has been removed, so it can't be chosen. Choose another vendor.",
+    );
+    await expect(addQuote(karenNow, { project: "Sneaky", vendorId: roasters, amount: "", receivedOn: "", validUntil: "", workDate: "", businessTag: "both", sectionId: "" })).rejects.toThrow(
+      "You don't have permission to do that.",
+    );
+    await setQuoteStatus(caseyNow, first.id, "approved");
+    expect((await listQuotes(db)).rows.map((quote) => [quote.project, quote.vendor.label, quote.amount, quote.status, quote.statusByName, quote.sameProject])).toEqual([
+      ["espresso machine install", "Northside Electric", "$2,100.00", "received", "Casey", 2],
+      ["Espresso machine install", "Sam, Red River Roasters", "$1,850.00", "approved", "Casey", 2],
+    ]);
+    expect((await compareQuotes(db, "Espresso machine install")).quotes.map((quote) => quote.vendor.label)).toEqual(["Sam, Red River Roasters", "Northside Electric"]);
+    expect((await listQuotes(db)).rows[0].section).toMatchObject({ label: "2.1 Wages", archived: false });
+
+    // Payments: to the old vendor for its quote, to a typed name, and none by the Advisor.
+    await addPayment(caseyNow, { paidOn: "2026-11-28", vendorId: roasters, amount: "925", method: "check", purpose: "Half up front", businessTag: "coffee_shop", quoteId: first.id });
+    await addPayment(kaleNow, { paidOn: "2026-11-29", vendorId: "typed", paidTo: "County permit office", amount: "85.50", method: "card", purpose: "Sign permit", businessTag: "both", quoteId: "" });
+    await expect(addPayment(karenNow, { paidOn: "2026-11-29", vendorId: roasters, amount: "1", method: "cash", purpose: "", businessTag: "both", quoteId: "" })).rejects.toThrow(
+      "You don't have permission to do that.",
+    );
+    expect((await listPayments(db)).rows.map((payment) => [payment.paidOn, payment.amount, payment.paidTo.label, payment.quote?.label ?? null])).toEqual([
+      ["2026-11-29", "$85.50", "County permit office", null],
+      ["2026-11-28", "$925.00", "Sam, Red River Roasters", "Espresso machine install (Sam, Red River Roasters)"],
+    ]);
+    expect(await paymentTotals(db)).toMatchObject({ gardenCenter: "$0.00", coffeeShop: "$925.00", both: "$85.50", all: "$1,010.50", count: 2 });
+    expect(await listPaymentsOfQuote(db, first.id)).toMatchObject({ count: 1, total: "$925.00" });
+
+    // The old vendor's page now lists its order deadlines, its quote and its payment together.
+    expect((await listOrdersOfVendor(db, roasters, today)).map((order) => order.what)).toEqual(["Syrups", "House blend, first order"]);
+    expect((await listQuotesOfVendor(db, roasters)).rows.map((quote) => quote.project)).toEqual(["Espresso machine install"]);
+    expect((await listPaymentsOfVendor(db, roasters)).rows.map((payment) => payment.amount)).toEqual(["$925.00"]);
+    // The home sections of the two lists, marked long before, now show them.
+    const homes = await loadRecordsHomes(db);
+    expect(await loadHomeBlock(db, homes.byKind.get("quotes")!, today)).toMatchObject({ kind: "quotes", rows: [{ id: second.id }, { id: first.id }] });
+    expect(await loadHomeBlock(db, homes.byKind.get("payments")!, today)).toMatchObject({ kind: "payments", rows: [{ amount: "$85.50" }, { amount: "$925.00" }] });
+    // An order deadline can still be added, to the vendor a quote just added.
+    await addOrder(kaleNow, { vendorId: second.vendorId, what: "Outlet covers", dueDate: "2026-12-15", businessTag: "" });
+    expect((await listOrders(db, today)).rows.map((order) => order.what)).toContain("Outlet covers");
   });
 });

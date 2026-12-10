@@ -2,7 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem, asUser } from "@/db/client";
 import { loadHomeBlock } from "@/lib/home-blocks";
 import { addOrder, setOrderStatus } from "@/lib/orders";
+import { addPayment, removePayment } from "@/lib/payments";
 import type { Actor } from "@/lib/permissions";
+import { addQuote, removeQuote } from "@/lib/quotes";
 import { loadRecordsHomes } from "@/lib/records";
 import { flattenTree, loadTree, renameSection } from "@/lib/sections";
 import { addVendor, removeVendor } from "@/lib/vendors";
@@ -13,8 +15,9 @@ withTestDatabase();
 /**
  * A home section's page shows the first rows of its list between Official
  * and Discussion (7.1 Vendor Contacts the vendors, 7.2 Order Deadlines the
- * order deadlines). The block is there also while the list is empty, so
- * the first record can be added from it.
+ * order deadlines, 8.2 Quotes the quotes, 8.3 Payments Log the payments).
+ * The block is there also while the list is empty, so the first record can
+ * be added from it.
  */
 
 const TODAY = "2026-11-30";
@@ -47,6 +50,8 @@ describe("what a home section's page shows of its list", () => {
       more: false,
       emptyText: "No order deadlines yet.",
     });
+    expect(await block(home.quotes)).toEqual({ kind: "quotes", label: "Quotes", path: "/quotes", rows: [], more: false, emptyText: "No quotes yet." });
+    expect(await block(home.payments)).toEqual({ kind: "payments", label: "Payments", path: "/payments", rows: [], more: false, emptyText: "No payments yet." });
   });
 
   it("a section that is not a home has none, and neither has the home of a list that is not built yet", async () => {
@@ -54,7 +59,7 @@ describe("what a home section's page shows of its list", () => {
     expect(await block(wages.id)).toBeNull();
     expect(await block("00000000-0000-4000-8000-000000000000")).toBeNull();
     expect(await block("not-an-id")).toBeNull();
-    for (const later of [home.quotes, home.payments, home.timeline]) expect(await block(later)).toBeNull();
+    expect(await block(home.timeline)).toBeNull();
   });
 
   it("the vendors block shows the first five, A to Z, and says when there are more", async () => {
@@ -104,11 +109,54 @@ describe("what a home section's page shows of its list", () => {
     expect(await block(home.orders)).toMatchObject({ more: true, rows: { length: 5 } });
   });
 
+  it("the quotes block shows the newest five, and the payments block the five with the newest payment date", async () => {
+    const vendor = (await addVendor(kale, { ...blank, company: "Lakeside Paving" })).id;
+    const minutes = (n: number) => new Date(Date.UTC(2026, 10, 2, 18, n));
+    const quote = (project: string, n: number) =>
+      addQuote(kale, { project, vendorId: vendor, amount: `${n}00`, receivedOn: "", validUntil: "", workDate: "", businessTag: "garden_center", sectionId: "", now: minutes(n) });
+    const first = await quote("Parking lot striping", 1);
+    await quote("Loading dock door", 2);
+    let quotes = (await block(home.quotes))!;
+    expect(quotes).toMatchObject({ kind: "quotes", label: "Quotes", path: "/quotes", more: false });
+    expect(quotes.rows.map((row) => [(row as { project: string }).project, (row as { amount: string }).amount])).toEqual([
+      ["Loading dock door", "$200.00"],
+      ["Parking lot striping", "$100.00"],
+    ]);
+    for (const [n, project] of ["Awning", "Fence", "Greenhouse fan", "Sign"].entries()) await quote(project, n + 3);
+    const removed = await quote("Removed at once", 9);
+    await removeQuote(kale, removed.id);
+    quotes = (await block(home.quotes))!;
+    expect(quotes.more).toBe(true);
+    expect(quotes.rows.map((row) => (row as { project: string }).project)).toEqual(["Sign", "Greenhouse fan", "Fence", "Awning", "Loading dock door"]);
+
+    const pay = (paidOn: string, amount: string, n: number) =>
+      addPayment(kale, { paidOn, vendorId: vendor, amount, method: "check", purpose: "", businessTag: "coffee_shop", quoteId: first.id, now: minutes(n) });
+    await pay("2026-11-10", "50", 1);
+    await pay("2026-12-01", "75", 2);
+    let payments = (await block(home.payments))!;
+    expect(payments).toMatchObject({ kind: "payments", label: "Payments", path: "/payments", more: false });
+    expect(payments.rows.map((row) => [(row as { paidOn: string }).paidOn, (row as { amount: string }).amount])).toEqual([
+      ["2026-12-01", "$75.00"],
+      ["2026-11-10", "$50.00"],
+    ]);
+    for (const [n, day] of ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"].entries()) await pay(day, "10", n + 3);
+    const gone = await pay("2026-12-24", "999", 9);
+    await removePayment(kale, gone.id);
+    payments = (await block(home.payments))!;
+    expect(payments.more).toBe(true);
+    expect(payments.rows.map((row) => (row as { paidOn: string }).paidOn)).toEqual(["2026-12-01", "2026-11-10", "2026-10-04", "2026-10-03", "2026-10-02"]);
+  });
+
   it("stays with its section through a rename, and an Advisor sees it too", async () => {
     await renameSection(kale, home.vendors, "Suppliers");
     expect((await block(home.vendors))!.kind).toBe("vendors");
     const karen = await insertUser("Karen", "karen@example.com", "advisor");
     const seen = await asUser(karen.id, (tx) => loadHomeBlock(tx, home.orders, TODAY));
     expect(seen).toMatchObject({ kind: "orders", label: "Order deadlines", path: "/orders", more: true });
+    await renameSection(kale, home.payments, "Money out");
+    const paid = await asUser(karen.id, (tx) => loadHomeBlock(tx, home.payments, TODAY));
+    // An Advisor reads the amounts.
+    expect(paid).toMatchObject({ kind: "payments", more: true, rows: [{ amount: "$75.00" }, {}, {}, {}, {}] });
+    expect(await asUser(karen.id, (tx) => loadHomeBlock(tx, home.quotes, TODAY))).toMatchObject({ kind: "quotes", rows: { length: 5 } });
   });
 });

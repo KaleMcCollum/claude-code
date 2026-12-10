@@ -1,10 +1,11 @@
 import { eq, isNotNull } from "drizzle-orm";
 import { type Queryable, type Tx, sqlState } from "@/db/client";
 import { sections, users } from "@/db/schema";
+import { type BusinessTag, parseBusinessTag } from "./business";
 import { type Actor, AppError, can } from "./permissions";
-import type { RecordsKind } from "./record-fields";
+import { NO_SECTION_CHOICE, type RecordsKind } from "./record-fields";
 import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
-import { type SectionNode, findNode } from "./sections";
+import { type SectionNode, findNode, isUuid, loadTree } from "./sections";
 import { formatDate, formatDateKeyShort, isDateKey } from "./time";
 
 /**
@@ -28,6 +29,7 @@ import { formatDate, formatDateKeyShort, isDateKey } from "./time";
 // `record-fields.ts`, which a form in the browser can import too.
 export {
   NAME_MAX,
+  NO_SECTION_CHOICE,
   RECORDS_KINDS,
   RECORDS_KIND_LABELS,
   RECORDS_KIND_PATHS,
@@ -48,6 +50,13 @@ export type RecordList<T> = { rows: T[]; more: boolean };
 export function cutList<T>(rows: T[], limit: number = LIST_SHOWN): RecordList<T> {
   return { rows: rows.slice(0, limit), more: rows.length > limit };
 }
+
+/**
+ * A to Z the way a person reads a list: capitals and accents do not
+ * count, and "Shop 9" comes before "Shop 10". Done here and not by the
+ * database, so that the order is the same on every database the app runs on.
+ */
+export const aToZ = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 
 // ------------------------------------------------------ the lists and their home sections
 
@@ -274,6 +283,76 @@ export function canEditRecord(
   record: { removedAt: Date | null } | null,
 ): boolean {
   return can(actor, "manage_records") && record !== null && record.removedAt === null;
+}
+
+// ------------------------------------------------------- a business that is required
+
+export const CHOOSE_A_BUSINESS = "Choose a business: Garden Center, Coffee Shop or Both.";
+
+/**
+ * Read the business of a record that must have one (a quote, a payment:
+ * the two businesses' money has to be separable). The other records read
+ * theirs with `parseBusinessTag`, where empty means "none".
+ */
+export function requireBusinessTag(value: unknown): BusinessTag {
+  const tag = parseBusinessTag(value);
+  if (!tag) throw new AppError(CHOOSE_A_BUSINESS);
+  return tag;
+}
+
+// ------------------------------------------------- the manual section a record is linked to
+
+/** The manual section a record is linked to (a quote, later a to-do), named ready to show. */
+export type LinkedSection = {
+  id: string;
+  /**
+   * "8.2 Quotes" while the section is among the sections in use; its
+   * stored name with "(archived)" once it is not: "Quotes (archived)".
+   */
+  label: string;
+  /** No longer among the sections in use (archived, or under an archived one). Show it without a link. */
+  archived: boolean;
+};
+
+/**
+ * Name the section a record is linked to. `storedTitle` is the section's
+ * name as stored (readers join it in), for a section that is no longer in
+ * the tree. A record whose section was archived keeps the link.
+ */
+export function linkedSection(tree: SectionNode[], id: string | null, storedTitle: string | null): LinkedSection | null {
+  if (!id) return null;
+  const node = findNode(tree, id);
+  if (node) return { id, label: `${node.number} ${node.title}`, archived: false };
+  return { id, label: `${storedTitle ?? "A section"} (archived)`, archived: true };
+}
+
+/** Read the section box of a record's form: a section's id, or empty for no section. Nothing is looked up here. */
+export function parseSectionPick(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string" || !isUuid(value)) throw new AppError(FORM_UNREADABLE);
+  return value;
+}
+
+export const SECTION_NOT_ON_OFFER = `That section can no longer be chosen (it may have been archived). Choose another section, or "${NO_SECTION_CHOICE}".`;
+
+/**
+ * The section a record being saved will be linked to, inside that
+ * record's transaction.
+ *  - A pick that has not changed (`current`, the section the record is
+ *    already linked to) is always kept, also when that section has been
+ *    archived since: the form shows it as the current choice and saving
+ *    leaves it.
+ *  - Any other pick must be among the sections in use.
+ * (Linking a record never touches the section's "Last updated".)
+ */
+export async function sectionForRecord(
+  tx: Tx,
+  pick: string | null,
+  options: { current?: string | null } = {},
+): Promise<string | null> {
+  if (pick === null || pick === options.current) return pick;
+  if (!findNode(await loadTree(tx), pick)) throw new AppError(SECTION_NOT_ON_OFFER);
+  return pick;
 }
 
 // ------------------------------------------------------------------ long text

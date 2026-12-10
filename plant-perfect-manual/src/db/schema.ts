@@ -584,3 +584,102 @@ export const orderDeadlines = pgTable(
     index("order_deadlines_vendor_idx").on(t.vendorId),
   ],
 );
+
+export const quoteStatus = pgEnum("quote_status", ["requested", "received", "approved", "declined"]);
+
+/**
+ * A quote from a vendor for a project. Several quotes can be for the same
+ * project (the same project text, capitals ignored): the app shows them
+ * side by side. The amount is whole cents, never below zero, and may be
+ * left empty (a quote that was asked for and has not come in yet).
+ * "Approved" is a plain status word here, not an approval of official
+ * text. `statusAt` / `statusBy` say who set the current status and when;
+ * the database writes them, never the app. The business tag is required:
+ * quotes of the two businesses have to be separable.
+ */
+export const quotes = pgTable(
+  "quotes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** What the quote is for, one line. */
+    project: text("project").notNull(),
+    vendorId: uuid("vendor_id")
+      .notNull()
+      .references(() => vendors.id),
+    /** US dollars as whole cents; empty while no amount is known. */
+    amountCents: bigint("amount_cents", { mode: "bigint" }),
+    /** The day the quote came in. */
+    receivedOn: date("received_on", { mode: "string" }),
+    /** The last day the vendor holds the price. */
+    validUntil: date("valid_until", { mode: "string" }),
+    /** When the work or delivery is planned. */
+    workDate: date("work_date", { mode: "string" }),
+    status: quoteStatus("status").notNull().default("requested"),
+    statusAt: ts("status_at"),
+    statusBy: uuid("status_by").references(() => users.id),
+    businessTag: businessTag("business_tag").notNull(),
+    /** One manual section the quote belongs with, if any. */
+    sectionId: uuid("section_id").references(() => sections.id),
+    /** Rich text document (editor JSON), stored verbatim; empty is null. */
+    notes: jsonb("notes"),
+    /** Plain-text copy of `notes`, for search. */
+    notesText: text("notes_text").notNull().default(""),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    /** Soft delete: hidden but kept, and can be restored. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [
+    index("quotes_created_idx").on(t.createdAt),
+    index("quotes_vendor_idx").on(t.vendorId),
+    index("quotes_section_idx").on(t.sectionId),
+  ],
+);
+
+export const paymentMethod = pgEnum("payment_method", ["check", "card", "cash", "bank_transfer", "other"]);
+
+/**
+ * A payment that was made. It is paid to either a vendor (a link, never a
+ * copy of the vendor's name) or a name typed in (a permit office):
+ * exactly one of `vendorId` and `paidTo`. The amount is whole cents, above
+ * zero. It can name the quote it pays. The business tag is required:
+ * payments of the two businesses have to be separable.
+ */
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The day the payment was made. */
+    paidOn: date("paid_on", { mode: "string" }).notNull(),
+    vendorId: uuid("vendor_id").references(() => vendors.id),
+    /** Who was paid, typed in, one line: only when it was not a vendor. */
+    paidTo: text("paid_to"),
+    /** US dollars as whole cents. */
+    amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
+    method: paymentMethod("method").notNull(),
+    /** What it was for, one line. */
+    purpose: text("purpose"),
+    businessTag: businessTag("business_tag").notNull(),
+    /** The quote this payment pays, if any. */
+    quoteId: uuid("quote_id").references(() => quotes.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    /** Soft delete: hidden but kept, and can be restored. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [
+    index("payments_paid_on_idx").on(t.paidOn),
+    index("payments_vendor_idx").on(t.vendorId),
+    index("payments_quote_idx").on(t.quoteId),
+  ],
+);
