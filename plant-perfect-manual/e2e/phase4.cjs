@@ -1,10 +1,13 @@
 /**
  * Browser test for Phase 4 (Operations records). Each slice of the phase
- * adds its parts here. Slice 1: the lists on their home sections' pages,
- * vendors, order deadlines.
- * Run with scripts/run-e2e.sh (see e2e/helpers.cjs). The vendors and order
- * deadlines that are already there when the test starts come from
- * e2e/phase4.seed.ts. Everything in both files is made up.
+ * adds its parts here. Slice 1 (parts 1 to 10): the lists on their home
+ * sections' pages, vendors, order deadlines. Slice 2 (parts 11 to 20):
+ * quotes with the side-by-side page, payments with their totals, and a
+ * vendor's page listing its quotes, order deadlines and payments. Both
+ * slices share "Phone" and "Lists with nothing in them" at the end.
+ * Run with scripts/run-e2e.sh (see e2e/helpers.cjs). The vendors, order
+ * deadlines, quotes and payments that are already there when the test
+ * starts come from e2e/phase4.seed.ts. Everything in both files is made up.
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -60,6 +63,24 @@ const REMOVE_VENDOR = "Remove this vendor? It is hidden, not deleted, and can be
 const REMOVE_ORDER = "Remove this order deadline? It is hidden, not deleted, and can be restored from the list of order deadlines.";
 const REMOVED_NOTE = (things) => `Removed ${things} are hidden, not deleted. Restore puts one back in the list with everything it had.`;
 const NEW_VENDOR_HINT = "It is added to the vendors when you save this. Its phone number and the rest can be filled in on its own page afterwards.";
+
+
+// ---- Quotes and payments (slice 2): what the test types, and what the app answers with
+// (src/lib/quotes.ts, payments.ts, money.ts, records.ts).
+const NEON_PROJECT = "LIGHTED SIGN for the coffee window";
+const NEON_NOTES = "Neon, not LED.  Two-year warranty -- *parts only*.";
+const SIGN_NOTES = "LED letters, warm white.  Includes the timer.";
+const WIRING_CHOICE = "Patio wiring (Sam Ortega, Northside Electric), $4,200.50";
+const CUPS_CHOICE = "Paper cups, 10 cases (Lena Brandt, Brandt Paper Goods), $486.00";
+const AMOUNT_NOT_READ = "That amount could not be read. Type it in dollars and cents, like 4200 or $4,200.50.";
+const CHOOSE_A_BUSINESS = "Choose a business: Garden Center, Coffee Shop or Both.";
+const CHOOSE_A_METHOD = "Choose a payment method: Check, Card, Cash, Bank transfer or Other.";
+const CHOOSE_WHO_WAS_PAID = 'Choose who was paid: a vendor, "New vendor", or "Someone else (type the name)".';
+const TYPED_NAME_HINT = "For someone you do not keep as a vendor, such as a permit office. Only the name is kept, with this payment.";
+const TOTALS_NOTE = "A payment marked Both is counted under Both, not under either business. All is the three added up.";
+const RANGE_RUNS_BACKWARDS = 'The "From" date is later than the "To" date, so no payment can be in these dates. Change one of the two dates.';
+const REMOVE_QUOTE = "Remove this quote? It is hidden, not deleted, and can be restored from the list of quotes. Payments made for it still name it, with (removed) after the name.";
+const REMOVE_PAYMENT = "Remove this payment? It is hidden, not deleted, and no longer counted in the totals. It can be restored from the list of payments.";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const central = (date, options, locale = "en-US") =>
@@ -137,7 +158,7 @@ async function openList(page, address, heading) {
  * anywhere. Every new one is added here.
  */
 const OWNER_CONTROLS =
-  /^(Add vendor|Add order deadline|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*)$/;
+  /^(Add vendor|Add order deadline|Add quote|Add payment|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*)$/;
 async function ownerControls(page) {
   const main = mainOf(page);
   return (
@@ -270,6 +291,73 @@ async function heldByOrderForm(form) {
   });
 }
 
+/** What a group of choices shows as chosen, or "nothing chosen" while none of them is. */
+async function chosenOrNone(group) {
+  const picked = group.locator("label").filter({ has: group.page().locator("input:checked") });
+  return (await picked.count()) > 0 ? picked.innerText() : "nothing chosen";
+}
+
+/** Everything a person can type or choose in the quote form, as it is right now. */
+async function heldByQuoteForm(form) {
+  const newVendor = form.getByLabel("Company or name");
+  return JSON.stringify({
+    project: await form.getByLabel("Project", { exact: true }).inputValue(),
+    vendor: await shownIn(form.getByLabel("Vendor", { exact: true })),
+    newVendor: (await newVendor.count()) > 0 ? await newVendor.inputValue() : null,
+    amount: await form.getByLabel("Amount", { exact: true }).inputValue(),
+    receivedOn: await form.getByLabel("Date received").inputValue(),
+    validUntil: await form.getByLabel("Valid until").inputValue(),
+    workDate: await form.getByLabel("Work date").inputValue(),
+    status: await chosenIn(form.getByRole("group", { name: "Status" })),
+    business: await chosenOrNone(form.getByRole("group", { name: "Business" })),
+    section: await shownIn(form.getByLabel("Linked section")),
+    notes: (await form.getByRole("textbox", { name: "Notes" }).innerText()).trim(),
+  });
+}
+
+/** The same for the payment form. */
+async function heldByPaymentForm(form) {
+  const newVendor = form.getByLabel("Company or name");
+  const typed = form.getByLabel("Who was paid");
+  return JSON.stringify({
+    paidOn: await form.getByLabel("Paid on").inputValue(),
+    paidTo: await shownIn(form.getByLabel("Paid to", { exact: true })),
+    newVendor: (await newVendor.count()) > 0 ? await newVendor.inputValue() : null,
+    typed: (await typed.count()) > 0 ? await typed.inputValue() : null,
+    amount: await form.getByLabel("Amount", { exact: true }).inputValue(),
+    method: await shownIn(form.getByLabel("Payment method")),
+    purpose: await form.getByLabel("Purpose").inputValue(),
+    business: await chosenOrNone(form.getByRole("group", { name: "Business" })),
+    quote: await shownIn(form.getByLabel("Quote", { exact: true })),
+  });
+}
+
+/** The totals above the payments: "Totals for all dates: Garden Center $4,690.00 | Coffee Shop ... | Both ... | All ...". */
+async function totalsOf(page) {
+  const part = page.locator("section.payment-totals");
+  const sums = await part
+    .locator("dl.totals > div")
+    .evaluateAll((rows) => rows.map((row) => `${row.querySelector("dt").innerText.trim()} ${row.querySelector("dd").innerText.trim()}`).join(" | "));
+  return `${await part.getByRole("heading", { level: 2 }).innerText()}: ${sums}`;
+}
+
+/**
+ * The side-by-side table of a project's quotes, read row by row: the name
+ * of each fact (the small line above its row), then what each quote says:
+ * "Vendor: A | B | C || Amount: $1 | $2 | $3 || ...".
+ */
+function compareOf(page) {
+  return page.locator("table.compare").evaluate((table) => {
+    const lines = [...table.querySelectorAll("tr")];
+    const read = [];
+    for (let at = 0; at + 1 < lines.length; at += 2) {
+      const says = [...lines[at + 1].cells].map((cell) => cell.innerText.trim().replace(/\s*\n+\s*/g, " "));
+      read.push(`${lines[at].innerText.trim()}: ${says.join(" | ")}`);
+    }
+    return read.join(" || ");
+  });
+}
+
 /** "Remove" on a record's page: it asks in place, and this answers yes. Ends with the page saying it was removed. */
 async function removeHere(page, yes) {
   await mainOf(page).getByRole("button", { name: "Remove", exact: true }).click();
@@ -305,6 +393,25 @@ async function main() {
   const WORD_POTS = () => `Clay pots for the patio / Order by ${nearDay(day(5))} · Old Mill Pottery (removed) · Not started`;
   const WORD_ANNUALS = () => `Spring annuals / Order by ${nearDay(day(12))} · Valley Greenhouse Supply · Not started · Garden Center`;
 
+  // The quotes of the seed, as each reads in a list (the same for an Owner and an Advisor:
+  // in a list a quote's status is a word) ...
+  const Q_CUPS = "Paper cups, 10 cases / Lena Brandt, Brandt Paper Goods · $486.00 · Declined · Coffee Shop";
+  const Q_BASKETS = "Spring hanging baskets, 60 / Valley Greenhouse Supply · No amount yet · Requested · Garden Center";
+  const Q_SIGN_NORTHSIDE = () => `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Received · Coffee Shop / Valid until ${nearDay(day(-1))}`;
+  const Q_SIGN_PRAIRIE = () => `Lighted sign for the coffee window / ${PRAIRIE} · $1,850.00 · Received · Coffee Shop / Valid until ${nearDay(day(9))}`;
+  const Q_WIRING = () => `Patio wiring / Sam Ortega, Northside Electric · $4,200.50 · Approved · Garden Center / Valid until ${nearDay(day(20))}`;
+  const Q_PLANTERS = "Clay planters for the entrance / Old Mill Pottery (removed) · $640.00 · Received · Garden Center";
+  // ... and its payments: on the quote's own page a row does not repeat the quote.
+  const P_SECOND_HERE = () => `$900.00 to Sam Ortega, Northside Electric / Paid on ${nearDay(day(-3))} · Card · Garden Center / Second payment`;
+  const P_DEPOSIT_HERE = () => `$1,200.00 to Sam Ortega, Northside Electric / Paid on ${nearDay(day(-12))} · Check · Garden Center / Deposit, half up front`;
+  const P_PLOWING = () => `$150.00 to Mike / Paid on ${nearDay(day(-2))} · Cash · Both / First plowing / For the quote Snow removal, whole season (Mike) (removed)`;
+  const P_SECOND = () => `${P_SECOND_HERE()} / For the quote Patio wiring (Sam Ortega, Northside Electric)`;
+  const P_BEANS = () => `$612.40 to Red River Roasters / Paid on ${nearDay(day(-6))} · Bank transfer · Coffee Shop / First bean order`;
+  const P_PERMIT = () => `$85.50 to City permit office / Paid on ${nearDay(day(-8))} · Card · Both / Sign permit`;
+  const P_DEPOSIT = () => `${P_DEPOSIT_HERE()} / For the quote Patio wiring (Sam Ortega, Northside Electric)`;
+  const P_PLANTERS = () => `$340.00 to Old Mill Pottery (removed) / Paid on ${nearDay(day(-20))} · Cash · Garden Center / Sample planters / For the quote Clay planters for the entrance (Old Mill Pottery)`;
+  const P_PLANTS = () => `$2,250.00 to Valley Greenhouse Supply / Paid on ${nearDay(day(-40))} · Check · Garden Center / Deposit on spring plants`;
+
   // (The app emails at most five sign-in links per person in 15 minutes. This file asks for
   // one for Kale and two for Casey; a second page of Kale's is opened in his own browser.)
   const kaleContext = await desktopContext(browser);
@@ -336,7 +443,7 @@ async function main() {
   await karen.goto(linkIn(invite));
   await karen.getByRole("heading", { level: 1, name: "Today" }).waitFor();
 
-  // Casey's phone: part 11, and a phone-sized look at a few states before it.
+  // Casey's phone: the part called "Phone", and a phone-sized look at a few states before it.
   const phone = await phoneContext(browser);
   const mobile = await phone.newPage();
   trackErrors(mobile, errors);
@@ -361,6 +468,8 @@ async function main() {
 
   const vendorList = (page) => page.getByRole("list", { name: "Vendors", exact: true });
   const orderList = (page) => page.getByRole("list", { name: "Order deadlines", exact: true });
+  const quoteList = (page) => page.getByRole("list", { name: "Quotes", exact: true });
+  const paymentList = (page) => page.getByRole("list", { name: "Payments", exact: true });
   const fold = (page, name) => page.locator("details.records-fold").filter({ has: page.locator("summary", { hasText: name }) });
 
   // ------------------------------------------------------------------
@@ -870,7 +979,614 @@ async function main() {
   await kale.getByRole("heading", { level: 1 }).waitFor();
 
   // ------------------------------------------------------------------
-  section("11. Phone");
+  section("11. Quotes and payments are on the pages of their home sections");
+  await goToSection(kale, "Finance", "8.2 Quotes");
+  check("8.2 Quotes shows the quotes between Official and Discussion", (await headings(kale)) === "Official|Quotes|Discussion", await headings(kale));
+  const quoteBlock = kale.getByRole("region", { name: "Quotes", exact: true });
+  rows = await rowsOf(quoteBlock.getByRole("list", { name: "Quotes" }));
+  check("the block lists the five newest quotes, each with its vendor, amount, status as a word and business", rows.join(" || ") === [Q_CUPS, Q_BASKETS, Q_SIGN_NORTHSIDE(), Q_SIGN_PRAIRIE(), Q_WIRING()].join(" || "), rows.join(" || "));
+  check("it says that there are more, and an Owner gets Open the full list and Add quote", (await quoteBlock.locator(".record-list-note").innerText().catch(() => "missing")) === "These are the first 5. The rest are in the full list." && (await linksOf(quoteBlock.locator(".block-head"))) === "Open the full list|Add quote", await linksOf(quoteBlock.locator(".block-head")));
+  check("two quotes for one project each offer Compare (2), and the block has no button or box of its own", (await quoteBlock.getByRole("link", { name: "Compare (2)", exact: true }).count()) === 2 && (await quoteBlock.getByRole("button").count()) + (await quoteBlock.getByRole("combobox").count()) === 0 && (await kale.getByRole("button", { name: "Edit official" }).count()) === 1);
+  await shot(kale, "p4-desktop-14-home-section-quotes", { fullPage: true });
+  await quoteBlock.getByRole("link", { name: "Open the full list" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  check("Open the full list leads to the quotes, which name their home section", kale.url() === `${BASE_URL}/quotes` && (await linksOf(kale.getByRole("navigation", { name: "Manual section" }))) === "8.2 Quotes");
+
+  await goToSection(kale, "Finance", "8.3 Payments Log");
+  check("8.3 Payments Log shows the payments between Official and Discussion", (await headings(kale)) === "Official|Payments|Discussion", await headings(kale));
+  const paymentBlock = kale.getByRole("region", { name: "Payments", exact: true });
+  rows = await rowsOf(paymentBlock.getByRole("list", { name: "Payments" }));
+  check("the block lists the five newest payment dates: the amount and who was paid, the day, how, the business, what for, and the quote", rows.join(" || ") === [P_PLOWING(), P_SECOND(), P_BEANS(), P_PERMIT(), P_DEPOSIT()].join(" || "), rows.join(" || "));
+  check("an Owner gets Open the full list and Add payment there", (await linksOf(paymentBlock.locator(".block-head"))) === "Open the full list|Add payment" && (await paymentBlock.getByRole("button").count()) + (await paymentBlock.getByRole("combobox").count()) === 0, await linksOf(paymentBlock.locator(".block-head")));
+  await shot(kale, "p4-desktop-15-home-section-payments", { fullPage: true });
+
+  // ------------------------------------------------------------------
+  section("12. Quotes: the list, the filters, what was removed");
+  await openList(kale, "/quotes", "Quotes");
+  rows = await rowsOf(quoteList(kale));
+  check("quotes are listed newest first; a quote with no amount says so, and one from a removed vendor still names it", rows.join(" || ") === [Q_CUPS, Q_BASKETS, Q_SIGN_NORTHSIDE(), Q_SIGN_PRAIRIE(), Q_WIRING(), Q_PLANTERS].join(" || "), rows.join(" || "));
+  const compareLinks = async (page) => (await quoteList(page).getByRole("link", { name: /^Compare/ }).evaluateAll((links) => links.map((link) => `${link.closest("li").querySelector(".title").textContent}: ${link.textContent} ${new URL(link.href).searchParams.get("project")}`))).join(" | ");
+  check("the two quotes for one project (typed with different capitals) offer Compare (2); no other quote offers it", (await compareLinks(kale)) === "Lighted Sign for the Coffee Window: Compare (2) Lighted Sign for the Coffee Window | Lighted sign for the coffee window: Compare (2) Lighted sign for the coffee window", await compareLinks(kale));
+  check("in the list a status is a word: nothing in a row can be changed", (await quoteList(kale).locator("select, button, input").count()) === 0 && (await controlsOf(kale)) === "select:business|select:status|button:Apply|button:Restore Snow removal, whole season (Mike)", await controlsOf(kale));
+  check("the vendor in a row leads to the vendor", /^\/vendors\/[0-9a-f-]{36}$/.test(await quoteList(kale).getByRole("link", { name: "Old Mill Pottery (removed)" }).getAttribute("href")));
+  check("the page says how the list is ordered", (await kale.locator(".page-head .meta").innerText()) === "Newest first. Where a project has more than one quote, Compare shows them side by side.", await kale.locator(".page-head .meta").innerText());
+  await fold(kale, "Removed").locator("summary").click();
+  rows = await rowsOf(fold(kale, "Removed").getByRole("list", { name: "Removed quotes" }));
+  check("an Owner has the removed quotes folded away at the foot, with who removed each and Restore", (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && rows.join(" || ") === `Snow removal, whole season / Mike · Removed by Kale, ${addedOn(0)}` && (await fold(kale, "Removed").locator("p").first().innerText()) === REMOVED_NOTE("quotes") && (await fold(kale, "Removed").getByRole("button", { name: "Restore Snow removal, whole season (Mike)" }).isVisible()), rows.join(" || "));
+  await shot(kale, "p4-desktop-16-quotes", { fullPage: true });
+
+  const quoteFilters = kale.locator("details.filters-plain");
+  await quoteFilters.locator("summary").click();
+  check("the filters are Business and Status", (await optionsOf(quoteFilters.getByLabel("Business"))) === "Any|Garden Center|Coffee Shop" && (await optionsOf(quoteFilters.getByLabel("Status"))) === "Any|Requested|Received|Approved|Declined", `${await optionsOf(quoteFilters.getByLabel("Business"))} / ${await optionsOf(quoteFilters.getByLabel("Status"))}`);
+  await quoteFilters.getByLabel("Status").selectOption({ label: "Received" });
+  await quoteFilters.getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/\/quotes\?.*status=received$/);
+  check("the Status filter keeps the quotes with that status", await eventually(async () => (await namesOf(quoteList(kale))) === "Lighted Sign for the Coffee Window|Lighted sign for the coffee window|Clay planters for the entrance"), await namesOf(quoteList(kale)));
+  await quoteFilters.getByLabel("Business").selectOption({ label: "Coffee Shop" });
+  await quoteFilters.getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/business=coffee_shop&status=received$/);
+  check("both filters together narrow it further, live in the address and say they are in use", (await eventually(async () => (await namesOf(quoteList(kale))) === "Lighted Sign for the Coffee Window|Lighted sign for the coffee window")) && (await quoteFilters.locator("summary").innerText()) === "Filters (in use)" && (await shownIn(quoteFilters.getByLabel("Business"))) === "Coffee Shop" && (await shownIn(quoteFilters.getByLabel("Status"))) === "Received", await namesOf(quoteList(kale)));
+  await quoteFilters.getByLabel("Status").selectOption({ label: "Approved" });
+  await quoteFilters.getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/status=approved$/);
+  check("filters that nothing matches say so, and stay open to be changed", (await eventually(() => mainOf(kale).getByText("No quotes match these filters.", { exact: true }).isVisible())) && (await quoteList(kale).count()) === 0 && (await quoteFilters.evaluate((el) => el.open)));
+  await quoteFilters.getByRole("link", { name: "Clear" }).click();
+  await kale.waitForURL(`${BASE_URL}/quotes`);
+  check("Clear shows every quote again, with the filters folded away", (await eventually(async () => (await rowsOf(quoteList(kale))).length === 6)) && (await quoteFilters.locator("summary").innerText()) === "Filters" && !(await quoteFilters.evaluate((el) => el.open)));
+  await kale.goto(`${BASE_URL}/quotes?status=won&business=both%27--`);
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  check("filter values that are not among the choices are ignored", (await rowsOf(quoteList(kale))).length === 6 && (await quoteFilters.locator("summary").innerText()) === "Filters");
+
+  // ------------------------------------------------------------------
+  section("13. Adding a quote: a refused press keeps everything typed");
+  await kale.getByRole("link", { name: "Add quote" }).click();
+  await kale.getByRole("heading", { level: 1, name: "New quote" }).waitFor();
+  const newQuote = kale.getByRole("form", { name: "New quote" });
+  const quoteNotes = newQuote.getByRole("textbox", { name: "Notes" });
+  await quoteNotes.waitFor();
+  const addQuote = newQuote.getByRole("button", { name: "Add quote" });
+  const projectBox = newQuote.getByLabel("Project", { exact: true });
+  check("the form starts as Requested, with no business chosen: a quote has to say which business it is for", (await heldByQuoteForm(newQuote)) === JSON.stringify({ project: "", vendor: "Choose a vendor", newVendor: null, amount: "", receivedOn: "", validUntil: "", workDate: "", status: "Requested", business: "nothing chosen", section: "No section", notes: "" }) && (await newQuote.getByRole("group", { name: "Business" }).locator("label").allInnerTexts()).join("|") === "Garden Center|Coffee Shop|Both", await heldByQuoteForm(newQuote));
+  const offeredProjects = await projectBox.evaluate((box) => (box.list ? [...box.list.options].map((option) => option.value).join("|") : "no list"));
+  check("the Project box offers the project names in use, A to Z, each once, without the removed quote's", offeredProjects === "Clay planters for the entrance|Lighted sign for the coffee window|Paper cups, 10 cases|Patio wiring|Spring hanging baskets, 60", offeredProjects);
+  check("the Linked section box offers No section and every section in use, with its number, and not the archived one", (await optionsOf(newQuote.getByLabel("Linked section"))).startsWith("No section|1 Company Overview|1.1 Ownership and Roles|") && (await optionsOf(newQuote.getByLabel("Linked section"))).includes("|5.2 Signage|6 Equipment and Technology|") && !(await optionsOf(newQuote.getByLabel("Linked section"))).includes("Offices and Finishing"), await optionsOf(newQuote.getByLabel("Linked section")));
+  check("the three date boxes are the browser's own, and the amount box brings up the number keys", (await newQuote.locator('input[type="date"]').count()) === 3 && (await newQuote.getByLabel("Amount", { exact: true }).getAttribute("inputmode")) === "decimal" && (await newQuote.locator(".hint").filter({ hasText: "When the work or delivery is planned." }).count()) === 1);
+  await addQuote.click();
+  check("a quote needs a project", await eventually(async () => (await alertText(newQuote)) === fillIn("Project")), await alertText(newQuote));
+  // Typed with other capitals and with spaces to spare: it is still the same project.
+  await projectBox.fill("  LIGHTED SIGN   for the coffee window ");
+  await eventually(() => addQuote.isEnabled());
+  await addQuote.click();
+  check("and a vendor", await eventually(async () => (await alertText(newQuote)) === CHOOSE_A_VENDOR), await alertText(newQuote));
+  await newQuote.getByLabel("Vendor", { exact: true }).selectOption({ label: "New vendor" });
+  await newQuote.getByLabel("Company or name").fill("Red Valley Neon");
+  await newQuote.getByLabel("Amount", { exact: true }).fill("about 2000");
+  await newQuote.getByLabel("Date received").fill(day(-1));
+  await newQuote.getByLabel("Valid until").fill(day(30));
+  await newQuote.getByLabel("Work date").fill(day(21));
+  await newQuote.getByRole("radio", { name: "Received", exact: true }).check();
+  await newQuote.getByLabel("Linked section").selectOption({ label: "5.2 Signage" });
+  await quoteNotes.click();
+  await kale.keyboard.type(NEON_NOTES);
+  check("what is typed in a quote's notes is kept on this device until it is saved", await eventually(async () => (await draftKeys(kale, "quote:new")).length === 1), (await draftKeys(kale)).join(", "));
+  await eventually(() => addQuote.isEnabled());
+  await addQuote.click();
+  check("an amount that cannot be read is refused in a plain sentence", await eventually(async () => (await alertText(newQuote)) === AMOUNT_NOT_READ), await alertText(newQuote));
+  await newQuote.getByLabel("Amount", { exact: true }).fill("1975.5");
+  const typedQuote = await heldByQuoteForm(newQuote);
+  await eventually(() => addQuote.isEnabled());
+  await addQuote.click();
+  check("and it has to say which business it is for", await eventually(async () => (await alertText(newQuote)) === CHOOSE_A_BUSINESS), await alertText(newQuote));
+  check("after four refused presses everything typed is still in the form", (await heldByQuoteForm(newQuote)) === typedQuote && kale.url() === `${BASE_URL}/quotes/new`, await heldByQuoteForm(newQuote));
+  await eventually(() => addQuote.isEnabled());
+  await shot(kale, "p4-desktop-17-new-quote-refused", { fullPage: true });
+  await casey.goto(`${BASE_URL}/vendors`);
+  check("a refused press adds no vendor", (await vendorList(casey).getByText("Red Valley Neon").count()) === 0);
+  await newQuote.getByRole("radio", { name: "Coffee Shop", exact: true }).check();
+  await addQuote.click();
+  await kale.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: NEON_PROJECT }).waitFor();
+  const neonUrl = kale.url();
+  check("saving opens the quote's page: the amount is shown as dollars and cents however it was typed, the dates in words, the notes as typed", (await factsOf(kale)) === `Vendor: Red Valley Neon | Amount: $1,975.50 | Date received: ${fullDay(day(-1))} | Valid until: ${fullDay(day(30))} | Work date: ${fullDay(day(21))} | Status: [Received] | Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}`, await factsOf(kale));
+  check("the quiet line says who added it, and the copy of the notes on the device is gone", (await historyOf(kale)) === `Added by Kale, ${today()}` && (await draftKeys(kale, "quote:")).length === 0, `${await historyOf(kale)} / ${(await draftKeys(kale)).join(", ")}`);
+  check("the vendor and the linked section are links", /^\/vendors\//.test(await kale.locator(".record-facts").getByRole("link", { name: "Red Valley Neon" }).getAttribute("href")) && /^\/sections\//.test(await kale.locator(".record-facts").getByRole("link", { name: "5.2 Signage" }).getAttribute("href")));
+  check("its page says the project now has three quotes, and offers Compare (3)", plainSpaces(await kale.locator(".record-compare").innerText()) === "There are 3 quotes for this project. Compare (3)", await kale.locator(".record-compare").innerText().catch(() => "missing"));
+  check("an Owner has the status in a box, Edit, Remove and Add payment there", (await controlsOf(kale)) === "select:Status|button:Remove" && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await linksOf(kale.getByRole("region", { name: "Payments (0)" }))) === "Add payment" && (await kale.getByRole("region", { name: "Payments (0)" }).locator("p.muted").innerText()) === "No payments have been recorded for this quote.", await controlsOf(kale));
+
+  // A second new quote, for both businesses, with as little as the form allows.
+  await kale.goto(`${BASE_URL}/quotes/new`);
+  await quoteNotes.waitFor();
+  await projectBox.fill("Parking lot striping");
+  await newQuote.getByLabel("Vendor", { exact: true }).selectOption({ label: "New vendor" });
+  await newQuote.getByLabel("Company or name").fill("Valley Line Painting");
+  await newQuote.getByLabel("Amount", { exact: true }).fill("3,600");
+  await newQuote.getByRole("radio", { name: "Both", exact: true }).check();
+  await addQuote.click();
+  await kale.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "Parking lot striping" }).waitFor();
+  check("a quote can be saved with a project, a vendor and a business only; what was left empty says so", (await factsOf(kale)) === "Vendor: Valley Line Painting | Amount: $3,600.00 | Date received: Not filled in | Valid until: Not filled in | Work date: Not filled in | Status: [Requested] | Business: Both | Linked section: No section | Notes: Not filled in" && (await kale.locator(".record-compare").count()) === 0, await factsOf(kale));
+  await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Quotes" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  check("the new quotes are at the top of the list, and the project with three quotes offers Compare (3) on each", (await namesOf(quoteList(kale))) === `Parking lot striping|${NEON_PROJECT}|Paper cups, 10 cases|Spring hanging baskets, 60|Lighted Sign for the Coffee Window|Lighted sign for the coffee window|Patio wiring|Clay planters for the entrance` && (await quoteList(kale).getByRole("link", { name: "Compare (3)", exact: true }).count()) === 3 && (await quoteList(kale).getByRole("link", { name: /^Compare/ }).count()) === 3, `${await namesOf(quoteList(kale))} / ${await compareLinks(kale)}`);
+  await kale.goto(`${BASE_URL}/quotes?business=garden_center`);
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  const gardenQuotes = await namesOf(quoteList(kale));
+  await kale.goto(`${BASE_URL}/quotes?business=coffee_shop`);
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  check("a quote marked Both shows under either business", gardenQuotes === "Parking lot striping|Spring hanging baskets, 60|Patio wiring|Clay planters for the entrance" && (await namesOf(quoteList(kale))) === `Parking lot striping|${NEON_PROJECT}|Paper cups, 10 cases|Lighted Sign for the Coffee Window|Lighted sign for the coffee window`, `${gardenQuotes} / ${await namesOf(quoteList(kale))}`);
+  await casey.reload();
+  check("the two new vendors were saved with their quotes", (await vendorList(casey).getByRole("link", { name: "Red Valley Neon", exact: true }).count()) === 1 && (await vendorList(casey).getByRole("link", { name: "Valley Line Painting", exact: true }).count()) === 1);
+
+  // ------------------------------------------------------------------
+  section("14. The quotes for one project, side by side");
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Compare (3)", exact: true }).first().click();
+  await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  check("Compare (3) opens the project's quotes, named as its first quote spelled it", new URL(kale.url()).pathname === "/quotes/compare" && new URL(kale.url()).searchParams.get("project") === NEON_PROJECT && (await kale.locator(".page-head .meta").innerText()) === "3 quotes for this project, side by side, in the order they were added.", `${kale.url()} / ${await kale.locator(".page-head .meta").innerText()}`);
+  const SIDE_BY_SIDE = () => [
+    `Vendor: ${PRAIRIE} | Sam Ortega, Northside Electric | Red Valley Neon`,
+    "Amount: $1,850.00 | $2,140.00 | $1,975.50",
+    `Date received: ${fullDay(day(-11))} | ${fullDay(day(-9))} | ${fullDay(day(-1))}`,
+    `Valid until: ${fullDay(day(9))} | ${fullDay(day(-1))} | ${fullDay(day(30))}`,
+    `Work date: Not filled in | ${fullDay(day(16))} | ${fullDay(day(21))}`,
+    "Status: Received | Received | Received",
+  ].join(" || ");
+  check("one column per quote and one row per short fact, with the fact's name on a line above its row", (await compareOf(kale)) === SIDE_BY_SIDE(), await compareOf(kale));
+  const comparedQuotes = kale.locator("section.block");
+  check("the long parts follow below, quote by quote, each under its vendor and amount", plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|")) === `${PRAIRIE} · $1,850.00|Sam Ortega, Northside Electric · $2,140.00|Red Valley Neon · $1,975.50` && (await factsOf(comparedQuotes.nth(0))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${SIGN_NOTES}` && (await factsOf(comparedQuotes.nth(1))) === "Business: Coffee Shop | Linked section: No section | Notes: Not filled in" && (await factsOf(comparedQuotes.nth(2))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}`, `${plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|"))} / ${await factsOf(comparedQuotes.nth(0))} / ${await factsOf(comparedQuotes.nth(1))} / ${await factsOf(comparedQuotes.nth(2))}`);
+  const compareBox = kale.getByRole("region", { name: "Quotes side by side" });
+  check("nothing can be changed there, each quote can be opened, and on a computer the table needs no scrolling", (await controlsOf(kale)) === "" && (await comparedQuotes.nth(2).getByRole("link", { name: "Open this quote from Red Valley Neon" }).getAttribute("href")) === new URL(neonUrl).pathname && (await compareBox.evaluate((box) => box.scrollWidth <= box.clientWidth)));
+  await shot(kale, "p4-desktop-18-compare", { fullPage: true });
+  await kale.goto(`${BASE_URL}/quotes/compare?project=patio%20WIRING`);
+  await kale.getByRole("heading", { level: 1 }).waitFor();
+  check("a project with one quote says there is nothing to compare it with yet", (await kale.getByRole("heading", { level: 1 }).innerText()) === "Patio wiring" && (await kale.locator(".page-head .meta").innerText()) === "This project has one quote, so there is nothing to compare it with yet." && (await compareOf(kale)).startsWith("Vendor: Sam Ortega, Northside Electric || Amount: $4,200.50 || "), `${await kale.getByRole("heading", { level: 1 }).innerText()} / ${await compareOf(kale).catch(() => "no table")}`);
+  for (const address of ["/quotes/compare?project=No%20such%20project", "/quotes/compare", "/quotes/compare?project=a&project=b", "/quotes/compare?project=Snow%20removal%2C%20whole%20season"]) {
+    await kale.goto(`${BASE_URL}${address}`);
+    await kale.getByRole("heading", { level: 1 }).waitFor();
+    check(`an address that names no project with quotes says so (${address.replace("/quotes/compare", "") || "no project"})`, (await kale.getByRole("heading", { level: 1 }).innerText()) === "Compare quotes" && (await mainOf(kale).locator("p.muted").innerText()) === "There are no quotes for this project. They may have been removed, or the project given another name." && (await kale.locator("table").count()) === 0, await mainOf(kale).innerText());
+  }
+
+  // ------------------------------------------------------------------
+  section("15. A quote's own page, and changing a quote");
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Patio wiring", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
+  const wiringUrl = kale.url();
+  check("a quote's page shows every field: the vendor, the amount, its three dates, the status, the business, the linked section and the notes", (await factsOf(kale)) === `Vendor: Sam Ortega, Northside Electric | Amount: $4,200.50 | Date received: ${fullDay(day(-13))} | Valid until: ${fullDay(day(20))} | Work date: ${fullDay(day(25))} | Status: [Approved] | Business: Garden Center | Linked section: 5.1 Construction | Notes: Includes trenching to the pergola. / Half up front, half on completion.`, await factsOf(kale));
+  check("the quiet lines say who added it, who last changed it, and who set the status it has now", (await historyOf(kale)) === `Added by Kale, ${addedOn(14)} · Last changed by Casey, ${addedOn(0)} | Status set by Casey, ${addedOn(0)}`, await historyOf(kale));
+  check("Approved is a plain word in a box of choices: nothing on the page looks like the approval of official text", (await kale.locator(".approval, .approved, .official-box").count()) === 0 && (await optionsOf(kale.getByRole("combobox", { name: "Status" }))) === "Requested|Received|Approved|Declined" && (await kale.locator(".record-compare").count()) === 0);
+  const wiringPayments = kale.getByRole("region", { name: "Payments (2)" });
+  rows = await rowsOf(wiringPayments);
+  check("the page lists the payments made for the quote, the newest first, and what they add up to", rows.join(" || ") === [P_SECOND_HERE(), P_DEPOSIT_HERE()].join(" || ") && (await wiringPayments.locator(".record-sum").innerText()) === "Total paid for this quote: $2,100.00", `${rows.join(" || ")} / ${await wiringPayments.locator(".record-sum").innerText().catch(() => "missing")}`);
+  check("Add payment there carries the quote in its address", (await wiringPayments.getByRole("link", { name: "Add payment" }).getAttribute("href")) === `/payments/new?quote=${wiringUrl.split("/").pop()}`);
+  await shot(kale, "p4-desktop-19-quote", { fullPage: true });
+
+  // The status, set on the quote's page: choose, and it is saved.
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Lighted Sign for the Coffee Window", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Lighted Sign for the Coffee Window", exact: true }).waitFor();
+  const sentByQuoteStatus = await sentWhile(kale, () => kale.getByRole("combobox", { name: "Status" }).selectOption({ label: "Declined" }));
+  check("choosing another status on the quote's page saves it, and the quiet line then says who set it", sentByQuoteStatus === 1 && (await eventually(async () => (await historyOf(kale)) === `Added by Kale, ${addedOn(11)} · Last changed by Kale, ${today()} | Status set by Kale, ${today()}`)) && (await factsOf(kale)).includes("Status: [Declined]"), `${sentByQuoteStatus} sent / ${await historyOf(kale)}`);
+
+  // Two people: Casey sets the status on the quote's page while Kale has its edit form open.
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Lighted sign for the coffee window", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  const signUrl = kale.url();
+  await editLink(kale).click();
+  await kale.getByRole("heading", { level: 1, name: "Edit quote" }).waitFor();
+  const editQuote = kale.getByRole("form", { name: "Edit quote" });
+  await editQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  const saveQuote = editQuote.getByRole("button", { name: "Save changes" });
+  check("the edit form starts from what is saved, the amount as it is shown", (await heldByQuoteForm(editQuote)) === JSON.stringify({ project: "Lighted sign for the coffee window", vendor: PRAIRIE, newVendor: null, amount: "$1,850.00", receivedOn: day(-11), validUntil: day(9), workDate: "", status: "Received", business: "Coffee Shop", section: "5.2 Signage", notes: SIGN_NOTES }), await heldByQuoteForm(editQuote));
+  await editQuote.getByLabel("Amount", { exact: true }).fill("1800");
+  await editQuote.getByRole("textbox", { name: "Notes" }).click();
+  await kale.keyboard.press("Control+End");
+  await kale.keyboard.type(" Kale asked for a better price.");
+  await eventually(async () => (await draftKeys(kale, "quote:")).length === 1);
+  const signTyped = await heldByQuoteForm(editQuote);
+  await casey.goto(signUrl);
+  await casey.getByRole("combobox", { name: "Status" }).selectOption({ label: "Approved" });
+  await eventually(async () => (await historyOf(casey)).endsWith(`Status set by Casey, ${today()}`));
+  await saveQuote.click();
+  check("Kale's Save from the page he had open is refused once: it says who changed the quote, and what he can do", await eventually(async () => (await alertText(editQuote)) === changedBy("Casey", "quote")), await alertText(editQuote));
+  check("nothing he typed is lost, and he is still on the form", (await heldByQuoteForm(editQuote)) === signTyped && kale.url() === `${signUrl}/edit` && (await draftKeys(kale, "quote:")).length === 1, await heldByQuoteForm(editQuote));
+  await eventually(() => saveQuote.isEnabled());
+  await shot(kale, "p4-desktop-20-quote-changed-meanwhile", { fullPage: true });
+  await saveQuote.click();
+  await kale.waitForURL(signUrl);
+  check("Save again replaces her change with what is in his form, the status included", (await eventually(async () => (await factsOf(kale)) === `Vendor: ${PRAIRIE} | Amount: $1,800.00 | Date received: ${fullDay(day(-11))} | Valid until: ${fullDay(day(9))} | Work date: Not filled in | Status: [Received] | Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${SIGN_NOTES} Kale asked for a better price.`)) && (await historyOf(kale)) === `Added by Casey, ${addedOn(12)} · Last changed by Kale, ${today()} | Status set by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  await kale.getByRole("combobox", { name: "Status" }).selectOption({ label: "Approved" });
+  await eventually(async () => (await factsOf(kale)).includes("Status: [Approved]"));
+  await kale.locator(".record-compare").getByRole("link", { name: "Compare (3)" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  check("the side-by-side page follows: the new amount, and each quote's status as a word", (await compareOf(kale)).includes("Amount: $1,800.00 | $2,140.00 | $1,975.50") && (await compareOf(kale)).endsWith("Status: Approved | Declined | Received"), await compareOf(kale));
+
+  // A quote whose vendor was removed and whose section was archived since: both stay.
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Clay planters for the entrance", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Clay planters for the entrance" }).waitFor();
+  const plantersUrl = kale.url();
+  const sectionFact = (page) => page.locator(".record-facts > div").filter({ hasText: "Linked section" });
+  check("a quote whose section was archived still names it, with (archived) and without a link", (await factsOf(kale)) === `Vendor: Old Mill Pottery (removed) | Amount: $640.00 | Date received: ${fullDay(day(-24))} | Valid until: Not filled in | Work date: Not filled in | Status: [Received] | Business: Garden Center | Linked section: Offices and Finishing (archived) | Notes: Not filled in` && (await sectionFact(kale).getByRole("link").count()) === 0, await factsOf(kale));
+  await editLink(kale).click();
+  await editQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  check("in the edit form the removed vendor and the archived section stay the quote's choices", (await shownIn(editQuote.getByLabel("Vendor", { exact: true }))) === "Old Mill Pottery (removed)" && (await shownIn(editQuote.getByLabel("Linked section"))) === "Offices and Finishing (archived)", `${await shownIn(editQuote.getByLabel("Vendor", { exact: true }))} / ${await shownIn(editQuote.getByLabel("Linked section"))}`);
+  await editQuote.getByLabel("Amount", { exact: true }).fill("615");
+  await saveQuote.click();
+  await kale.waitForURL(plantersUrl);
+  check("saving something else leaves both as they are", (await eventually(async () => (await factsOf(kale)).startsWith("Vendor: Old Mill Pottery (removed) | Amount: $615.00 | "))) && (await factsOf(kale)).includes("| Linked section: Offices and Finishing (archived) |") && (await historyOf(kale)) === `Added by Kale, ${addedOn(25)} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  check("its payment, made to the removed vendor, is listed there with its sum", (await rowsOf(kale.getByRole("region", { name: "Payments (1)" }))).join(" || ") === `$340.00 to Old Mill Pottery (removed) / Paid on ${nearDay(day(-20))} · Cash · Garden Center / Sample planters` && (await kale.locator(".record-sum").innerText()) === "Total paid for this quote: $340.00", (await rowsOf(kale.getByRole("region", { name: "Payments (1)" }))).join(" || "));
+
+  // A quote that is removed while its edit form is open.
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Paper cups, 10 cases", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Paper cups, 10 cases" }).waitFor();
+  const cupsQuoteUrl = kale.url();
+  await editLink(kale).click();
+  await editQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  await editQuote.getByLabel("Project", { exact: true }).fill("Paper cups, 12 cases");
+  const cupsTyped = await heldByQuoteForm(editQuote);
+  await casey.goto(cupsQuoteUrl);
+  await mainOf(casey).getByRole("button", { name: "Remove", exact: true }).click();
+  check("removing a quote asks first, in place, and says that nothing is deleted", (await casey.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_QUOTE && (await casey.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove quote|Keep it" && (await casey.getByRole("dialog").count()) === 0, await casey.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
+  await casey.getByRole("button", { name: "Remove quote" }).click();
+  await removedNotice(casey).waitFor();
+  check("its page then says who removed it, and has Restore in place of every other control", (await removedNotice(casey).locator("p").innerText()) === `Removed by Casey, ${today()}. This quote is hidden from the list and can no longer be chosen on a payment. Nothing was deleted.` && (await controlsOf(casey)) === "button:Restore" && (await factsOf(casey)).includes("Status: Declined") && (await casey.getByRole("link", { name: "Add payment" }).count()) === 0, `${await removedNotice(casey).innerText()} / ${await controlsOf(casey)}`);
+  await saveQuote.click();
+  check("Save on a quote that was removed meanwhile says who removed it, and the form stays with everything typed", (await eventually(async () => (await alertText(editQuote)) === removedBy("Casey", "quote"))) && (await heldByQuoteForm(editQuote)) === cupsTyped && kale.url() === `${cupsQuoteUrl}/edit`, await alertText(editQuote));
+  await kale.goto(`${cupsQuoteUrl}/edit`);
+  await kale.getByRole("heading", { level: 1 }).waitFor();
+  check("the edit form of a removed quote cannot be opened: its address leads to the quote's page", kale.url() === cupsQuoteUrl && (await mainOf(kale).locator("form").count()) === 0, kale.url());
+  await openList(kale, "/quotes", "Quotes");
+  await fold(kale, "Removed").locator("summary").click();
+  check("the removed quote has left the list and is under Removed (2), the latest removal first", !(await namesOf(quoteList(kale))).includes("Paper cups") && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (2)" && (await namesOf(fold(kale, "Removed"))) === "Paper cups, 10 cases|Snow removal, whole season", await namesOf(fold(kale, "Removed")));
+  await fold(kale, "Removed").getByRole("button", { name: "Restore Paper cups, 10 cases (Lena Brandt, Brandt Paper Goods)" }).click();
+  check("Restore puts it back in the list where it was, as it was saved", (await eventually(async () => (await rowsOf(quoteList(kale))).includes(Q_CUPS))) && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)", (await rowsOf(quoteList(kale))).join(" || "));
+  // The quote the seed removed: its page still opens, for the payment that names it.
+  if (!(await fold(kale, "Removed").evaluate((el) => el.open))) await fold(kale, "Removed").locator("summary").click();
+  await fold(kale, "Removed").getByRole("link", { name: "Snow removal, whole season" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Snow removal, whole season" }).waitFor();
+  check("a removed quote's page keeps its payments, and offers no Add payment", (await removedNotice(kale).locator("p").innerText()).startsWith(`Removed by Kale, ${addedOn(0)}.`) && (await controlsOf(kale)) === "button:Restore" && (await namesOf(kale.getByRole("region", { name: "Payments (1)" }))) === "$150.00 to Mike" && (await kale.getByRole("link", { name: "Add payment" }).count()) === 0, await controlsOf(kale));
+
+  // ------------------------------------------------------------------
+  section("16. Payments: the list, the four totals, the filters");
+  await openList(kale, "/payments", "Payments");
+  rows = await rowsOf(paymentList(kale));
+  check("payments are listed by payment date, the newest first, each with who was paid, how, the business, what for and the quote", rows.join(" || ") === [P_PLOWING(), P_SECOND(), P_BEANS(), P_PERMIT(), P_DEPOSIT(), P_PLANTERS(), P_PLANTS()].join(" || "), rows.join(" || "));
+  check("above the list are four totals: Garden Center, Coffee Shop, Both and All", (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $612.40 | Both $235.50 | All $5,537.90", await totalsOf(kale));
+  check("a line under them says how many payments they are over, and how a payment marked Both is counted", (await kale.locator(".totals-note").innerText()) === `Over 7 payments. ${TOTALS_NOTE}`, await kale.locator(".totals-note").innerText());
+  const allLook = await kale.locator(".totals .totals-all dd").evaluate((el) => `${getComputedStyle(el).color} ${getComputedStyle(el).fontWeight}`);
+  check("All stands out without colour, and the page names its home section", allLook === "rgb(0, 0, 0) 700" && (await linksOf(kale.getByRole("navigation", { name: "Manual section" }))) === "8.3 Payments Log" && (await kale.locator(".page-head .meta").innerText()) === "The newest payment date first.", allLook);
+  check("a payment to a removed vendor names it so, a payment for a removed quote too, and the quote in a row leads to the quote", (await paymentList(kale).getByRole("link", { name: "$340.00 to Old Mill Pottery (removed)" }).count()) === 1 && /^\/quotes\/[0-9a-f-]{36}$/.test(await paymentList(kale).getByRole("link", { name: "Snow removal, whole season (Mike) (removed)" }).getAttribute("href")));
+  await fold(kale, "Removed").locator("summary").click();
+  rows = await rowsOf(fold(kale, "Removed").getByRole("list", { name: "Removed payments" }));
+  check("a removed payment is in no total; an Owner finds it folded away at the foot", (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && rows.join(" || ") === `$75.00 to Lena Brandt, Brandt Paper Goods / Paid on ${nearDay(day(-5))} · Removed by Casey, ${addedOn(0)}` && (await fold(kale, "Removed").locator("p").first().innerText()) === REMOVED_NOTE("payments"), rows.join(" || "));
+  await shot(kale, "p4-desktop-21-payments", { fullPage: true });
+
+  const paymentFilters = kale.locator("details.filters-plain");
+  await paymentFilters.locator("summary").click();
+  await paymentFilters.getByLabel("Business").selectOption({ label: "Coffee Shop" });
+  await paymentFilters.getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/\/payments\?business=coffee_shop/);
+  check("the Business filter narrows the list (a payment marked Both shows under either business)", await eventually(async () => (await namesOf(paymentList(kale))) === "$150.00 to Mike|$612.40 to Red River Roasters|$85.50 to City permit office"), await namesOf(paymentList(kale)));
+  check("and never the totals, which says so", (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $612.40 | Both $235.50 | All $5,537.90" && (await kale.locator(".totals-note").innerText()) === `Over 7 payments. ${TOTALS_NOTE} The Business filter narrows the list below, not these totals.`, `${await totalsOf(kale)} / ${await kale.locator(".totals-note").innerText()}`);
+  check("the date boxes of the filter are the browser's own", (await paymentFilters.locator('input[type="date"]').count()) === 2);
+  await paymentFilters.getByLabel("From", { exact: true }).fill(day(-14));
+  await paymentFilters.getByLabel("To", { exact: true }).fill(day(-3));
+  await paymentFilters.getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(new RegExp(`business=coffee_shop&from=${day(-14)}&to=${day(-3)}$`));
+  check("a range of dates narrows the list, both ends included", await eventually(async () => (await namesOf(paymentList(kale))) === "$612.40 to Red River Roasters|$85.50 to City permit office"), await namesOf(paymentList(kale)));
+  check("the totals are for those dates and for every business: Garden Center is counted though the list shows none of it", (await totalsOf(kale)) === `Totals from ${fullDay(day(-14))} to ${fullDay(day(-3))}: Garden Center $2,100.00 | Coffee Shop $612.40 | Both $85.50 | All $2,797.90` && (await kale.locator(".totals-note").innerText()).startsWith("Over 4 payments. "), `${await totalsOf(kale)} / ${await kale.locator(".totals-note").innerText()}`);
+  check("the filters live in the address and say they are in use", (await paymentFilters.locator("summary").innerText()) === "Filters (in use)" && (await paymentFilters.getByLabel("From", { exact: true }).inputValue()) === day(-14) && (await paymentFilters.getByLabel("To", { exact: true }).inputValue()) === day(-3) && (await shownIn(paymentFilters.getByLabel("Business"))) === "Coffee Shop");
+  await shot(kale, "p4-desktop-22-payments-filtered", { fullPage: true });
+  const paymentsAt = async (query) => {
+    await kale.goto(`${BASE_URL}/payments${query}`);
+    await kale.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
+    return `${(await paymentList(kale).count()) > 0 ? await namesOf(paymentList(kale)) : "no list"} // ${await totalsOf(kale)} // ${(await kale.locator(".totals-note").innerText()).split(". ")[0]}`;
+  };
+  let seen = await paymentsAt(`?from=${day(-14)}&to=${day(-3)}`);
+  check("the same dates without the business show all four payments, under the same totals", seen === `$900.00 to Sam Ortega, Northside Electric|$612.40 to Red River Roasters|$85.50 to City permit office|$1,200.00 to Sam Ortega, Northside Electric // Totals from ${fullDay(day(-14))} to ${fullDay(day(-3))}: Garden Center $2,100.00 | Coffee Shop $612.40 | Both $85.50 | All $2,797.90 // Over 4 payments`, seen);
+  seen = await paymentsAt(`?from=${day(-6)}`);
+  check("a range can be open at its end", seen === `$150.00 to Mike|$900.00 to Sam Ortega, Northside Electric|$612.40 to Red River Roasters // Totals from ${fullDay(day(-6))} onward: Garden Center $900.00 | Coffee Shop $612.40 | Both $150.00 | All $1,662.40 // Over 3 payments`, seen);
+  seen = await paymentsAt(`?to=${day(-20)}`);
+  check("or at its start", seen === `$340.00 to Old Mill Pottery (removed)|$2,250.00 to Valley Greenhouse Supply // Totals up to ${fullDay(day(-20))}: Garden Center $2,590.00 | Coffee Shop $0.00 | Both $0.00 | All $2,590.00 // Over 2 payments`, seen);
+  seen = await paymentsAt(`?from=${day(-8)}&to=${day(-8)}`);
+  check("or be one day", seen === `$85.50 to City permit office // Totals for ${fullDay(day(-8))}: Garden Center $0.00 | Coffee Shop $0.00 | Both $85.50 | All $85.50 // Over 1 payment`, seen);
+  seen = await paymentsAt(`?from=${day(-3)}&to=${day(-14)}`);
+  check("dates that run backwards are said to, in a plain sentence: nothing is listed and every total is zero", seen === `no list // Totals from ${fullDay(day(-3))} to ${fullDay(day(-14))}: Garden Center $0.00 | Coffee Shop $0.00 | Both $0.00 | All $0.00 // No payments in these dates` && (await kale.locator(".payment-range-notice").innerText()) === RANGE_RUNS_BACKWARDS && (await mainOf(kale).getByText("No payments match these filters.", { exact: true }).isVisible()), `${seen} / ${await kale.locator(".payment-range-notice").innerText().catch(() => "no notice")}`);
+  seen = await paymentsAt("?from=soon&to=2026-13-45&business=both%27--");
+  check("filter values that are no dates and no business are ignored", seen.startsWith("$150.00 to Mike|") && seen.endsWith("// Totals for all dates: Garden Center $4,690.00 | Coffee Shop $612.40 | Both $235.50 | All $5,537.90 // Over 7 payments") && (await paymentFilters.locator("summary").innerText()) === "Filters" && (await kale.locator(".payment-range-notice").count()) === 0, seen);
+
+  // A removed payment counts again once it is restored, and stops counting when it is removed.
+  await fold(kale, "Removed").locator("summary").click();
+  await fold(kale, "Removed").getByRole("button", { name: /^Restore the payment of \$75\.00 to Lena Brandt, Brandt Paper Goods/ }).click();
+  check("a restored payment is back in the list at its date, and in the totals", (await eventually(async () => (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $687.40 | Both $235.50 | All $5,612.90")) && (await namesOf(paymentList(kale))).includes("$900.00 to Sam Ortega, Northside Electric|$75.00 to Lena Brandt, Brandt Paper Goods|$612.40 to Red River Roasters") && (await fold(kale, "Removed").count()) === 0 && (await kale.locator(".totals-note").innerText()).startsWith("Over 8 payments. "), `${await totalsOf(kale)} / ${await namesOf(paymentList(kale))}`);
+  await paymentList(kale).getByRole("link", { name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).click();
+  await kale.getByRole("heading", { level: 1, name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
+  check("a payment's page shows every field; who was paid is a link to the vendor", (await factsOf(kale)) === `Paid on: ${fullDay(day(-5))} | Paid to: Lena Brandt, Brandt Paper Goods | Amount: $75.00 | Payment method: Card | Purpose: Sample cups | Business: Coffee Shop | Quote: No quote` && /^\/vendors\//.test(await kale.locator(".record-facts").getByRole("link", { name: "Lena Brandt, Brandt Paper Goods" }).getAttribute("href")) && (await controlsOf(kale)) === "button:Remove", `${await factsOf(kale)} / ${await controlsOf(kale)}`);
+  await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+  check("removing a payment asks first, in place, and says it will no longer be counted", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_PAYMENT && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove payment|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
+  await kale.getByRole("button", { name: "Remove payment" }).click();
+  await removedNotice(kale).waitFor();
+  check("a removed payment's page says who removed it and that it is not counted, with Restore only", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This payment is hidden from the list and is not counted in any total. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Payments" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
+  check("and the totals are as before", (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $612.40 | Both $235.50 | All $5,537.90" && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)", await totalsOf(kale));
+
+  // ------------------------------------------------------------------
+  section("17. Adding and changing a payment");
+  // From a quote's page: the form starts with that quote, its vendor and its business.
+  await kale.goto(wiringUrl);
+  await kale.getByRole("region", { name: "Payments (2)" }).getByRole("link", { name: "Add payment" }).click();
+  await kale.getByRole("heading", { level: 1, name: "New payment" }).waitFor();
+  const newPayment = kale.getByRole("form", { name: "New payment" });
+  const addPayment = newPayment.getByRole("button", { name: "Add payment" });
+  await eventually(() => addPayment.isEnabled());
+  const paidOnStart = await newPayment.getByLabel("Paid on").inputValue();
+  check("Add payment on a quote's page starts the form with that quote, its vendor and its business, and with today as the day paid", (await heldByPaymentForm(newPayment)) === JSON.stringify({ paidOn: dateKey(new Date()), paidTo: "Sam Ortega, Northside Electric", newVendor: null, typed: null, amount: "", method: "Choose how it was paid", purpose: "", business: "Garden Center", quote: WIRING_CHOICE }), await heldByPaymentForm(newPayment));
+  check("the way back, and Cancel, lead to the quote", (await linksOf(kale.getByRole("navigation", { name: "Back" }))) === "Back to the quote" && (await newPayment.getByRole("link", { name: "Cancel" }).getAttribute("href")) === new URL(wiringUrl).pathname);
+  check("the ways to pay are a plain box of choices", (await optionsOf(newPayment.getByLabel("Payment method"))) === "Choose how it was paid|Check|Card|Cash|Bank transfer|Other", await optionsOf(newPayment.getByLabel("Payment method")));
+  await addPayment.click();
+  check("a payment needs an amount", await eventually(async () => (await alertText(newPayment)) === fillIn("Amount")), await alertText(newPayment));
+  await newPayment.getByLabel("Amount", { exact: true }).fill("0");
+  await eventually(() => addPayment.isEnabled());
+  await addPayment.click();
+  check("of more than nothing", await eventually(async () => (await alertText(newPayment)) === "A payment has to be for more than $0.00. Type the amount that was paid."), await alertText(newPayment));
+  await newPayment.getByLabel("Amount", { exact: true }).fill("2100.5");
+  await newPayment.getByLabel("Purpose").fill("  Final   payment ");
+  const typedPayment = await heldByPaymentForm(newPayment);
+  await eventually(() => addPayment.isEnabled());
+  await addPayment.click();
+  check("and a way it was paid", await eventually(async () => (await alertText(newPayment)) === CHOOSE_A_METHOD), await alertText(newPayment));
+  check("after three refused presses everything typed is still in the form", (await heldByPaymentForm(newPayment)) === typedPayment && new URL(kale.url()).pathname === "/payments/new", await heldByPaymentForm(newPayment));
+  await eventually(() => addPayment.isEnabled());
+  await shot(kale, "p4-desktop-23-new-payment-from-quote", { fullPage: true });
+  await newPayment.getByLabel("Payment method").selectOption({ label: "Check" });
+  await addPayment.click();
+  await kale.waitForURL(new RegExp(`/payments/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "$2,100.50 to Sam Ortega, Northside Electric" }).waitFor();
+  check("saving opens the payment's page, named by its amount and who was paid", (await factsOf(kale)) === `Paid on: ${fullDay(paidOnStart)} | Paid to: Sam Ortega, Northside Electric | Amount: $2,100.50 | Payment method: Check | Purpose: Final payment | Business: Garden Center | Quote: Patio wiring (Sam Ortega, Northside Electric)` && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  check("an Owner has Edit and Remove on a payment's page", (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await controlsOf(kale)) === "button:Remove");
+  await shot(kale, "p4-desktop-24-payment", { fullPage: true });
+  await kale.locator(".record-facts").getByRole("link", { name: "Patio wiring (Sam Ortega, Northside Electric)" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
+  check("the quote it names leads to the quote, whose page now lists three payments and their sum", kale.url() === wiringUrl && (await namesOf(kale.getByRole("region", { name: "Payments (3)" }))) === "$2,100.50 to Sam Ortega, Northside Electric|$900.00 to Sam Ortega, Northside Electric|$1,200.00 to Sam Ortega, Northside Electric" && (await kale.locator(".record-sum").innerText()) === "Total paid for this quote: $4,200.50", `${await namesOf(kale.getByRole("region", { name: /^Payments/ }))} / ${await kale.locator(".record-sum").innerText().catch(() => "missing")}`);
+
+  // To someone who is not kept as a vendor.
+  await openList(kale, "/payments", "Payments");
+  await kale.getByRole("link", { name: "Add payment" }).click();
+  await kale.getByRole("heading", { level: 1, name: "New payment" }).waitFor();
+  await eventually(() => addPayment.isEnabled());
+  const paidToBox = newPayment.getByLabel("Paid to", { exact: true });
+  check("from the list the form starts with nobody chosen, no business and no quote", (await heldByPaymentForm(newPayment)) === JSON.stringify({ paidOn: dateKey(new Date()), paidTo: "Choose who was paid", newVendor: null, typed: null, amount: "", method: "Choose how it was paid", purpose: "", business: "nothing chosen", quote: "No quote" }), await heldByPaymentForm(newPayment));
+  check("the Paid to box offers New vendor, Someone else, and every vendor that is not removed", (await optionsOf(paidToBox)).startsWith("Choose who was paid|New vendor|Someone else (type the name)|Lena Brandt, Brandt Paper Goods|") && (await optionsOf(paidToBox)).includes("|Red Valley Neon|") && !(await optionsOf(paidToBox)).includes("Old Mill Pottery"), await optionsOf(paidToBox));
+  check("the Quote box offers No quote and every quote that is not removed, each with its vendor and amount", (await optionsOf(newPayment.getByLabel("Quote", { exact: true }))) === ["No quote", "Clay planters for the entrance (Old Mill Pottery), $615.00", `Lighted sign for the coffee window (${PRAIRIE}), $1,800.00`, `${NEON_PROJECT} (Red Valley Neon), $1,975.50`, "Lighted Sign for the Coffee Window (Sam Ortega, Northside Electric), $2,140.00", "Paper cups, 10 cases (Lena Brandt, Brandt Paper Goods), $486.00", "Parking lot striping (Valley Line Painting), $3,600.00", WIRING_CHOICE, "Spring hanging baskets, 60 (Valley Greenhouse Supply)"].join("|"), await optionsOf(newPayment.getByLabel("Quote", { exact: true })));
+  await newPayment.getByLabel("Paid on").fill("");
+  await addPayment.click();
+  check("a payment needs the day it was paid", await eventually(async () => (await alertText(newPayment)) === 'Choose a date for "Paid on".'), await alertText(newPayment));
+  await newPayment.getByLabel("Paid on").fill(day(-1));
+  await eventually(() => addPayment.isEnabled());
+  await addPayment.click();
+  check("and who was paid", await eventually(async () => (await alertText(newPayment)) === CHOOSE_WHO_WAS_PAID), await alertText(newPayment));
+  await paidToBox.selectOption({ label: "Someone else (type the name)" });
+  const typedName = newPayment.getByLabel("Who was paid");
+  check("Someone else opens one box for the name, right in the form", (await typedName.isVisible()) && (await newPayment.locator(".new-vendor .hint").innerText()) === TYPED_NAME_HINT && (await newPayment.getByLabel("Company or name").count()) === 0);
+  await eventually(() => addPayment.isEnabled());
+  await addPayment.click();
+  check("that name is needed then", await eventually(async () => (await alertText(newPayment)) === fillIn("Who was paid")), await alertText(newPayment));
+  await typedName.fill(" State  licensing office ");
+  await newPayment.getByLabel("Amount", { exact: true }).fill("$45");
+  await newPayment.getByLabel("Payment method").selectOption({ label: "Other" });
+  const typedOffice = await heldByPaymentForm(newPayment);
+  await eventually(() => addPayment.isEnabled());
+  await addPayment.click();
+  check("a payment has to say which business it is for", (await eventually(async () => (await alertText(newPayment)) === CHOOSE_A_BUSINESS)) && (await heldByPaymentForm(newPayment)) === typedOffice, await alertText(newPayment));
+  await eventually(() => addPayment.isEnabled());
+  await shot(kale, "p4-desktop-25-new-payment-someone-else", { fullPage: true });
+  await newPayment.getByRole("radio", { name: "Both", exact: true }).check();
+  await addPayment.click();
+  await kale.waitForURL(new RegExp(`/payments/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "$45.00 to State licensing office" }).waitFor();
+  const officeUrl = kale.url();
+  check("a payment to a typed name keeps the name, single-spaced, as plain words: there is no vendor to link to", (await factsOf(kale)) === `Paid on: ${fullDay(day(-1))} | Paid to: State licensing office | Amount: $45.00 | Payment method: Other | Purpose: Not filled in | Business: Both | Quote: No quote` && (await kale.locator(".record-facts").getByRole("link").count()) === 0, await factsOf(kale));
+  await casey.goto(`${BASE_URL}/vendors`);
+  check("and no vendor was made of it", (await vendorList(casey).getByText("State licensing office").count()) === 0);
+
+  // Two people change one payment.
+  await editLink(kale).click();
+  await kale.getByRole("heading", { level: 1, name: "Edit payment" }).waitFor();
+  const editPayment = kale.getByRole("form", { name: "Edit payment" });
+  const savePayment = editPayment.getByRole("button", { name: "Save changes" });
+  await eventually(() => savePayment.isEnabled());
+  check("the edit form starts from what is saved: Someone else with the name, the amount as it is shown", (await heldByPaymentForm(editPayment)) === JSON.stringify({ paidOn: day(-1), paidTo: "Someone else (type the name)", newVendor: null, typed: "State licensing office", amount: "$45.00", method: "Other", purpose: "", business: "Both", quote: "No quote" }), await heldByPaymentForm(editPayment));
+  await editPayment.getByLabel("Amount", { exact: true }).fill("54");
+  await editPayment.getByLabel("Purpose").fill("License renewal");
+  const officeTyped = await heldByPaymentForm(editPayment);
+  await casey.goto(`${officeUrl}/edit`);
+  const caseyPayment = casey.getByRole("form", { name: "Edit payment" });
+  await eventually(() => caseyPayment.getByRole("button", { name: "Save changes" }).isEnabled());
+  await caseyPayment.getByLabel("Payment method").selectOption({ label: "Card" });
+  await caseyPayment.getByRole("button", { name: "Save changes" }).click();
+  await casey.waitForURL(officeUrl);
+  await savePayment.click();
+  check("a payment that someone else changed meanwhile is not overwritten unnoticed: Save is refused once, with her name", await eventually(async () => (await alertText(editPayment)) === changedBy("Casey", "payment")), await alertText(editPayment));
+  check("the form keeps everything typed", (await heldByPaymentForm(editPayment)) === officeTyped && kale.url() === `${officeUrl}/edit`, await heldByPaymentForm(editPayment));
+  await eventually(() => savePayment.isEnabled());
+  await savePayment.click();
+  await kale.waitForURL(officeUrl);
+  await kale.getByRole("heading", { level: 1, name: "$54.00 to State licensing office" }).waitFor();
+  check("Save again replaces her change with what is in the form", (await factsOf(kale)) === `Paid on: ${fullDay(day(-1))} | Paid to: State licensing office | Amount: $54.00 | Payment method: Other | Purpose: License renewal | Business: Both | Quote: No quote` && (await historyOf(kale)) === `Added by Kale, ${today()} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  // Removed while its edit form is open.
+  await editLink(kale).click();
+  await eventually(() => savePayment.isEnabled());
+  await editPayment.getByLabel("Purpose").fill("License renewal, two years");
+  await casey.goto(officeUrl);
+  await removeHere(casey, "Remove payment");
+  await savePayment.click();
+  check("Save on a payment that was removed meanwhile says who removed it, and the form stays with what was typed", (await eventually(async () => (await alertText(editPayment)) === removedBy("Casey", "payment"))) && (await editPayment.getByLabel("Purpose").inputValue()) === "License renewal, two years" && kale.url() === `${officeUrl}/edit`, await alertText(editPayment));
+  await editPayment.getByRole("link", { name: "Cancel" }).click();
+  await kale.waitForURL(officeUrl);
+  await removedNotice(kale).getByRole("button", { name: "Restore" }).click();
+  check("Restore on its page brings it back as it was saved, with Edit and Remove", (await eventually(async () => (await removedNotice(kale).count()) === 0)) && (await factsOf(kale)).includes("Purpose: License renewal |") && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove", await factsOf(kale));
+
+  // A quote that is removed while a payment form has it chosen.
+  await kale.goto(`${BASE_URL}/payments/new`);
+  await eventually(() => addPayment.isEnabled());
+  await paidToBox.selectOption({ label: "Lena Brandt, Brandt Paper Goods" });
+  await newPayment.getByLabel("Amount", { exact: true }).fill("100");
+  await newPayment.getByLabel("Payment method").selectOption({ label: "Cash" });
+  await newPayment.getByRole("radio", { name: "Coffee Shop", exact: true }).check();
+  const quoteBox = newPayment.getByLabel("Quote", { exact: true });
+  await quoteBox.selectOption({ label: CUPS_CHOICE });
+  await casey.goto(cupsQuoteUrl);
+  await removeHere(casey, "Remove quote");
+  await addPayment.click();
+  check("a quote that was removed meanwhile cannot be chosen, and the form says so by name", await eventually(async () => (await alertText(newPayment)) === 'The quote Paper cups, 10 cases (Lena Brandt, Brandt Paper Goods) has been removed, so it can\'t be chosen. Choose another quote, or "No quote".'), await alertText(newPayment));
+  check("the Quote box now shows the quotes as they are: that one is gone, and No quote is what it shows", (await eventually(async () => (await shownIn(quoteBox)) === "No quote")) && !(await optionsOf(quoteBox)).includes("Paper cups") && (await newPayment.getByLabel("Amount", { exact: true }).inputValue()) === "100", `${await shownIn(quoteBox)} / ${await optionsOf(quoteBox)}`);
+  await eventually(() => addPayment.isEnabled());
+  await addPayment.click();
+  await kale.waitForURL(new RegExp(`/payments/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "$100.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
+  check("what the box shows is what is sent: pressing again saves the payment with no quote", (await factsOf(kale)).endsWith("| Payment method: Cash | Purpose: Not filled in | Business: Coffee Shop | Quote: No quote"), await factsOf(kale));
+
+  // A vendor and a quote that were removed since stay a payment's choices.
+  await openList(kale, "/payments", "Payments");
+  await paymentList(kale).getByRole("link", { name: "$150.00 to Mike" }).click();
+  await kale.getByRole("heading", { level: 1, name: "$150.00 to Mike" }).waitFor();
+  const plowingUrl = kale.url();
+  await editLink(kale).click();
+  await eventually(() => savePayment.isEnabled());
+  check("in the edit form a quote that was removed since stays the payment's choice, named with (removed)", (await shownIn(editPayment.getByLabel("Quote", { exact: true }))) === "Snow removal, whole season (Mike) (removed)", await shownIn(editPayment.getByLabel("Quote", { exact: true })));
+  await editPayment.getByLabel("Purpose").fill("First plowing, December");
+  await savePayment.click();
+  await kale.waitForURL(plowingUrl);
+  check("saving something else leaves that quote as it is", await eventually(async () => (await factsOf(kale)).endsWith("| Purpose: First plowing, December | Business: Both | Quote: Snow removal, whole season (Mike) (removed)")), await factsOf(kale));
+  await openList(kale, "/payments", "Payments");
+  await paymentList(kale).getByRole("link", { name: "$340.00 to Old Mill Pottery (removed)" }).click();
+  await kale.getByRole("heading", { level: 1, name: "$340.00 to Old Mill Pottery (removed)" }).waitFor();
+  const samplesUrl = kale.url();
+  await editLink(kale).click();
+  await eventually(() => savePayment.isEnabled());
+  check("and so does a vendor that was removed since", (await shownIn(editPayment.getByLabel("Paid to", { exact: true }))) === "Old Mill Pottery (removed)", await shownIn(editPayment.getByLabel("Paid to", { exact: true })));
+  await editPayment.getByLabel("Payment method").selectOption({ label: "Check" });
+  await savePayment.click();
+  await kale.waitForURL(samplesUrl);
+  check("saving something else leaves that vendor as it is", await eventually(async () => (await factsOf(kale)).includes("Paid to: Old Mill Pottery (removed) | Amount: $340.00 | Payment method: Check |")), await factsOf(kale));
+  await openList(kale, "/payments", "Payments");
+  check("the totals count every payment that is not removed, the new ones included", (await totalsOf(kale)) === "Totals for all dates: Garden Center $6,790.50 | Coffee Shop $712.40 | Both $289.50 | All $7,792.40" && (await kale.locator(".totals-note").innerText()).startsWith("Over 10 payments. "), `${await totalsOf(kale)} / ${await kale.locator(".totals-note").innerText()}`);
+
+  // ------------------------------------------------------------------
+  section("18. A vendor's page lists its quotes, order deadlines and payments");
+  await kale.goto(wiringUrl);
+  await kale.locator(".record-facts").getByRole("link", { name: "Sam Ortega, Northside Electric" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Sam Ortega, Northside Electric" }).waitFor();
+  const northsideUrl = kale.url();
+  check("a vendor's page has a part for each: its quotes, its order deadlines, the payments made to it", (await headings(kale)) === "Quotes (2)|Order deadlines (1)|Payments (3)", await headings(kale));
+  rows = await rowsOf(kale.getByRole("region", { name: "Quotes (2)" }));
+  check("its quotes, the newest first, without repeating the vendor", rows.join(" || ") === `Lighted Sign for the Coffee Window / $2,140.00 · Declined · Coffee Shop / Valid until ${nearDay(day(-1))} || Patio wiring / $4,200.50 · Approved · Garden Center / Valid until ${nearDay(day(20))}`, rows.join(" || "));
+  rows = await rowsOf(kale.getByRole("region", { name: "Payments (3)" }));
+  check("the payments made to it, the newest payment date first", rows.join(" || ") === [`$2,100.50 to Sam Ortega, Northside Electric / Paid on ${nearDay(paidOnStart)} · Check · Garden Center / Final payment / For the quote Patio wiring (Sam Ortega, Northside Electric)`, P_SECOND(), P_DEPOSIT()].join(" || "), rows.join(" || "));
+  check("nothing in those parts can be changed there", (await controlsOf(kale)) === "button:Remove", await controlsOf(kale));
+  await shot(kale, "p4-desktop-26-vendor-quotes-orders-payments", { fullPage: true });
+  await kale.goto(joUrl);
+  await kale.getByRole("heading", { level: 1, name: JO }).waitFor();
+  check("a vendor with no quote, order deadline or payment has none of those parts", (await headings(kale)) === "", await headings(kale));
+
+  // ------------------------------------------------------------------
+  section("19. An Advisor reads quotes and payments, amounts included, and changes nothing");
+  await goToSection(karen, "Finance", "8.2 Quotes");
+  const karenQuotes = karen.getByRole("region", { name: "Quotes", exact: true });
+  check("an Advisor sees the quotes on 8.2, with Open the full list and no Add quote", (await linksOf(karenQuotes.locator(".block-head"))) === "Open the full list" && (await rowsOf(karenQuotes)).length === 5 && (await ownerControls(karen)) === 0, await linksOf(karenQuotes.locator(".block-head")));
+  await karenQuotes.getByRole("link", { name: "Open the full list" }).click();
+  await karen.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  rows = await rowsOf(quoteList(karen));
+  check("she reads the whole list, amounts and statuses included", rows.join(" || ") === ["Parking lot striping / Valley Line Painting · $3,600.00 · Requested · Both", `${NEON_PROJECT} / Red Valley Neon · $1,975.50 · Received · Coffee Shop / Valid until ${nearDay(day(30))}`, Q_BASKETS, `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Declined · Coffee Shop / Valid until ${nearDay(day(-1))}`, `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Approved · Coffee Shop / Valid until ${nearDay(day(9))}`, Q_WIRING(), "Clay planters for the entrance / Old Mill Pottery (removed) · $615.00 · Received · Garden Center"].join(" || "), rows.join(" || "));
+  check("the only controls on her list are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|select:status|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0 && (await karen.getByText("Snow removal").count()) === 0, await controlsOf(karen));
+  await quoteList(karen).getByRole("link", { name: "Compare (3)", exact: true }).first().click();
+  await karen.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  check("she can compare the quotes for a project", (await compareOf(karen)).startsWith(`Vendor: ${PRAIRIE} | Sam Ortega, Northside Electric | Red Valley Neon || Amount: $1,800.00 | $2,140.00 | $1,975.50 || `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await compareOf(karen));
+  await karen.goto(wiringUrl);
+  await karen.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
+  check("a quote's page shows her every field, the status as a word, the payments and their sum, and no control at all", (await factsOf(karen)).includes("| Amount: $4,200.50 |") && (await factsOf(karen)).includes("| Status: Approved |") && (await namesOf(karen.getByRole("region", { name: "Payments (3)" }))).startsWith("$2,100.50 to ") && (await karen.locator(".record-sum").innerText()) === "Total paid for this quote: $4,200.50" && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await karen.getByRole("link", { name: "Add payment" }).count()) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
+  landed = await landsOn(`${wiringUrl}/edit`);
+  check("the address of a quote's edit form sends her back to its page", landed === `${new URL(wiringUrl).pathname} Patio wiring (0 forms)`, landed);
+  landed = await landsOn(`${BASE_URL}/quotes/new`);
+  check("and the address of the New quote form sends her to the list", landed === "/quotes Quotes (1 forms)" && (await controlsOf(karen)) === "select:business|select:status|button:Apply", landed);
+  await karen.goto(cupsQuoteUrl);
+  await karen.getByRole("heading", { level: 1, name: "Paper cups, 10 cases" }).waitFor();
+  check("a removed quote can be read by her at its address, without Restore", (await removedNotice(karen).locator("p").innerText()).startsWith("Removed by Casey, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+
+  await goToSection(karen, "Finance", "8.3 Payments Log");
+  const karenPayments = karen.getByRole("region", { name: "Payments", exact: true });
+  check("on 8.3 she gets the payments and Open the full list, and no Add payment", (await linksOf(karenPayments.locator(".block-head"))) === "Open the full list" && (await rowsOf(karenPayments)).length === 5 && (await ownerControls(karen)) === 0);
+  await karenPayments.getByRole("link", { name: "Open the full list" }).click();
+  await karen.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
+  check("she reads every payment and the four totals", (await totalsOf(karen)) === "Totals for all dates: Garden Center $6,790.50 | Coffee Shop $712.40 | Both $289.50 | All $7,792.40" && (await rowsOf(paymentList(karen))).length === 10 && (await namesOf(paymentList(karen))).startsWith("$100.00 to Lena Brandt, Brandt Paper Goods|$2,100.50 to Sam Ortega, Northside Electric|$54.00 to State licensing office|$150.00 to Mike|"), `${await totalsOf(karen)} / ${await namesOf(paymentList(karen))}`);
+  check("the only controls on her list are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|input:from|input:to|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0, await controlsOf(karen));
+  await shot(karen, "p4-desktop-27-advisor-payments", { fullPage: true });
+  await paymentList(karen).getByRole("link", { name: "$54.00 to State licensing office" }).click();
+  await karen.getByRole("heading", { level: 1, name: "$54.00 to State licensing office" }).waitFor();
+  check("a payment's page shows her every field and the history, with no control at all", (await factsOf(karen)) === `Paid on: ${fullDay(day(-1))} | Paid to: State licensing office | Amount: $54.00 | Payment method: Other | Purpose: License renewal | Business: Both | Quote: No quote` && (await historyOf(karen)).startsWith(`Added by Kale, ${today()} · Last changed by `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await historyOf(karen)} / ${await controlsOf(karen)}`);
+  landed = await landsOn(`${officeUrl}/edit`);
+  check("the address of a payment's edit form sends her back to its page", landed === `${new URL(officeUrl).pathname} $54.00 to State licensing office (0 forms)`, landed);
+  landed = await landsOn(`${BASE_URL}/payments/new?quote=${wiringUrl.split("/").pop()}`);
+  check("and the address of the New payment form sends her to the list", landed === "/payments Payments (1 forms)", landed);
+  await karen.goto(northsideUrl);
+  await karen.getByRole("heading", { level: 1, name: "Sam Ortega, Northside Electric" }).waitFor();
+  check("a vendor's page shows her its quotes, order deadlines and payments, with no control", (await headings(karen)) === "Quotes (2)|Order deadlines (1)|Payments (3)" && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await headings(karen)} / ${await controlsOf(karen)}`);
+
+  // ------------------------------------------------------------------
+  section("20. Quotes and payments in the activity log");
+  await navOf(kale).getByRole("link", { name: "Settings" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  await kale.getByRole("link", { name: "See every change, who made it and when" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Activity log" }).waitFor();
+  // (The log shows a page at a time; the changes of the parts above fill a few.)
+  const recent = [];
+  for (let pageNumber = 0; pageNumber < 4; pageNumber += 1) {
+    recent.push(...(await kale.getByRole("list", { name: "Activity" }).getByRole("listitem").allInnerTexts()));
+    const older = kale.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Older" });
+    if ((await older.count()) === 0) break;
+    const before = kale.url();
+    await older.click();
+    await kale.waitForURL((url) => url.toString() !== before);
+    await kale.getByRole("heading", { level: 1, name: "Activity log" }).waitFor();
+  }
+  const inLog = (who, sentence) => recent.some((line) => new RegExp(`^${DATE_TIME} · ${who}\\n+${escapeRe(sentence)}$`).test(line));
+  const expectedMoney = [
+    ["Kale", 'Changed the payment of $340.00 to Old Mill Pottery: payment method'],
+    ["Kale", 'Changed the payment of $150.00 to Mike: purpose'],
+    ["Kale", 'Added the payment of $100.00 to Lena Brandt, Brandt Paper Goods'],
+    ["Casey", 'Removed the quote "Paper cups, 10 cases" (Lena Brandt, Brandt Paper Goods)'],
+    ["Kale", 'Restored the payment of $54.00 to State licensing office'],
+    ["Casey", 'Removed the payment of $54.00 to State licensing office'],
+    ["Kale", 'Changed the payment of $54.00 to State licensing office: amount, payment method, purpose'],
+    ["Casey", 'Changed the payment of $45.00 to State licensing office: payment method'],
+    ["Kale", 'Added the payment of $45.00 to State licensing office'],
+    ["Kale", 'Added the payment of $2,100.50 to Sam Ortega, Northside Electric'],
+    ["Kale", 'Removed the payment of $75.00 to Lena Brandt, Brandt Paper Goods'],
+    ["Kale", 'Restored the payment of $75.00 to Lena Brandt, Brandt Paper Goods'],
+    ["Kale", 'Restored the quote "Paper cups, 10 cases" (Lena Brandt, Brandt Paper Goods)'],
+    ["Kale", 'Changed the quote "Clay planters for the entrance" (Old Mill Pottery): amount'],
+    ["Kale", `Set the quote "Lighted sign for the coffee window" (${PRAIRIE}) to Approved`],
+    ["Kale", `Set the quote "Lighted sign for the coffee window" (${PRAIRIE}) to Received`],
+    ["Kale", `Changed the quote "Lighted sign for the coffee window" (${PRAIRIE}): amount, notes`],
+    ["Casey", `Set the quote "Lighted sign for the coffee window" (${PRAIRIE}) to Approved`],
+    ["Kale", 'Set the quote "Lighted Sign for the Coffee Window" (Sam Ortega, Northside Electric) to Declined'],
+    ["Kale", 'Added the quote "Parking lot striping" (Valley Line Painting)'],
+    ["Kale", 'Added the vendor "Valley Line Painting"'],
+    ["Kale", `Added the quote "${NEON_PROJECT}" (Red Valley Neon), already Received`],
+    ["Kale", 'Added the vendor "Red Valley Neon"'],
+  ];
+  const missingMoney = expectedMoney.filter(([who, sentence]) => !inLog(who, sentence)).map(([, sentence]) => sentence);
+  check("adding, changing, setting a status, removing and restoring a quote or a payment each leave a line that says what happened", missingMoney.length === 0, `missing: ${missingMoney.join(" | ")} // newest: ${recent.slice(0, 8).join(" | ")}`);
+  check("no line carries what was typed in a quote's notes", !recent.some((line) => line.includes("warranty") || line.includes("better price")));
+  await kale.goto(`${BASE_URL}/`);
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+
+  // ------------------------------------------------------------------
+  section("21. Phone");
   // (Casey's phone, signed in since the start.)
   await mobile.getByRole("button", { name: "Open menu" }).tap();
   await goToSection(mobile, "Vendors and Purchasing", "7.1 Vendor Contacts");
@@ -1053,10 +1769,203 @@ async function main() {
   await mobile.waitForTimeout(700);
   await fits("Vendors with the Removed fold open");
   check("on a phone the Removed fold and its Restore buttons are full size", (await height(mobile.locator("details.records-fold summary"))) >= 44 && (await height(mobile.getByRole("button", { name: /^Restore / }).first())) >= 44);
+
+  // ---- Quotes and payments on the phone (slice 2).
+  const tall = async (locators) => Math.min(...(await locators.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height))));
+  await mobile.getByRole("button", { name: "Open menu" }).tap();
+  await goToSection(mobile, "Finance", "8.2 Quotes");
+  await phoneShot("p4-phone-13-home-section-quotes");
+  await fits("8.2 Quotes with the quotes");
+  const mobileQuotes = mobile.getByRole("region", { name: "Quotes", exact: true });
+  check("on a phone the quotes block's links, and Compare beside a quote, are easy to tap", (await tall(mobileQuotes.locator(".block-head").getByRole("link"))) >= 44 && (await mobileQuotes.getByRole("link", { name: /^Compare/ }).count()) > 0 && (await tall(mobileQuotes.getByRole("link", { name: /^Compare/ }))) >= 44, `${await tall(mobileQuotes.locator(".block-head").getByRole("link"))} / ${await tall(mobileQuotes.getByRole("link", { name: /^Compare/ }))}`);
+  await mobileQuotes.getByRole("link", { name: "Open the full list" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  await phoneShot("p4-phone-14-quotes");
+  await fits("Quotes");
+  check("on a phone every quote's name, Add quote and Filters are easy to tap", (await tall(quoteList(mobile).locator(".title"))) >= 36 && (await height(mobile.getByRole("link", { name: "Add quote" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44, `${await tall(quoteList(mobile).locator(".title"))} / ${await height(mobile.getByRole("link", { name: "Add quote" }))}`);
+  const compareUnder = await quoteList(mobile).getByRole("link", { name: /^Compare/ }).evaluateAll((links) => links.every((link) => link.getBoundingClientRect().height >= 44 && link.getBoundingClientRect().top > link.closest("li").querySelector(".record-row-main").getBoundingClientRect().bottom - 1));
+  check("on a phone Compare sits under its quote's words, full size", compareUnder);
+  const quoteDotsTied = await mainOf(mobile).evaluate((main) => {
+    const dots = [...main.querySelectorAll(".record-row-main p")].flatMap((line) => [...line.innerText.matchAll(/(.)·/g)].map((found) => found[1]));
+    return dots.length > 0 && dots.every((before) => before === " ");
+  });
+  check("on a phone no line of a quote's row can start with the dot between two facts", quoteDotsTied);
+  await mobile.locator("details.filters-plain summary").tap();
+  await fits("Quotes with the filters open");
+  check("on a phone the two filter boxes, Apply and Clear are full size", (await tall(mobile.locator("details.filters-plain select"))) >= 42 && (await height(mobile.locator("details.filters-plain").getByRole("button", { name: "Apply" }))) >= 44 && (await height(mobile.locator("details.filters-plain").getByRole("link", { name: "Clear" }))) >= 44, `${await tall(mobile.locator("details.filters-plain select"))}`);
+
+  // Three quotes side by side, on the phone's own width and on a narrower one.
+  await quoteList(mobile).getByRole("link", { name: "Compare (3)", exact: true }).first().tap();
+  await mobile.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  await phoneShot("p4-phone-15-compare");
+  await fits("Three quotes side by side");
+  const mobileBox = mobile.getByRole("region", { name: "Quotes side by side" });
+  const columns = () =>
+    mobileBox.evaluate((box) => ({
+      scrolls: box.scrollWidth > box.clientWidth,
+      widths: [...box.querySelectorAll("tr:nth-child(2) td")].map((cell) => Math.round(cell.getBoundingClientRect().width)),
+      right: Math.round(Math.max(...[...box.querySelectorAll("td")].map((cell) => cell.getBoundingClientRect().right))),
+      screen: document.documentElement.clientWidth,
+      spilling: [...box.querySelectorAll("td")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1).length,
+      // A date takes one line of its column: its row is no taller than the row of the amounts.
+      datesOnOneLine: box.querySelectorAll("tr")[5].getBoundingClientRect().height <= box.querySelectorAll("tr")[3].getBoundingClientRect().height + 1,
+    }));
+  const phoneSize = mobile.viewportSize();
+  let fit = await columns();
+  check("on a phone three quotes stand side by side with nothing to scroll, each date on one line", !fit.scrolls && fit.widths.length === 3 && fit.right <= fit.screen && fit.spilling === 0 && fit.datesOnOneLine, JSON.stringify(fit));
+  await mobile.setViewportSize({ width: 360, height: phoneSize.height });
+  fit = await columns();
+  check("three quotes also fit side by side at 360 pixels", !fit.scrolls && fit.widths.length === 3 && fit.widths.every((wide) => wide >= 100) && fit.right <= fit.screen && fit.spilling === 0, JSON.stringify(fit));
+  await phoneShot("p4-phone-16-compare-360");
+  await mobile.setViewportSize(phoneSize);
+  check("on a phone each Open this quote is full size", (await tall(mobile.getByRole("link", { name: /^Open this quote/ }))) >= 44 && (await mobile.getByRole("link", { name: /^Open this quote/ }).count()) === 3);
+
+  // A fourth quote for the same project, added on the phone.
+  await mobile.goto(`${BASE_URL}/quotes`);
+  await mobile.getByRole("link", { name: "Add quote" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "New quote" }).waitFor();
+  const mobileQuote = mobile.getByRole("form", { name: "New quote" });
+  await mobileQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  await mobileQuote.getByLabel("Project", { exact: true }).fill("lighted sign for the coffee window");
+  await mobileQuote.getByLabel("Vendor", { exact: true }).selectOption({ label: JO });
+  await mobileQuote.getByLabel("Amount", { exact: true }).fill("2300");
+  const mobileAddQuote = mobileQuote.getByRole("button", { name: "Add quote" });
+  await mobileAddQuote.scrollIntoViewIfNeeded();
+  await mobileAddQuote.tap();
+  const quoteAlert = mobileQuote.getByRole("alert");
+  await quoteAlert.waitFor();
+  check("on a phone the quote form's refusal is on screen when it appears", (await quoteAlert.innerText()) === CHOOSE_A_BUSINESS && (await inView(quoteAlert)), await quoteAlert.innerText());
+  await eventually(() => mobileAddQuote.isEnabled());
+  await phoneShot("p4-phone-17-new-quote");
+  await fits("The quote form with a refusal");
+  check("on a phone the quote form's boxes, choices, Formatting, Add quote and Cancel are full size", (await tall(mobileQuote.locator("input.input, select.select"))) >= 44 && (await tall(mobileQuote.locator("label.check"))) >= 44 && (await height(mobileQuote.getByRole("button", { name: "Formatting" }))) >= 44 && (await height(mobileAddQuote)) >= 44 && (await height(mobileQuote.getByRole("link", { name: "Cancel" }))) >= 44, `${await tall(mobileQuote.locator("input.input, select.select"))} / ${await tall(mobileQuote.locator("label.check"))}`);
+  await mobileQuote.getByRole("radio", { name: "Coffee Shop", exact: true }).check();
+  await mobileAddQuote.tap();
+  await mobile.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await mobile.getByRole("heading", { level: 1, name: "lighted sign for the coffee window", exact: true }).waitFor();
+  check("on a phone the quote is saved, and its page says the project now has four", (await factsOf(mobile)).startsWith(`Vendor: ${JO} | Amount: $2,300.00 | `) && plainSpaces(await mobile.locator(".record-compare").innerText()) === "There are 4 quotes for this project. Compare (4)" && (await historyOf(mobile)) === `Added by Casey, ${today()}`, `${await factsOf(mobile)} / ${await mobile.locator(".record-compare").innerText().catch(() => "missing")}`);
+  await fits("A quote's page with the line about its project");
+  check("on a phone Compare on a quote's page is full size", (await height(mobile.locator(".record-compare").getByRole("link"))) >= 44);
+  await mobile.locator(".record-compare").getByRole("link", { name: "Compare (4)" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  fit = await columns();
+  check("a fourth quote does not fit beside the others on a phone: the table scrolls inside its own box", fit.scrolls && fit.widths.length === 4 && fit.widths.every((wide) => wide >= 100) && fit.spilling === 0, JSON.stringify(fit));
+  await fits("Four quotes side by side (the table scrolls, the page does not)");
+  // Scrolled to the last quote, the name of each fact is still at the left edge of the box.
+  const namesStay = await mobileBox.evaluate((box) => {
+    box.scrollLeft = box.scrollWidth;
+    const left = box.getBoundingClientRect().left;
+    return box.scrollLeft > 0 && [...box.querySelectorAll("th > span")].every((name) => Math.abs(name.getBoundingClientRect().left - left) <= 4);
+  });
+  check("scrolled sideways, each fact's name stays in view at the left of the box, which can be reached from the keyboard", namesStay && (await mobileBox.getAttribute("tabindex")) === "0");
+  await phoneShot("p4-phone-18-compare-four");
+
+  // A quote's page, and a payment added from it with a vendor that is not in the list yet.
+  await mobile.goto(wiringUrl);
+  await mobile.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
+  await phoneShot("p4-phone-19-quote");
+  await fits("A quote's page with its payments");
+  const wiringOnPhone = mobile.getByRole("region", { name: "Payments (3)" });
+  check("on a phone the status box, Edit, Remove and Add payment on a quote's page are full size", (await height(mobile.getByRole("combobox", { name: "Status" }))) >= 44 && (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44 && (await height(wiringOnPhone.getByRole("link", { name: "Add payment" }))) >= 44 && (await tall(wiringOnPhone.locator(".title"))) >= 36);
+  await wiringOnPhone.getByRole("link", { name: "Add payment" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "New payment" }).waitFor();
+  const mobilePayment = mobile.getByRole("form", { name: "New payment" });
+  const mobileAddPayment = mobilePayment.getByRole("button", { name: "Add payment" });
+  await eventually(() => mobileAddPayment.isEnabled());
+  await mobilePayment.getByLabel("Paid to", { exact: true }).selectOption({ label: "New vendor" });
+  await mobilePayment.getByLabel("Company or name").fill("Prairie Trenching");
+  await mobilePayment.getByLabel("Payment method").selectOption({ label: "Cash" });
+  await mobilePayment.getByLabel("Purpose").fill("Trenching to the pergola");
+  await mobileAddPayment.scrollIntoViewIfNeeded();
+  await mobileAddPayment.tap();
+  const paymentAlert = mobilePayment.getByRole("alert");
+  await paymentAlert.waitFor();
+  check("on a phone the payment form's refusal is on screen when it appears", (await paymentAlert.innerText()) === fillIn("Amount") && (await inView(paymentAlert)), await paymentAlert.innerText());
+  await eventually(() => mobileAddPayment.isEnabled());
+  await phoneShot("p4-phone-20-new-payment");
+  await fits("The payment form with New vendor and a refusal");
+  check("on a phone the payment form's boxes and choices are full size, the date box is the phone's own and the amount box brings up the number keys", (await tall(mobilePayment.locator("input.input, select.select"))) >= 44 && (await tall(mobilePayment.locator("label.check"))) >= 44 && (await height(mobileAddPayment)) >= 44 && (await height(mobilePayment.getByRole("link", { name: "Cancel" }))) >= 44 && (await mobilePayment.getByLabel("Paid on").getAttribute("type")) === "date" && (await mobilePayment.getByLabel("Amount", { exact: true }).getAttribute("inputmode")) === "decimal", `${await tall(mobilePayment.locator("input.input, select.select"))} / ${await tall(mobilePayment.locator("label.check"))}`);
+  await mobilePayment.getByLabel("Amount", { exact: true }).fill("300");
+  await mobileAddPayment.tap();
+  await mobile.waitForURL(new RegExp(`/payments/${ID}$`));
+  await mobile.getByRole("heading", { level: 1, name: "$300.00 to Prairie Trenching" }).waitFor();
+  check("on a phone the payment and its new vendor are saved together, for the quote it was started from", (await factsOf(mobile)).endsWith("| Paid to: Prairie Trenching | Amount: $300.00 | Payment method: Cash | Purpose: Trenching to the pergola | Business: Garden Center | Quote: Patio wiring (Sam Ortega, Northside Electric)") && /^\/vendors\//.test(await mobile.locator(".record-facts").getByRole("link", { name: "Prairie Trenching" }).getAttribute("href")) && (await historyOf(mobile)) === `Added by Casey, ${today()}`, await factsOf(mobile));
+  await phoneShot("p4-phone-21-payment");
+  await fits("A payment's page");
+  check("on a phone Edit and Remove on a payment's page are full size", (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44);
+  await mobile.goto(`${BASE_URL}/payments/new`);
+  await eventually(() => mobileAddPayment.isEnabled());
+  await mobilePayment.getByLabel("Paid to", { exact: true }).selectOption({ label: "Someone else (type the name)" });
+  await mobilePayment.getByLabel("Who was paid").waitFor();
+  await fits("The payment form with Someone else");
+  check("on a phone the box for the typed name is full size", (await height(mobilePayment.getByLabel("Who was paid"))) >= 44);
+
+  // The payments log on the phone.
+  await mobile.getByRole("button", { name: "Open menu" }).tap();
+  await goToSection(mobile, "Finance", "8.3 Payments Log");
+  await phoneShot("p4-phone-22-home-section-payments");
+  await fits("8.3 Payments Log with the payments");
+  await mobile.getByRole("region", { name: "Payments", exact: true }).getByRole("link", { name: "Open the full list" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
+  await phoneShot("p4-phone-23-payments");
+  await fits("Payments");
+  const totalsInside = await mobile.locator("dl.totals > div").evaluateAll((rows) => rows.length === 4 && rows.every((row) => row.querySelector("dd").getBoundingClientRect().right <= document.documentElement.clientWidth && row.querySelector("dt").getBoundingClientRect().bottom <= row.querySelector("dd").getBoundingClientRect().bottom + 2));
+  check("on a phone the four totals are one under the other, each with its amount on the same line", totalsInside && (await totalsOf(mobile)) === "Totals for all dates: Garden Center $7,090.50 | Coffee Shop $712.40 | Both $289.50 | All $8,092.40", await totalsOf(mobile));
+  check("on a phone every payment's name, Add payment and Filters are easy to tap", (await tall(paymentList(mobile).locator(".title"))) >= 36 && (await height(mobile.getByRole("link", { name: "Add payment" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44);
+  await mobile.locator("details.filters-plain summary").tap();
+  await mobile.locator("details.filters-plain").getByLabel("From", { exact: true }).fill(day(-14));
+  await mobile.locator("details.filters-plain").getByLabel("To", { exact: true }).fill(day(-3));
+  await mobile.locator("details.filters-plain").getByRole("button", { name: "Apply" }).tap();
+  await mobile.waitForURL(new RegExp(`from=${day(-14)}&to=${day(-3)}$`));
+  await eventually(async () => (await totalsOf(mobile)).startsWith(`Totals from ${fullDay(day(-14))}`));
+  await phoneShot("p4-phone-24-payments-filter");
+  await fits("Payments with the filters open and a range of dates");
+  check("on a phone the three filter boxes, Apply and Clear are full size, and the totals follow the dates", (await tall(mobile.locator("details.filters-plain").locator("select, input"))) >= 42 && (await height(mobile.locator("details.filters-plain").getByRole("button", { name: "Apply" }))) >= 44 && (await height(mobile.locator("details.filters-plain").getByRole("link", { name: "Clear" }))) >= 44 && (await totalsOf(mobile)) === `Totals from ${fullDay(day(-14))} to ${fullDay(day(-3))}: Garden Center $2,100.00 | Coffee Shop $612.40 | Both $85.50 | All $2,797.90`, `${await tall(mobile.locator("details.filters-plain").locator("select, input"))} / ${await totalsOf(mobile)}`);
+
+  // A project and a payee that are one long word each, and the largest amount there is.
+  await mobile.goto(`${BASE_URL}/quotes/new`);
+  await mobileQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  await mobileQuote.getByLabel("Project", { exact: true }).fill(`${LONG_NAME}${LONG_NAME}`);
+  await mobileQuote.getByLabel("Vendor", { exact: true }).selectOption({ label: "Valley Greenhouse Supply" });
+  await mobileQuote.getByLabel("Amount", { exact: true }).fill("999,999,999.99");
+  await mobileQuote.getByRole("radio", { name: "Both", exact: true }).check();
+  await mobileQuote.getByRole("textbox", { name: "Notes" }).tap();
+  await mobile.keyboard.type(`${LONG_NAME}${LONG_NAME}`);
+  await mobileAddQuote.tap();
+  await mobile.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await mobile.getByRole("heading", { level: 1 }).waitFor();
+  const longQuoteUrl = mobile.url();
+  await fits("A quote's page with a project that is one long word and the largest amount");
+  await mobile.goto(`${BASE_URL}/quotes`);
+  await mobile.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  await fits("Quotes with such a quote in the list");
+  await mobile.goto(`${BASE_URL}/quotes/compare?project=${LONG_NAME}${LONG_NAME}`);
+  await mobile.getByRole("heading", { level: 1 }).waitFor();
+  await fits("The side-by-side page of such a project");
+  await mobile.goto(`${BASE_URL}/payments/new?quote=${longQuoteUrl.split("/").pop()}`);
+  await eventually(() => mobileAddPayment.isEnabled());
+  await fits("The payment form with such a quote chosen");
+  await mobilePayment.getByLabel("Paid to", { exact: true }).selectOption({ label: "Someone else (type the name)" });
+  await mobilePayment.getByLabel("Who was paid").fill(LONG_NAME);
+  await mobilePayment.getByLabel("Amount", { exact: true }).fill("999,999,999.99");
+  await mobilePayment.getByLabel("Payment method").selectOption({ label: "Bank transfer" });
+  await mobilePayment.getByLabel("Purpose").fill(`${LONG_NAME}${LONG_NAME}`);
+  await mobileAddPayment.tap();
+  await mobile.waitForURL(new RegExp(`/payments/${ID}$`));
+  await mobile.getByRole("heading", { level: 1 }).waitFor();
+  await phoneShot("p4-phone-25-long-payment");
+  await fits("A payment's page with a long name, a long purpose and the largest amount");
+  await mobile.goto(`${BASE_URL}/payments`);
+  await mobile.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
+  check("totals of ten digits are added up to the cent", (await totalsOf(mobile)) === "Totals for all dates: Garden Center $7,090.50 | Coffee Shop $712.40 | Both $1,000,000,289.49 | All $1,000,008,092.39", await totalsOf(mobile));
+  await fits("Payments with such a payment in the list, and totals of ten digits");
+  await mobile.goto(longQuoteUrl);
+  await mobile.getByRole("heading", { level: 1 }).waitFor();
+  await fits("A quote's page that lists such a payment");
   await phone.close();
 
   // ------------------------------------------------------------------
-  section("12. Lists with nothing in them");
+  section("22. Lists with nothing in them");
   // Kale confirms every order deadline that is waiting, from the list.
   await openList(kale, "/orders", "Order deadlines");
   for (let turn = 0; turn < 30; turn += 1) {
@@ -1074,7 +1983,8 @@ async function main() {
     for (let turn = 0; turn < 30; turn += 1) {
       await openList(kale, address, heading);
       if (list === "confirmed" && (await fold(kale, "Confirmed").count()) > 0) await fold(kale, "Confirmed").locator("summary").click();
-      const links = list === "confirmed" ? fold(kale, "Confirmed").locator(".title") : vendorList(kale).locator(".title");
+      const from = { confirmed: fold(kale, "Confirmed"), vendors: vendorList(kale), quotes: quoteList(kale), payments: paymentList(kale) }[list];
+      const links = from.locator(".title");
       if ((await links.count()) === 0) break;
       await links.first().click();
       await kale.waitForURL(new RegExp(`${address}/${ID}$`));
@@ -1084,16 +1994,33 @@ async function main() {
   await removeAll("/orders", "Order deadlines", "confirmed", "Remove order deadline");
   check("with every order deadline removed the list says there are none yet, and keeps Add order deadline and the Removed fold", (await mainOf(kale).getByText("No order deadlines yet.", { exact: true }).isVisible()) && (await fold(kale, "Confirmed").count()) === 0 && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (12)" && (await kale.getByRole("link", { name: "Add order deadline" }).isVisible()), await fold(kale, "Removed").locator("summary").innerText().catch(() => "missing"));
   await removeAll("/vendors", "Vendors", "vendors", "Remove vendor");
-  check("with every vendor removed the list says there are none yet, without the filters", (await mainOf(kale).getByText("No vendors yet.", { exact: true }).isVisible()) && (await kale.locator("details.filters-plain").count()) === 0 && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (11)", await fold(kale, "Removed").locator("summary").innerText().catch(() => "missing"));
+  check("with every vendor removed the list says there are none yet, without the filters", (await mainOf(kale).getByText("No vendors yet.", { exact: true }).isVisible()) && (await kale.locator("details.filters-plain").count()) === 0 && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (14)", await fold(kale, "Removed").locator("summary").innerText().catch(() => "missing"));
   await goToSection(kale, "Vendors and Purchasing", "7.1 Vendor Contacts");
   check("an empty list still has its block on the home section, so the first vendor can be added from there", (await kale.getByRole("region", { name: "Vendors", exact: true }).locator("p.muted").innerText()) === "No vendors yet." && (await linksOf(kale.getByRole("region", { name: "Vendors", exact: true }))) === "Open the full list|Add vendor" && (await headings(kale)) === "Official|Vendors|Discussion");
   await shot(kale, "p4-desktop-13-home-section-empty", { fullPage: true });
   await goToSection(kale, "Vendors and Purchasing", "7.2 Order Deadlines");
   check("and so has the other", (await kale.getByRole("region", { name: "Order deadlines", exact: true }).locator("p.muted").innerText()) === "No order deadlines yet.");
-  await karen.reload();
+  await goToSection(karen, "Vendors and Purchasing", "7.2 Order Deadlines");
   check("an Advisor sees the empty block with Open the full list only", (await karen.getByRole("region", { name: "Order deadlines", exact: true }).locator("p.muted").innerText()) === "No order deadlines yet." && (await linksOf(karen.getByRole("region", { name: "Order deadlines", exact: true }))) === "Open the full list" && (await ownerControls(karen)) === 0);
   await openList(karen, "/vendors", "Vendors");
   check("and an empty list with no control at all", (await mainOf(karen).getByText("No vendors yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+
+  // Then every quote and every payment, each from its own page.
+  await removeAll("/quotes", "Quotes", "quotes", "Remove quote");
+  check("with every quote removed the list says there are none yet, without the filters, and keeps Add quote and the Removed fold", (await mainOf(kale).getByText("No quotes yet.", { exact: true }).isVisible()) && (await kale.locator("details.filters-plain").count()) === 0 && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (11)" && (await kale.getByRole("link", { name: "Add quote" }).isVisible()), await fold(kale, "Removed").locator("summary").innerText().catch(() => "missing"));
+  await removeAll("/payments", "Payments", "payments", "Remove payment");
+  check("with every payment removed the list says there are none yet, and every total is zero", (await mainOf(kale).getByText("No payments yet.", { exact: true }).isVisible()) && (await totalsOf(kale)) === "Totals for all dates: Garden Center $0.00 | Coffee Shop $0.00 | Both $0.00 | All $0.00" && (await kale.locator(".totals-note").innerText()).startsWith("No payments in these dates. ") && (await kale.locator("details.filters-plain").count()) === 0 && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (13)" && (await kale.getByRole("link", { name: "Add payment" }).isVisible()), `${await totalsOf(kale)} / ${await fold(kale, "Removed").locator("summary").innerText().catch(() => "missing")}`);
+  await shot(kale, "p4-desktop-28-payments-empty", { fullPage: true });
+  await goToSection(kale, "Finance", "8.2 Quotes");
+  check("the empty quotes list still has its block on 8.2, so the first quote can be added from there", (await kale.getByRole("region", { name: "Quotes", exact: true }).locator("p.muted").innerText()) === "No quotes yet." && (await linksOf(kale.getByRole("region", { name: "Quotes", exact: true }))) === "Open the full list|Add quote" && (await headings(kale)) === "Official|Quotes|Discussion");
+  await goToSection(kale, "Finance", "8.3 Payments Log");
+  check("and so has the payments list on 8.3", (await kale.getByRole("region", { name: "Payments", exact: true }).locator("p.muted").innerText()) === "No payments yet." && (await linksOf(kale.getByRole("region", { name: "Payments", exact: true }))) === "Open the full list|Add payment" && (await headings(kale)) === "Official|Payments|Discussion");
+  await goToSection(karen, "Finance", "8.3 Payments Log");
+  check("an Advisor sees the empty payments block with Open the full list only", (await karen.getByRole("region", { name: "Payments", exact: true }).locator("p.muted").innerText()) === "No payments yet." && (await linksOf(karen.getByRole("region", { name: "Payments", exact: true }))) === "Open the full list" && (await ownerControls(karen)) === 0);
+  await openList(karen, "/payments", "Payments");
+  check("and an empty payments list with four totals of zero and no control at all", (await mainOf(karen).getByText("No payments yet.", { exact: true }).isVisible()) && (await totalsOf(karen)).endsWith("All $0.00") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+  await openList(karen, "/quotes", "Quotes");
+  check("and an empty quotes list with no control at all", (await mainOf(karen).getByText("No quotes yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
 
   check("no page of this test opened a pop-up", (await kale.getByRole("dialog").count()) + (await casey.getByRole("dialog").count()) + (await karen.getByRole("dialog").count()) === 0);
   check("no errors were reported by the browser", errors.length === 0, errors.slice(0, 3).join(" | "));

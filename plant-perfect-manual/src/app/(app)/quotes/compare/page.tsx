@@ -54,8 +54,9 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
   const count = quotes.length;
 
   return (
-    <>
-      <div className="page-head">
+    // (`record` lets a project name that is one long word wrap.)
+    <article className="record">
+      <header className="page-head">
         <nav className="crumbs" aria-label="Back">
           <Link href="/quotes">{RECORDS_KIND_LABELS.quotes}</Link>
         </nav>
@@ -66,7 +67,7 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
           </p>
         )}
         {count === 1 && <p className="meta">This project has one quote, so there is nothing to compare it with yet.</p>}
-      </div>
+      </header>
 
       {count === 0 ? (
         <p className="muted">
@@ -133,7 +134,7 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
           ))}
         </>
       )}
-    </>
+    </article>
   );
 }
 
