@@ -366,16 +366,16 @@ export async function compareQuotes(q: Queryable, project: unknown, limit: numbe
   if (!asked) return { project: "", quotes: [], more: false };
   const around = await loadAround(q);
   const key = projectKey(asked);
-  const ids = around.inUse.filter((quote) => projectKey(quote.project) === key).map((quote) => quote.id);
-  if (ids.length === 0) return { project: asked, quotes: [], more: false };
-  const rows = await selectQuotes(q)
-    .where(inArray(quotes.id, ids.slice(0, limit + 1)))
-    .orderBy(asc(quotes.createdAt), asc(quotes.id));
+  // Which quotes are for the same project is worked out here, not by the
+  // database (see `projectKey`): the quotes in use are read, oldest first,
+  // and those of this project kept.
+  const inUse = await selectQuotes(q).where(isNull(quotes.removedAt)).orderBy(asc(quotes.createdAt), asc(quotes.id));
+  const ofProject = inUse.filter((row) => projectKey(row.project) === key);
   const shown = cutList(
-    rows.map((row) => toView(row, around)),
+    ofProject.slice(0, limit + 1).map((row) => toView(row, around)),
     limit,
   );
-  return { project: shown.rows[0].project, quotes: shown.rows, more: shown.more };
+  return { project: shown.rows[0]?.project ?? asked, quotes: shown.rows, more: shown.more };
 }
 
 /**

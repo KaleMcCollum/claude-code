@@ -4,12 +4,14 @@ import {
   newNoteDraftKey,
   newOrderNotesDraftKey,
   newProposalDraftKey,
+  newQuoteNotesDraftKey,
   newVendorNotesDraftKey,
   noteDraftKey,
   officialDraftKey,
   orderNotesDraftKey,
   proposalCommentDraftKey,
   proposalDraftKey,
+  quoteNotesDraftKey,
   vendorNotesDraftKey,
 } from "@/lib/drafts";
 
@@ -37,6 +39,8 @@ const keysFor = (owner: string, thing: string) => [
   vendorNotesDraftKey(owner, thing),
   newOrderNotesDraftKey(owner),
   orderNotesDraftKey(owner, thing),
+  newQuoteNotesDraftKey(owner),
+  quoteNotesDraftKey(owner, thing),
 ];
 
 /** The keys used before a copy knew whose it was. Copies under them are no longer offered to anyone. */
@@ -64,8 +68,8 @@ describe("where unsaved text is kept on a device", () => {
     expect(kale.filter((key) => casey.includes(key))).toEqual([]);
   });
 
-  it("one person's eleven kinds of copy are kept apart, and are the same every time", () => {
-    expect(new Set(keysFor(KALE, THING)).size).toBe(11);
+  it("one person's thirteen kinds of copy are kept apart, and are the same every time", () => {
+    expect(new Set(keysFor(KALE, THING)).size).toBe(13);
     expect(keysFor(KALE, THING)).toEqual(keysFor(KALE, THING));
     expect(keysFor(KALE, THING)).toEqual([
       `ppf:draft:${KALE}:official:${THING}`,
@@ -79,6 +83,8 @@ describe("where unsaved text is kept on a device", () => {
       `ppf:draft:${KALE}:vendor:${THING}`,
       `ppf:draft:${KALE}:order:new`,
       `ppf:draft:${KALE}:order:${THING}`,
+      `ppf:draft:${KALE}:quote:new`,
+      `ppf:draft:${KALE}:quote:${THING}`,
     ]);
   });
 

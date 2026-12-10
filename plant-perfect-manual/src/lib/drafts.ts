@@ -70,8 +70,9 @@ export function proposalCommentDraftKey(owner: string, proposalId: string): stri
 }
 
 // Operations records (Phase 4). The long text of a record's form (a
-// vendor's notes, an order deadline's notes) is kept like any other typed
-// text; the one-line boxes of the form are not.
+// vendor's notes, an order deadline's notes, a quote's notes) is kept like
+// any other typed text; the one-line boxes of the form are not. (A payment
+// has no long text.)
 
 /** The notes of a vendor that is being added, not saved yet. */
 export function newVendorNotesDraftKey(owner: string): string {
@@ -91,6 +92,16 @@ export function newOrderNotesDraftKey(owner: string): string {
 /** Unsaved changes to an order deadline's notes. */
 export function orderNotesDraftKey(owner: string, orderId: string): string {
   return draftKey(owner, `order:${orderId}`);
+}
+
+/** The notes of a quote that is being added, not saved yet. */
+export function newQuoteNotesDraftKey(owner: string): string {
+  return draftKey(owner, "quote:new");
+}
+
+/** Unsaved changes to a quote's notes. */
+export function quoteNotesDraftKey(owner: string, quoteId: string): string {
+  return draftKey(owner, `quote:${quoteId}`);
 }
 
 export function readDraft(key: string): Draft | null {
