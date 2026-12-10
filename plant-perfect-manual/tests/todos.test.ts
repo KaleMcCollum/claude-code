@@ -369,7 +369,8 @@ describe("a to-do made from a note", () => {
     }
     expect((await view(id)).sourceNote).toMatchObject({ removed: false });
     expect(await asSystem((db) => db.select().from(todos).where(eq(todos.title, "From nowhere")))).toEqual([]);
-    for (const bad of [NO_SUCH_ID, "not-an-id", 7, null, undefined]) expect(await asSystem((db) => todoStartFromNote(db, bad))).toBeNull();
+    // (What the address of the page holds can be anything: a list that holds the real id is no id.)
+    for (const bad of [NO_SUCH_ID, "not-an-id", 7, null, undefined, [noteId], { id: noteId }]) expect(await asSystem((db) => todoStartFromNote(db, bad))).toBeNull();
   });
 });
 

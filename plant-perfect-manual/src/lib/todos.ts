@@ -475,7 +475,8 @@ export async function todosForNotes(q: Queryable, noteIds: string[]): Promise<Ma
  * been removed: a to-do cannot be made from it (the page shows no form).
  */
 export async function todoStartFromNote(q: Queryable, noteId: unknown): Promise<TodoStart | null> {
-  if (typeof noteId !== "string" || !isUuid(noteId)) return null;
+  // (An address can hold anything. `loadNote` answers null for text that is no id.)
+  if (typeof noteId !== "string") return null;
   const note = await loadNote(q, await loadTree(q), noteId);
   if (!note || note.removedAt) return null;
   const inUse = note.sections.filter((section) => section.number !== null);

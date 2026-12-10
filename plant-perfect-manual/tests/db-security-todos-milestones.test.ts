@@ -482,6 +482,9 @@ describe("database rules: milestones", () => {
     expect(await refusal(set({ tiedTodoId: todoId, tiedQuoteId: quoteId, targetDate: null, status: null, statusAt: null, statusBy: null }))).toMatch(/milestones_at_most_one_tie/);
     // Tied with the stamp of a status left on it: refused for everyone (the app's role has it cleared for it).
     expect(await refusal(set({ tiedTodoId: todoId, targetDate: null, status: null }))).toMatch(/milestones_tied_has_no_date_or_status/);
+    // Each half of that stamp on its own, too: who set it, and when.
+    expect(await refusal(set({ tiedTodoId: todoId, targetDate: null, status: null, statusAt: null }))).toMatch(/milestones_tied_has_no_date_or_status/);
+    expect(await refusal(set({ tiedTodoId: todoId, targetDate: null, status: null, statusBy: null }))).toMatch(/milestones_tied_has_no_date_or_status/);
     expect(await refusal(set({ status: null }))).toMatch(/milestones_not_tied_has_date_and_status/);
     expect(await set({ tiedTodoId: todoId, targetDate: null, status: null, statusAt: null, statusBy: null })).toMatchObject([{ tiedTodoId: todoId, updatedBy: karen.id }]);
   });

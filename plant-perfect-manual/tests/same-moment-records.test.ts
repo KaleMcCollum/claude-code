@@ -401,6 +401,16 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       expect(after.status).toBe("open");
       expect(["Kale", "Casey"]).toContain(after.statusByName);
       expect((await linesOf(id)).length).toBe(before + 1);
+
+      // The same for the status chosen on the to-do's own page: In progress from both at once is one change.
+      const [startedByKale, startedByCasey] = await together(
+        () => setTodoStatus(kale, id, "in_progress"),
+        () => setTodoStatus(casey, id, "in_progress"),
+        round % 3,
+      );
+      expect(startedByKale.ok && startedByCasey.ok).toBe(true);
+      expect((await asSystem((db) => loadTodo(db, id, TODAY)))!.status).toBe("in_progress");
+      expect((await linesOf(id)).length).toBe(before + 2);
     }
     await removeTodo(kale, id);
   });
