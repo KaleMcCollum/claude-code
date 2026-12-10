@@ -224,9 +224,9 @@ How the rules layer uses this (`src/lib/proposals.ts`, `src/lib/official.ts`):
 ## What the database guarantees for records (Phase 4)
 
 Operations records are the lists of Phase 4: vendors and order deadlines
-so far (`drizzle/0012` and `0013`); quotes, payments, to-dos, milestones
-and documents follow, each slice with its own pair of steps. These hold
-whatever the app code does, for the app's limited role:
+(`drizzle/0012` and `0013`), quotes and payments (`0014` and `0015`);
+to-dos, milestones and documents follow, each slice with its own pair of
+steps. These hold whatever the app code does, for the app's limited role:
 
 - Anyone who can read may read a record. Adding and changing need the
   permission `manage_records` (Owners). Nothing can be deleted.
@@ -254,6 +254,18 @@ whatever the app code does, for the app's limited role:
   lists agree. Stored long text is a document, or nothing.
 - A vendor has a name or a company. An order deadline points at a real
   vendor and says what is ordered.
+- An amount is whole cents in a `bigint`, never below zero and never more
+  than $999,999,999.99, for everyone, full access included
+  (`quotes_amount_in_range`, `payments_amount_in_range`). A quote may have
+  no amount, or one from zero up; a payment has one, above zero.
+- A quote says what project it is for (one line), points at a real vendor
+  and, when it is linked to a section, at a real section, and always has a
+  business. Its status is one of the four, and who set it and when are
+  stamped as for an order deadline.
+- A payment is paid to a vendor or to a name typed in, exactly one of the
+  two (`payments_vendor_or_typed_name`; the typed name and the purpose are
+  one-line names). It always has the day it was paid, a way of paying and
+  a business. The quote it names, if any, is a real one.
 - Which list a section is the home of (`sections.records_home`, at most
   one section per list) is out of the app's reach: a section the app adds
   is nobody's home, and the mark never changes (`sections_who_and_when`).
@@ -261,7 +273,9 @@ whatever the app code does, for the app's limited role:
   it once on databases that already had them. Nothing in `src/` ever finds
   a section by its name.
 
-A new table of records copies `0013`: row level security, the three
+A new table of records copies `0013` (`0015` is the same recipe with
+nothing else around it: it only uses the pieces `0013` made): row level
+security, the three
 policies, a column list for UPDATE (never the whole table, never `id`,
 `created_*`, `status_at`, `status_by`), the checks, and the three triggers
 `<table>_recent_time`, `<table>_recent_removed_time` and
@@ -280,7 +294,11 @@ before.
   for two people editing one record (`parseSeen`, `requireNotChangedSince`),
   the quiet history line (`recordHistory`, `historyLine`,
   `statusSetLine` for a record with a status, `removedLine` for one that
-  was removed), the shared refusal sentences, the list cap (`LIST_SHOWN`, `cutList`) and the home
+  was removed), the shared refusal sentences, the list cap (`LIST_SHOWN`, `cutList`), A to Z
+  the same on every database (`aToZ`), a business that is required
+  (`requireBusinessTag`: quotes and payments), the manual section a
+  record is linked to (`parseSectionPick`, `sectionForRecord`,
+  `linkedSection`: quotes now, to-dos next) and the home
   sections (`loadRecordsHomes`, `homeSection`). Do not copy any of it into
   a kind's own file. `src/lib/record-fields.ts` holds the lengths, the
   lists' names and addresses and each kind's field labels and status
@@ -288,15 +306,18 @@ before.
   (never from `records.ts` or a kind's file, which would pull the database
   into the browser's code). A refusal names a field by its label there, so
   a form labels its boxes with the same words.
-- Each kind has one file (`vendors.ts`, `orders.ts`): a view type with
+- Each kind has one file (`vendors.ts`, `orders.ts`, `quotes.ts`,
+  `payments.ts`): a view type with
   real dates; `add…`, `edit…`, `remove…`, `restore…`, the status setter
   where there is a status; list readers that take `q` and stop at
   `LIST_SHOWN` (`{ rows, more }`); `listRemoved…`; `load…` for the record's
   page. Readers hand back the names of what a record points at, ready to
-  show: a removed vendor's label ends in "(removed)". Screens never work
+  show: a removed vendor's label ends in "(removed)", a removed quote's
+  too, and a section that is no longer in use reads "Signage (archived)"
+  (a reader that names sections loads the tree itself). Screens never work
   that out. What a home section's page shows of its list comes from
   `loadHomeBlock` (`src/lib/home-blocks.ts`); each slice adds its lists
-  there.
+  there (vendors, order deadlines, quotes and payments so far).
 - Every change: `assertCan(actor, "manage_records")`, read and check the
   whole form before any transaction, one `asUser`, a quiet return when
   nothing would change, the write with `.returning()` and `requireChanged`
@@ -324,9 +345,22 @@ before.
 - A pick that has not changed is always kept. A record whose vendor has
   been removed keeps the link; its edit form shows that vendor as the
   current choice and saving leaves it. The rules check a pick against what
-  is on offer only when it differs from what is stored (`vendorForRecord`;
-  the same will hold for a section, a quote and "Assigned to", for which
-  `listAssignable` in `src/lib/users.ts` is the list on offer).
+  is on offer only when it differs from what is stored: `vendorForRecord`
+  for a vendor, `sectionForRecord` for a linked section (it has to be
+  among the sections in use), `quoteForPayment` for the quote a payment
+  names. The same will hold for "Assigned to", for which `listAssignable`
+  in `src/lib/users.ts` is the list on offer. A refusal about a box names
+  the first line of that box, so the words of that line live with the
+  labels (`NO_SECTION_CHOICE`, `NO_QUOTE_CHOICE`).
+- A payment's "Paid to" box sends one value: a vendor's id, `NEW_VENDOR`,
+  or `PAID_TO_TYPED` together with the name typed in "Who was paid".
+  Exactly one of the vendor and the typed name is stored.
+- Quotes "for the same project" are those whose project text is the same
+  with capitals ignored. That is worked out in TypeScript (`projectKey` in
+  `quotes.ts`), never by the database, whose idea of capitals differs from
+  one server to the next. `sameProject` on a quote counts them,
+  `compareQuotes` hands them over together, and the address of that page
+  comes from `quoteComparePath`.
 - "New vendor" in another record's form: the picker sends `NEW_VENDOR` in
   place of an id, with what was typed in "Company or name".
   `vendorForRecord` then adds the vendor inside the record's own
@@ -339,8 +373,16 @@ before.
   read with `parseMoney` and shown with `formatMoney`. A bigint never
   leaves the rules: in the activity log's `data` and in anything handed to
   a piece in the browser it travels as `String(cents)` or as the formatted
-  text. The project's TypeScript target has no `123n` literals: write
-  `BigInt(123)`.
+  text. So a view has two fields, `amount` ("$4,200.50", which also goes
+  into the edit form's amount box: it reads back as the same amount) and
+  `amountCents` ("420050"). The project's TypeScript target has no `123n`
+  literals: write `BigInt(123)`.
+- A sum is always worked out by the database over every row it is about,
+  never from the rows a page shows (a list stops at `LIST_SHOWN`):
+  `paymentTotals` for a range of dates (four sums: each business tag, and
+  all; never narrowed by the list's business filter, no payment counted
+  twice) and `listPaymentsOfQuote` for one quote. It comes back as text
+  and goes through `BigInt(...)`. Removed rows are in no sum.
 - Activity lines are plain sentences (`Added the vendor "Prairie Sign
   Works"`, `Set the order "Spring annuals" to Submitted`); `data` carries
   what changed from what to what. One-line names may appear in them; long
@@ -391,7 +433,9 @@ onto them.
   cannot change it is shown the word instead, by the page.
 - A home section's page draws `HomeBlock` from what `loadHomeBlock` hands
   back; a later slice adds its kind's rows there and its add link's words
-  to `words.ts`.
+  to `words.ts`. (The rules already hand over the quotes and the payments.
+  Until their rows and pages are built, the first line of `HomeBlock`
+  draws nothing for those two; whoever builds them takes that line away.)
 - Pages decide who sees what with `can(user, "manage_records")` and
   `canEditRecord`, and send anyone else away from a form's address
   (`redirect`). They never work out a rule or write a refusal.
@@ -629,12 +673,25 @@ a phone) was tried the same way against the browser test, from
 `.data/probes/p4-1s/`: `probes.py` lists each change with the check that
 has to fail, `run.py batch2` applies a group of changes that cannot hide
 one another and runs `e2e/phase4.cjs` on the development server, and
-`run.py S1` runs one that stops the test on its own. Where two layers refuse the same thing with the same words (the app
+`run.py S1` runs one that stops the test on its own. The rules of the
+second slice (quotes, payments) have `.data/probes/p4-2/`, built the same
+way: `run.py` runs every entry of `probes.py` four at a time, `run.py Q`
+only those whose label starts so, and it says BROKEN where a change left
+no test passing at all (a slip in the probe, not a rule that is watched).
+These folders are lost whenever the build machine is replaced; the method
+is what matters. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
 outside: test each on its own where you can (as
 `tests/database-refusals.test.ts` does) and say so in your report where you
-cannot. Tests of what happens "at the same moment"
-(`tests/same-moment.test.ts`) only run against a real Postgres server.
+cannot. One such pair in every record's rules: an edit first locks the row,
+which the database already refuses to someone without the permission, so
+the check after the change itself (`requireChanged`) is never reached that
+way. Its tests put a stand-in in the database for a moment, a trigger that
+quietly skips every change to that table ("a change ... that the database
+does not make" in `tests/quotes.test.ts` and its neighbours); a new kind
+of record gets the same test. Tests of what happens "at the same moment"
+(`tests/same-moment.test.ts`, `tests/same-moment-records.test.ts`) only
+run against a real Postgres server.
 
 ## Things worth knowing
 

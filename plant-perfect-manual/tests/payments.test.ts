@@ -611,6 +611,33 @@ describe("changing a payment", () => {
   });
 });
 
+describe("a change to a payment that the database does not make", () => {
+  it("is never recorded as made: not saved, not logged, not in the sums, and the person is told", async () => {
+    const { id } = await addPayment(kale, form({ paidOn: "2032-02-02", amount: "100", purpose: "Not changed by the database" }));
+    const removed = await addPayment(kale, form({ paidOn: "2032-02-02", amount: "7", purpose: "Stays removed" }));
+    await removePayment(kale, removed.id);
+    // A stand-in for the database leaving a row as it is without saying so (as it does for someone
+    // whose permission went a moment ago): every change to a payment is quietly skipped.
+    await asSystem((db) => db.execute(sql`create function skip_for_this_test() returns trigger language plpgsql as $$ begin return null; end $$`));
+    await asSystem((db) => db.execute(sql`create trigger skip_for_this_test before update on payments for each row execute function skip_for_this_test()`));
+    try {
+      await expect(editPayment(kale, id, form({ paidOn: "2032-02-02", amount: "200", purpose: "Not changed by the database" }), await seenOf(id))).rejects.toThrow(DENIED);
+      await expect(removePayment(kale, id)).rejects.toThrow(DENIED);
+      await expect(restorePayment(kale, removed.id)).rejects.toThrow(DENIED);
+    } finally {
+      await asSystem((db) => db.execute(sql`drop trigger skip_for_this_test on payments`));
+      await asSystem((db) => db.execute(sql`drop function skip_for_this_test()`));
+    }
+    expect(await view(id)).toMatchObject({ amount: "$100.00", removedAt: null });
+    expect(await sums({ from: "2032-02-02", to: "2032-02-02" })).toEqual(["$100.00", "$0.00", "$0.00", "$100.00", 1]);
+    expect((await logOf(id)).map((entry) => entry.action)).toEqual(["payment.added"]);
+    expect((await logOf(removed.id)).map((entry) => entry.action)).toEqual(["payment.added", "payment.removed"]);
+    // With the stand-in gone, the same changes go through.
+    expect(await editPayment(kale, id, form({ paidOn: "2032-02-02", amount: "200", purpose: "Not changed by the database" }), await seenOf(id))).toEqual({ changed: true });
+    await removePayment(kale, id);
+  });
+});
+
 describe("removing a payment", () => {
   it("hides it from every list and every sum without deleting anything, and restoring brings it back", async () => {
     const { id } = await addPayment(kale, form({ paidOn: "2026-12-20", amount: "42", method: "other", purpose: "Gift cards", businessTag: "coffee_shop" }));

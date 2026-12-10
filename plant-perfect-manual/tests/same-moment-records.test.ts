@@ -240,6 +240,39 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
     }
   });
 
+  it("two people save the same payment from pages opened at the same time: one goes through, the other is told who changed it", async () => {
+    const supplier = await addVendor(kale, form({ company: "Red River Roasters, wholesale" }));
+    const { id } = await addPayment(kale, paymentForm(supplier.id, { amount: "500" }));
+    for (let round = 0; round < 12; round += 1) {
+      await sleep(3);
+      const seen = (await asSystem((db) => loadPayment(db, id)))!.updatedAt.toISOString();
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => editPayment(kale, id, paymentForm(supplier.id, { amount: `${600 + round}` }), seen),
+        () => editPayment(casey, id, paymentForm(supplier.id, { amount: "500", purpose: `Round ${round}` }), seen),
+        round % 3,
+      );
+      // Exactly one of the two was saved: an amount is never half one person's and half the other's.
+      expect([byKale.ok, byCasey.ok].filter(Boolean)).toHaveLength(1);
+      const now = (await asSystem((db) => loadPayment(db, id)))!;
+      if (byKale.ok) {
+        expect(shown(byCasey)).toBe(
+          "Kale changed this payment while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect([now.amountCents, now.purpose]).toEqual([`${600 + round}00`, null]);
+      } else {
+        expect(shown(byKale)).toBe(
+          "Casey changed this payment while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect([now.amountCents, now.purpose]).toEqual(["50000", `Round ${round}`]);
+      }
+      expect((await linesOf(id)).length).toBe(before + 1);
+      // Back to where each round starts.
+      await editPayment(kale, id, paymentForm(supplier.id, { amount: "500" }), now.updatedAt.toISOString());
+    }
+    await removePayment(kale, id);
+  });
+
   it("payments added, changed and removed at the same moment: the sums are always exactly the payments that are there", async () => {
     const supplier = await addVendor(kale, form({ company: "Northside Wiring" }));
     const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Greenhouse wiring" }));

@@ -434,7 +434,8 @@ describe("the quote form", () => {
     expect(removed.redrawn).toBe(false);
     expect(await restoreQuoteAction(id)).toEqual({ ok: true });
 
-    for (const bad of [NO_SUCH_ID, "not-an-id", 7, undefined]) {
+    // (An id arrives from a browser: a list that holds the real id is no id.)
+    for (const bad of [NO_SUCH_ID, "not-an-id", 7, undefined, [id]]) {
       const missing = await press(async () => editQuoteAction(bad, mine, await quoteSeen(id)));
       expect(missing.result).toEqual({ ok: false, error: `That quote could not be found, so nothing was saved. ${STILL_HERE}` });
       expect(missing.redrawn).toBe(false);
@@ -457,7 +458,7 @@ describe("the quote form", () => {
     expect(await setQuoteStatusAction(id, "approved")).toEqual({ ok: true });
     expect(await asSystem((db) => loadQuote(db, id))).toMatchObject({ status: "approved", statusByName: "Kale" });
     expect(await setQuoteStatusAction(id, "accepted")).toEqual({ ok: false, error: "Choose Requested, Received, Approved or Declined." });
-    for (const bad of [NO_SUCH_ID, "not-an-id", 42, undefined]) {
+    for (const bad of [NO_SUCH_ID, "not-an-id", 42, undefined, [id]]) {
       expect(await setQuoteStatusAction(bad, "received")).toEqual({ ok: false, error: "That quote could not be found. Reload the page and try again." });
       expect(await removeQuoteAction(bad)).toEqual({ ok: false, error: "That quote could not be found. Reload the page and try again." });
       expect(await restoreQuoteAction(bad)).toEqual({ ok: false, error: "That quote could not be found. Reload the page and try again." });
@@ -556,7 +557,8 @@ describe("the payment form", () => {
     expect(removed.redrawn).toBe(false);
     expect(await restorePaymentAction(id)).toEqual({ ok: true });
 
-    for (const bad of [NO_SUCH_ID, "not-an-id", 7, undefined]) {
+    // (An id arrives from a browser: a list that holds the real id is no id.)
+    for (const bad of [NO_SUCH_ID, "not-an-id", 7, undefined, [id]]) {
       const missing = await press(async () => editPaymentAction(bad, mine, await paymentSeen(id)));
       expect(missing.result).toEqual({ ok: false, error: `That payment could not be found, so nothing was saved. ${STILL_HERE}` });
       expect(missing.redrawn).toBe(false);

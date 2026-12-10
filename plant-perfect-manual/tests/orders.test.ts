@@ -531,3 +531,31 @@ describe("removing an order deadline", () => {
     }
   });
 });
+
+describe("a change to an order deadline that the database does not make", () => {
+  it("is never recorded as made: not saved, not logged, and the person is told", async () => {
+    // (Added last in this file, so that the lists the tests above count are as they left them.)
+    const { id } = await addOrder(kale, form({ what: "Not changed by the database", dueDate: "2027-07-01" }));
+    const removed = await addOrder(kale, form({ what: "Stays removed", dueDate: "2027-07-02" }));
+    await removeOrder(kale, removed.id);
+    const DENIED = "You don't have permission to do that.";
+    // A stand-in for the database leaving a row as it is without saying so (as it does for someone
+    // whose permission went a moment ago): every change to an order deadline is quietly skipped.
+    await asSystem((db) => db.execute(sql`create function skip_for_this_test() returns trigger language plpgsql as $$ begin return null; end $$`));
+    await asSystem((db) => db.execute(sql`create trigger skip_for_this_test before update on order_deadlines for each row execute function skip_for_this_test()`));
+    try {
+      await expect(editOrder(kale, id, form({ what: "Not changed by the database", dueDate: "2027-07-09" }), await seenOf(id))).rejects.toThrow(DENIED);
+      await expect(setOrderStatus(kale, id, "submitted")).rejects.toThrow(DENIED);
+      await expect(removeOrder(kale, id)).rejects.toThrow(DENIED);
+      await expect(restoreOrder(kale, removed.id)).rejects.toThrow(DENIED);
+    } finally {
+      await asSystem((db) => db.execute(sql`drop trigger skip_for_this_test on order_deadlines`));
+      await asSystem((db) => db.execute(sql`drop function skip_for_this_test()`));
+    }
+    expect(await view(id)).toMatchObject({ dueDate: "2027-07-01", status: "not_started", removedAt: null });
+    expect((await logOf(id)).map((entry) => entry.action)).toEqual(["order.added"]);
+    expect((await logOf(removed.id)).map((entry) => entry.action)).toEqual(["order.added", "order.removed"]);
+    // With the stand-in gone, the same change goes through.
+    expect(await editOrder(kale, id, form({ what: "Not changed by the database", dueDate: "2027-07-09" }), await seenOf(id))).toEqual({ changed: true });
+  });
+});

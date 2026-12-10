@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem, asUser } from "@/db/client";
 import { activityLog, vendors } from "@/db/schema";
@@ -452,5 +452,32 @@ describe("the vendor picker of another record's form", () => {
     expect(sentence(() => parseVendorPick(NEW_VENDOR, "x".repeat(161)))).toBe('"Company or name" can be up to 160 characters. This is 161.');
     expect(sentence(() => parseVendorPick("not-an-id", ""))).toBe(FORM_UNREADABLE);
     expect(sentence(() => parseVendorPick(7, ""))).toBe(FORM_UNREADABLE);
+  });
+});
+
+describe("a change to a vendor that the database does not make", () => {
+  it("is never recorded as made: not saved, not logged, and the person is told", async () => {
+    // (Added last in this file, so that the lists the tests above count are as they left them.)
+    const { id } = await addVendor(kale, form({ company: "Not Changed Supply", handles: "Pots" }));
+    const removed = await addVendor(kale, form({ company: "Stays Removed Supply" }));
+    await removeVendor(kale, removed.id);
+    const DENIED = "You don't have permission to do that.";
+    // A stand-in for the database leaving a row as it is without saying so (as it does for someone
+    // whose permission went a moment ago): every change to a vendor is quietly skipped.
+    await asSystem((db) => db.execute(sql`create function skip_for_this_test() returns trigger language plpgsql as $$ begin return null; end $$`));
+    await asSystem((db) => db.execute(sql`create trigger skip_for_this_test before update on vendors for each row execute function skip_for_this_test()`));
+    try {
+      await expect(editVendor(kale, id, form({ company: "Not Changed Supply", handles: "Everything" }), await seenOf(id))).rejects.toThrow(DENIED);
+      await expect(removeVendor(kale, id)).rejects.toThrow(DENIED);
+      await expect(restoreVendor(kale, removed.id)).rejects.toThrow(DENIED);
+    } finally {
+      await asSystem((db) => db.execute(sql`drop trigger skip_for_this_test on vendors`));
+      await asSystem((db) => db.execute(sql`drop function skip_for_this_test()`));
+    }
+    expect(await view(id)).toMatchObject({ handles: "Pots", removedAt: null });
+    expect((await logOf(id)).map((entry) => entry.action)).toEqual(["vendor.added"]);
+    expect((await logOf(removed.id)).map((entry) => entry.action)).toEqual(["vendor.added", "vendor.removed"]);
+    // With the stand-in gone, the same change goes through.
+    expect(await editVendor(kale, id, form({ company: "Not Changed Supply", handles: "Everything" }), await seenOf(id))).toEqual({ changed: true });
   });
 });

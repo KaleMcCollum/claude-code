@@ -36,7 +36,6 @@ import {
   parseSeen,
   personName,
   recordHistory,
-  removedSentence,
   removedWhileEditing,
   requireBusinessTag,
   requireChanged,
@@ -497,12 +496,14 @@ async function payeeForPayment(
   return { vendorId: vendor.id, paidTo: null, label: vendor.label };
 }
 
-/** The payment row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form. */
-async function requirePayment(tx: Tx, paymentId: string, options: { allowRemoved?: boolean } = {}) {
+/**
+ * The payment row, removed or not, or a plain-English error if it is
+ * missing. For the Remove and Restore buttons, not for the edit form.
+ */
+async function requirePayment(tx: Tx, paymentId: string) {
   if (!isUuid(paymentId)) throw new AppError(goneSentence(THING));
   const [row] = await tx.select().from(payments).where(eq(payments.id, paymentId));
   if (!row) throw new AppError(goneSentence(THING));
-  if (row.removedAt && !options.allowRemoved) throw new AppError(removedSentence(THING));
   return row;
 }
 
@@ -686,7 +687,7 @@ export async function editPayment(
 export async function removePayment(actor: Actor, paymentId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requirePayment(tx, paymentId, { allowRemoved: true });
+    const row = await requirePayment(tx, paymentId);
     if (row.removedAt) return;
     const now = new Date();
     requireChanged(
@@ -709,7 +710,7 @@ export async function removePayment(actor: Actor, paymentId: string): Promise<vo
 export async function restorePayment(actor: Actor, paymentId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requirePayment(tx, paymentId, { allowRemoved: true });
+    const row = await requirePayment(tx, paymentId);
     if (!row.removedAt) return;
     requireChanged(
       await tx

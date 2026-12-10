@@ -738,6 +738,34 @@ describe("changing a quote", () => {
   });
 });
 
+describe("a change to a quote that the database does not make", () => {
+  it("is never recorded as made: not saved, not logged, and the person is told", async () => {
+    const { id } = await addQuote(kale, form({ project: "Not changed by the database", amount: "100", now: at(20) }));
+    const removed = await addQuote(kale, form({ project: "Stays removed", now: at(21) }));
+    await removeQuote(kale, removed.id);
+    // A stand-in for the database leaving a row as it is without saying so (as it does for someone
+    // whose permission went a moment ago): every change to a quote is quietly skipped.
+    await asSystem((db) => db.execute(sql`create function skip_for_this_test() returns trigger language plpgsql as $$ begin return null; end $$`));
+    await asSystem((db) => db.execute(sql`create trigger skip_for_this_test before update on quotes for each row execute function skip_for_this_test()`));
+    try {
+      await expect(editQuote(kale, id, form({ project: "Not changed by the database", amount: "200" }), await seenOf(id))).rejects.toThrow(DENIED);
+      await expect(editQuote(kale, id, form({ project: "Not changed by the database", amount: "100", status: "approved" }), await seenOf(id))).rejects.toThrow(DENIED);
+      await expect(setQuoteStatus(kale, id, "approved")).rejects.toThrow(DENIED);
+      await expect(removeQuote(kale, id)).rejects.toThrow(DENIED);
+      await expect(restoreQuote(kale, removed.id)).rejects.toThrow(DENIED);
+    } finally {
+      await asSystem((db) => db.execute(sql`drop trigger skip_for_this_test on quotes`));
+      await asSystem((db) => db.execute(sql`drop function skip_for_this_test()`));
+    }
+    expect(await view(id)).toMatchObject({ amount: "$100.00", status: "requested", removedAt: null });
+    expect((await logOf(id)).map((entry) => entry.action)).toEqual(["quote.added"]);
+    expect((await logOf(removed.id)).map((entry) => entry.action)).toEqual(["quote.added", "quote.removed"]);
+    // With the stand-in gone, the same changes go through.
+    expect(await editQuote(kale, id, form({ project: "Not changed by the database", amount: "200" }), await seenOf(id))).toEqual({ changed: true });
+    await removeQuote(kale, id);
+  });
+});
+
 describe("removing a quote", () => {
   it("hides it from every list without deleting anything, and restoring brings it back", async () => {
     const { id } = await addQuote(kale, form({ project: "Gift card printing", vendorId: signs, amount: "640", businessTag: "coffee_shop", notes: doc("500 to start.") }));
@@ -751,9 +779,16 @@ describe("removing a quote", () => {
     expect(removed).toMatchObject({ project: "Gift card printing", removedBy: casey.id, updatedBy: casey.id, statusBy: kale.id });
     expect(Math.abs(removed.removedAt!.getTime() - Date.now())).toBeLessThan(60_000);
     expect(await view(id)).toMatchObject({ project: "Gift card printing", removedByName: "Casey", sameProject: 0 });
-    // The most recently removed comes first (three others were removed by tests further up).
-    expect((await asSystem((db) => listRemovedQuotes(db))).map((quote) => quote.project)).toEqual(["Gift card printing", "awning", "Last word", "Checked twice"]);
-    expect((await asSystem((db) => listRemovedQuotes(db, 2))).map((quote) => quote.project)).toEqual(["Gift card printing", "awning"]);
+    // The most recently removed comes first (five others were removed by tests further up).
+    expect((await asSystem((db) => listRemovedQuotes(db))).map((quote) => quote.project)).toEqual([
+      "Gift card printing",
+      "Not changed by the database",
+      "Stays removed",
+      "awning",
+      "Last word",
+      "Checked twice",
+    ]);
+    expect((await asSystem((db) => listRemovedQuotes(db, 2))).map((quote) => quote.project)).toEqual(["Gift card printing", "Not changed by the database"]);
     await removeQuote(kale, id);
     expect((await row(id)).removedBy).toBe(casey.id);
 
