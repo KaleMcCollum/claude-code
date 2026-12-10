@@ -744,11 +744,26 @@ function readMilestone(input: MilestoneInput) {
   };
 }
 
-/** The milestone row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form. */
-async function requireMilestone(tx: Tx, milestoneId: string, options: { allowRemoved?: boolean } = {}) {
+/**
+ * The milestone row, or a plain-English error if it is missing (or
+ * removed). For buttons, not for the edit form.
+ *
+ * With `lock` the row is held until the press is done, so that two presses
+ * on the same milestone at the same moment go one after the other: the
+ * second then sees what the first one did (the status asks for it).
+ */
+async function requireMilestone(tx: Tx, milestoneId: string, options: { allowRemoved?: boolean; lock?: boolean } = {}) {
   if (!isUuid(milestoneId)) throw new AppError(goneSentence(THING));
-  const [row] = await tx.select().from(milestones).where(eq(milestones.id, milestoneId));
-  if (!row) throw new AppError(goneSentence(THING));
+  const found = tx.select().from(milestones).where(eq(milestones.id, milestoneId));
+  const [row] = await (options.lock ? found.for("update") : found);
+  if (!row) {
+    if (options.lock) {
+      // A row the person may read but not lock is a matter of permission, not a missing record.
+      const [there] = await tx.select({ id: milestones.id }).from(milestones).where(eq(milestones.id, milestoneId));
+      if (there) throw new AppError(NO_PERMISSION);
+    }
+    throw new AppError(goneSentence(THING));
+  }
   if (row.removedAt && !options.allowRemoved) throw new AppError(removedSentence(THING));
   return row;
 }
@@ -931,7 +946,8 @@ export async function setMilestoneStatus(actor: Actor, milestoneId: string, stat
   assertCan(actor, "manage_records");
   const wanted = parseStatus(status);
   await asUser(actor.id, async (tx) => {
-    const row = await requireMilestone(tx, milestoneId);
+    // (Locked: a milestone that is being tied in this very moment is then seen as tied.)
+    const row = await requireMilestone(tx, milestoneId, { lock: true });
     const tie = tieOfRow(row);
     if (tie) {
       throw new AppError(`This milestone takes its status from the ${TIE_KIND_WORDS[tie.kind]} it is tied to. Change it there.`);

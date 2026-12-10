@@ -553,11 +553,27 @@ function parseSourceNote(value: unknown): string | null {
   return value;
 }
 
-/** The to-do row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form. */
-async function requireTodo(tx: Tx, todoId: string, options: { allowRemoved?: boolean } = {}) {
+/**
+ * The to-do row, or a plain-English error if it is missing (or removed).
+ * For buttons, not for the edit form.
+ *
+ * With `lock` the row is held until the press is done, so that two presses
+ * on the same to-do at the same moment go one after the other: the second
+ * then sees what the first one did. (The tick and the status ask for it:
+ * two people ticking the same box at once is one change, recorded once.)
+ */
+async function requireTodo(tx: Tx, todoId: string, options: { allowRemoved?: boolean; lock?: boolean } = {}) {
   if (!isUuid(todoId)) throw new AppError(goneSentence(THING));
-  const [row] = await tx.select().from(todos).where(eq(todos.id, todoId));
-  if (!row) throw new AppError(goneSentence(THING));
+  const found = tx.select().from(todos).where(eq(todos.id, todoId));
+  const [row] = await (options.lock ? found.for("update") : found);
+  if (!row) {
+    if (options.lock) {
+      // A row the person may read but not lock is a matter of permission, not a missing record.
+      const [there] = await tx.select({ id: todos.id }).from(todos).where(eq(todos.id, todoId));
+      if (there) throw new AppError(NO_PERMISSION);
+    }
+    throw new AppError(goneSentence(THING));
+  }
   if (row.removedAt && !options.allowRemoved) throw new AppError(removedSentence(THING));
   return row;
 }
@@ -756,14 +772,16 @@ async function writeStatus(tx: Tx, actor: Actor, row: { id: string; title: strin
 /**
  * Set the status on the to-do's own page (this is where "In progress" is
  * chosen). There is no check for someone else's change here: the last
- * press wins, and a press that changes nothing is quietly accepted. Who
- * set the status and when is written by the database.
+ * press wins, and a press that changes nothing is quietly accepted (also
+ * when someone else pressed the same thing in the same moment: it is then
+ * recorded once, in their name). Who set the status and when is written by
+ * the database.
  */
 export async function setTodoStatus(actor: Actor, todoId: string, status: unknown): Promise<void> {
   assertCan(actor, "manage_records");
   const wanted = parseStatus(status);
   await asUser(actor.id, async (tx) => {
-    const row = await requireTodo(tx, todoId);
+    const row = await requireTodo(tx, todoId, { lock: true });
     if (row.status === wanted) return;
     await writeStatus(tx, actor, row, wanted);
   });
@@ -777,13 +795,14 @@ export const TICK_UNREADABLE = "That tick could not be read, so nothing was chan
  * Done, unticking sets Open. A tick on a to-do that is already Done, and
  * an untick on one that is not Done (someone set it to In progress
  * meanwhile), change nothing and are quietly accepted: the box asks "done
- * or not", and the answer already holds.
+ * or not", and the answer already holds. Two people ticking the same box
+ * in the same moment is one change, recorded once.
  */
 export async function tickTodo(actor: Actor, todoId: string, done: unknown): Promise<void> {
   assertCan(actor, "manage_records");
   if (typeof done !== "boolean") throw new AppError(TICK_UNREADABLE);
   await asUser(actor.id, async (tx) => {
-    const row = await requireTodo(tx, todoId);
+    const row = await requireTodo(tx, todoId, { lock: true });
     if ((row.status === "done") === done) return;
     await writeStatus(tx, actor, row, done ? "done" : "open");
   });

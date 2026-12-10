@@ -2,10 +2,12 @@ import { asc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem } from "@/db/client";
 import { activityLog, orderDeadlines, payments, vendors } from "@/db/schema";
+import { type MilestoneInput, addMilestone, editMilestone, loadMilestone, setMilestoneStatus, tieValue } from "@/lib/milestones";
 import { addOrder, loadOrder, setOrderStatus } from "@/lib/orders";
 import { type PaymentInput, addPayment, editPayment, listPaymentsOfQuote, loadPayment, paymentTotals, removePayment } from "@/lib/payments";
 import { type Actor, AppError } from "@/lib/permissions";
 import { type QuoteInput, addQuote, editQuote, loadQuote, setQuoteStatus } from "@/lib/quotes";
+import { type TodoInput, addTodo, editTodo, loadTodo, removeTodo, setTodoStatus, tickTodo } from "@/lib/todos";
 import { type VendorInput, addVendor, editVendor, loadVendor, removeVendor } from "@/lib/vendors";
 import { actorFor, withTestDatabase } from "./helpers/db";
 
@@ -75,6 +77,23 @@ const paymentForm = (vendorId: string, fields: Partial<PaymentInput>): PaymentIn
   purpose: "",
   businessTag: "garden_center",
   quoteId: "",
+  ...fields,
+});
+const TODAY = "2026-11-30";
+const todoForm = (fields: Partial<TodoInput>): TodoInput => ({
+  title: "Call the electrician",
+  description: null,
+  assignedTo: "",
+  dueDate: "",
+  businessTag: "",
+  sectionId: "",
+  ...fields,
+});
+const milestoneForm = (fields: Partial<MilestoneInput>): MilestoneInput => ({
+  name: "Sign installed",
+  assignedTo: "",
+  tiedTo: "",
+  targetDate: "2027-02-01",
   ...fields,
 });
 const linesOf = (id: string) =>
@@ -317,5 +336,163 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
     }
     // Twelve payments of $200.20 are left for the quote, and nothing else.
     expect(await asSystem((db) => listPaymentsOfQuote(db, quote.id))).toMatchObject({ count: 12, total: "$2,402.40" });
+  });
+  it("two people save the same to-do from pages opened at the same time: one goes through, the other is told who changed it", async () => {
+    const { id } = await addTodo(kale, todoForm({}));
+    for (let round = 0; round < 12; round += 1) {
+      await sleep(3);
+      const seen = (await asSystem((db) => loadTodo(db, id, TODAY)))!.updatedAt.toISOString();
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => editTodo(kale, id, todoForm({ title: `Call the electrician, round ${round}` }), seen),
+        () => editTodo(casey, id, todoForm({ dueDate: `2026-12-${String(round + 1).padStart(2, "0")}` }), seen),
+        round % 3,
+      );
+      // Exactly one of the two was saved.
+      expect([byKale.ok, byCasey.ok].filter(Boolean)).toHaveLength(1);
+      const now = (await asSystem((db) => loadTodo(db, id, TODAY)))!;
+      if (byKale.ok) {
+        expect(shown(byCasey)).toBe(
+          "Kale changed this to-do while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ title: `Call the electrician, round ${round}`, dueDate: null });
+      } else {
+        expect(shown(byKale)).toBe(
+          "Casey changed this to-do while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ title: "Call the electrician", dueDate: `2026-12-${String(round + 1).padStart(2, "0")}` });
+      }
+      expect((await linesOf(id)).length).toBe(before + 1);
+      // Back to where each round starts.
+      await editTodo(kale, id, todoForm({}), now.updatedAt.toISOString());
+    }
+  });
+
+  it("a tick against a save, and two ticks at once: the save is refused or came first, a tick is never lost, and nothing is logged twice", async () => {
+    const { id } = await addTodo(kale, todoForm({ title: "Order the open sign" }));
+    for (let round = 0; round < 12; round += 1) {
+      await setTodoStatus(kale, id, "open");
+      await sleep(3);
+      const seen = (await asSystem((db) => loadTodo(db, id, TODAY)))!.updatedAt.toISOString();
+      const [saved, ticked] = await together(
+        () => editTodo(kale, id, todoForm({ title: "Order the open sign", dueDate: `2026-12-${String(round + 1).padStart(2, "0")}` }), seen),
+        () => tickTodo(casey, id, true),
+        round % 3,
+      );
+      expect(ticked.ok).toBe(true);
+      if (!saved.ok) {
+        expect(shown(saved)).toBe(
+          "Casey changed this to-do while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+      }
+      // Whichever came first, the to-do is done, and Casey is who set that.
+      const now = (await asSystem((db) => loadTodo(db, id, TODAY)))!;
+      expect(now).toMatchObject({ status: "done", statusByName: "Casey", dueDate: saved.ok ? `2026-12-${String(round + 1).padStart(2, "0")}` : now.dueDate });
+
+      // Two people tick the same box back at the same moment: both presses are taken, and it is logged once.
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => tickTodo(kale, id, false),
+        () => tickTodo(casey, id, false),
+        round % 3,
+      );
+      expect(byKale.ok && byCasey.ok).toBe(true);
+      const after = (await asSystem((db) => loadTodo(db, id, TODAY)))!;
+      expect(after.status).toBe("open");
+      expect(["Kale", "Casey"]).toContain(after.statusByName);
+      expect((await linesOf(id)).length).toBe(before + 1);
+    }
+    await removeTodo(kale, id);
+  });
+
+  it("two people save the same milestone from pages opened at the same time: one goes through, the other is told who changed it", async () => {
+    const supplier = await addVendor(kale, form({ company: "Prairie Sign Works, installs" }));
+    const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Front sign", workDate: "2027-01-20" }));
+    const { id } = await addMilestone(kale, milestoneForm({}));
+    for (let round = 0; round < 12; round += 1) {
+      await sleep(3);
+      const seen = (await asSystem((db) => loadMilestone(db, id, TODAY)))!.updatedAt.toISOString();
+      const before = (await linesOf(id)).length;
+      // One ties it to the quote, the other gives it another date of its own.
+      const [byKale, byCasey] = await together(
+        () => editMilestone(kale, id, milestoneForm({ tiedTo: tieValue("quote", quote.id) }), seen),
+        () => editMilestone(casey, id, milestoneForm({ targetDate: `2027-03-${String(round + 1).padStart(2, "0")}` }), seen),
+        round % 3,
+      );
+      // Exactly one of the two was saved: a milestone is never tied and dated by itself at once.
+      expect([byKale.ok, byCasey.ok].filter(Boolean)).toHaveLength(1);
+      const now = (await asSystem((db) => loadMilestone(db, id, TODAY)))!;
+      if (byKale.ok) {
+        expect(shown(byCasey)).toBe(
+          "Kale changed this milestone while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ date: "2027-01-20", targetDate: null, status: null, tie: { kind: "quote", id: quote.id } });
+      } else {
+        expect(shown(byKale)).toBe(
+          "Casey changed this milestone while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ date: `2027-03-${String(round + 1).padStart(2, "0")}`, status: "not_started", tie: null });
+      }
+      expect((await linesOf(id)).length).toBe(before + 1);
+      // Back to where each round starts.
+      await editMilestone(kale, id, milestoneForm({}), now.updatedAt.toISOString());
+    }
+  });
+
+  it("two people set a milestone's status at the same moment: both presses are taken, and the milestone says who set the status it has", async () => {
+    const { id } = await addMilestone(kale, milestoneForm({ name: "Staff hired" }));
+    for (let round = 0; round < 12; round += 1) {
+      await setMilestoneStatus(kale, id, "not_started");
+      const [byKale, byCasey] = await together(
+        () => setMilestoneStatus(kale, id, "in_progress"),
+        () => setMilestoneStatus(casey, id, "done"),
+        round % 3,
+      );
+      expect(byKale.ok && byCasey.ok).toBe(true);
+      const milestone = (await asSystem((db) => loadMilestone(db, id, TODAY)))!;
+      // The last press won, and the database stamped that person.
+      expect([
+        ["in_progress", "Kale"],
+        ["done", "Casey"],
+      ]).toContainEqual([milestone.status, milestone.statusByName]);
+
+      // The same status from both at once is one change, recorded once.
+      const before = (await linesOf(id)).length;
+      const [sameByKale, sameByCasey] = await together(
+        () => setMilestoneStatus(kale, id, "not_started"),
+        () => setMilestoneStatus(casey, id, "not_started"),
+        round % 3,
+      );
+      expect(sameByKale.ok && sameByCasey.ok).toBe(true);
+      expect((await linesOf(id)).length).toBe(before + 1);
+    }
+  });
+
+  it("a status press against a save that ties the milestone: the status is set first and then cleared by the tie, or it is refused; never both a tie and a status", async () => {
+    const supplier = await addVendor(kale, form({ company: "Prairie Sign Works, lettering" }));
+    const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Window lettering", workDate: "2027-01-22" }));
+    const { id } = await addMilestone(kale, milestoneForm({ name: "Lettering done" }));
+    for (let round = 0; round < 12; round += 1) {
+      await sleep(3);
+      const seen = (await asSystem((db) => loadMilestone(db, id, TODAY)))!.updatedAt.toISOString();
+      const [tied, set] = await together(
+        () => editMilestone(kale, id, milestoneForm({ name: "Lettering done", tiedTo: tieValue("quote", quote.id) }), seen),
+        () => setMilestoneStatus(casey, id, "in_progress"),
+        round % 3,
+      );
+      // Each of the two is either taken or refused in plain words: never the general error.
+      if (!tied.ok) {
+        expect(shown(tied)).toBe(
+          "Casey changed this milestone while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+      }
+      if (!set.ok) expect(shown(set)).toBe("This milestone takes its status from the quote it is tied to. Change it there.");
+      expect(tied.ok || set.ok).toBe(true);
+      const now = (await asSystem((db) => loadMilestone(db, id, TODAY)))!;
+      if (tied.ok) expect(now).toMatchObject({ tie: { kind: "quote" }, status: null, targetDate: null, statusAt: null });
+      else expect(now).toMatchObject({ tie: null, status: "in_progress", statusByName: "Casey" });
+      // Back to where each round starts: tied to nothing, Not started.
+      await editMilestone(kale, id, milestoneForm({ name: "Lettering done", status: "not_started" }), now.updatedAt.toISOString());
+    }
   });
 });
