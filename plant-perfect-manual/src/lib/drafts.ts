@@ -70,9 +70,10 @@ export function proposalCommentDraftKey(owner: string, proposalId: string): stri
 }
 
 // Operations records (Phase 4). The long text of a record's form (a
-// vendor's notes, an order deadline's notes, a quote's notes) is kept like
-// any other typed text; the one-line boxes of the form are not. (A payment
-// has no long text.)
+// vendor's notes, an order deadline's notes, a quote's notes, a to-do's
+// description) is kept like any other typed text; the one-line boxes of
+// the form are not. (A payment and a milestone have no long text, and the
+// quick-add line of the To-do page has none either.)
 
 /** The notes of a vendor that is being added, not saved yet. */
 export function newVendorNotesDraftKey(owner: string): string {
@@ -102,6 +103,21 @@ export function newQuoteNotesDraftKey(owner: string): string {
 /** Unsaved changes to a quote's notes. */
 export function quoteNotesDraftKey(owner: string, quoteId: string): string {
   return draftKey(owner, `quote:${quoteId}`);
+}
+
+/** The description of a to-do that is being added on the New to-do form, not saved yet. */
+export function newTodoDescriptionDraftKey(owner: string): string {
+  return draftKey(owner, "todo:new");
+}
+
+/** The description of a to-do that is being made from a Daily Log note, not saved yet (one copy per note). */
+export function todoFromNoteDescriptionDraftKey(owner: string, noteId: string): string {
+  return draftKey(owner, `todo:new:note:${noteId}`);
+}
+
+/** Unsaved changes to a to-do's description. */
+export function todoDescriptionDraftKey(owner: string, todoId: string): string {
+  return draftKey(owner, `todo:${todoId}`);
 }
 
 export function readDraft(key: string): Draft | null {

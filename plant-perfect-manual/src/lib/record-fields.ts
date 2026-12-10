@@ -288,6 +288,23 @@ export function isTodoShow(value: unknown): value is TodoShow {
   return typeof value === "string" && (TODO_SHOWS as readonly string[]).includes(value);
 }
 
+/**
+ * Where "Add to-do" on Today leads: the To-do page with the cursor in the
+ * title box of its quick-add line (`new=1`) and that line's Due box
+ * started at today (`due=today`), so that what is added from Today shows
+ * on Today.
+ */
+export const TODO_ADD_FROM_TODAY_PATH = "/todo?new=1&due=today";
+
+/**
+ * What the Due box of the quick-add line starts with, read from the
+ * address of the To-do page (`?due=`): today's date for "today", and
+ * empty for anything else. `today` is the US Central day.
+ */
+export function quickAddDue(value: unknown, today: string): string {
+  return value === "today" ? today : "";
+}
+
 /** Where a to-do's own page is. */
 export function todoPath(todoId: string): string {
   return `/todo/${todoId}`;

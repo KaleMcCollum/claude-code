@@ -10,6 +10,7 @@ import { archiveSection, flattenTree, loadTree, restoreSection } from "@/lib/sec
 import {
   SOURCE_NOTE_GONE,
   TICK_UNREADABLE,
+  TODO_ADD_FROM_TODAY_PATH,
   TODO_LABELS,
   TODO_ORDERS,
   TODO_ORDER_LABELS,
@@ -31,6 +32,7 @@ import {
   listTodosOfSection,
   loadTodo,
   notePath,
+  quickAddDue,
   removeTodo,
   restoreTodo,
   setTodoStatus,
@@ -208,6 +210,11 @@ describe("adding a to-do", () => {
     await expect(addTodo(kale, null as unknown as TodoInput)).rejects.toThrow(FORM_UNREADABLE);
     expect(Object.values(TODO_LABELS)).toEqual(["Title", "Description", "Assigned to", "Due date", "Status", "Priority", "Business", "Linked section", "Made from"]);
     expect(TODO_QUICK_DUE_LABEL).toBe("Due");
+    // "Add to-do" on Today opens the quick-add line with its Due box at today; any other address leaves the box empty.
+    expect(TODO_ADD_FROM_TODAY_PATH).toBe("/todo?new=1&due=today");
+    expect(new URLSearchParams(TODO_ADD_FROM_TODAY_PATH.split("?")[1]).get("due")).toBe("today");
+    expect(quickAddDue("today", TODAY)).toBe(TODAY);
+    expect([undefined, "", "tomorrow", "2026-12-24", ["today"], 1].map((value) => quickAddDue(value, TODAY))).toEqual(["", "", "", "", "", ""]);
     expect(TODO_STATUSES.map((status) => TODO_STATUS_LABELS[status])).toEqual(["Open", "In progress", "Done"]);
     expect(TODO_PRIORITIES.map((priority) => TODO_PRIORITY_LABELS[priority])).toEqual(["High", "Normal", "Low"]);
     // A priority is said in words only when it is not the usual one.

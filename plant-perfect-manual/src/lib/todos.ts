@@ -54,6 +54,7 @@ import { type SectionNode, flattenTree, isUuid, loadTree } from "./sections";
 import { formatDateKey } from "./time";
 
 export {
+  TODO_ADD_FROM_TODAY_PATH,
   TODO_LABELS,
   TODO_ORDERS,
   TODO_ORDER_LABELS,
@@ -73,6 +74,7 @@ export {
   isTodoShow,
   isTodoStatus,
   notePath,
+  quickAddDue,
   todoFromNotePath,
   todoPath,
   todoPriorityWords,
