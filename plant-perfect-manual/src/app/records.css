@@ -1,6 +1,6 @@
 /*
-  Phase 4 (Operations records): vendors and order deadlines, and the lists
-  that follow them (quotes, payments, to-dos, the timeline, documents).
+  Phase 4 (Operations records): vendors, order deadlines, quotes and
+  payments, and the lists that follow them (to-dos, the timeline, documents).
   Same rules as globals.css: white, near-black text, light gray lines, one
   dark teal accent, no shadows, no animation. A status is a word and what
   is overdue is said in words: no coloured marks, no boxes around rows.
@@ -243,6 +243,129 @@
   margin-left: -8px;
 }
 
+/* ---------- Quotes ---------- */
+
+/* "Compare (3)" beside a quote's row: a link, so it needs no room above it
+   when it moves under the words on a phone. */
+.record-row-side:has(> .tap-link) {
+  padding-top: 0;
+}
+
+/* On a quote's page, above its facts: how many quotes the project has, and the same link. */
+.record-compare {
+  margin: -12px 0 12px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+/* Under the payments of a quote: what they add up to. */
+.record-sum {
+  margin: 12px 0 0;
+}
+
+.record-sum strong {
+  color: #000000;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The quotes for one project side by side: one column per quote, and the
+   name of each fact on a small line above its row, so that no width goes to
+   a column of names and three quotes fit on a phone. More than fit scroll
+   inside this box, never the page. */
+.compare-box {
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+}
+
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.compare th {
+  padding: 10px 2px 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+}
+
+/* The name stays at the left edge while the quotes scroll sideways under it. */
+.compare th > span {
+  position: sticky;
+  left: 2px;
+}
+
+.compare td {
+  padding: 0 12px 10px 2px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.compare td:last-child {
+  padding-right: 2px;
+}
+
+/* Below the table, quote by quote: the long parts, under the vendor's name. */
+.compare-quote-name {
+  overflow-wrap: anywhere;
+}
+
+.compare-open {
+  margin: 4px 0 0;
+}
+
+/* ---------- Payments ---------- */
+
+/* The four sums for the chosen dates: what each is for on the left, the
+   amount on the right, like the foot of a receipt. No boxes. */
+.payment-totals {
+  margin-top: 20px;
+}
+
+.payment-range-notice {
+  margin: 12px 0 0;
+}
+
+.totals {
+  max-width: 360px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.totals > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.totals dt {
+  color: var(--muted);
+}
+
+.totals dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* "All" stands out without colour. */
+.totals .totals-all dt,
+.totals .totals-all dd {
+  color: #000000;
+  font-weight: 700;
+}
+
+.totals-note {
+  max-width: 560px;
+  margin: 8px 0 0;
+}
+
 /* ---------- A list on its home section's page ---------- */
 
 /* Between Official and Discussion, and drawn like neither: no box, no gray. */
@@ -289,5 +412,11 @@
 
   .new-vendor {
     padding-left: 10px;
+  }
+
+  /* Three quotes side by side on a phone: a little smaller, so a date stays on one line. */
+  .compare td {
+    padding-right: 8px;
+    font-size: 15px;
   }
 }

@@ -7,8 +7,8 @@
  * nothing.
  *
  * A refusal from the app names a field by its label (`VENDOR_LABELS`,
- * `ORDER_LABELS` in src/lib/record-fields.ts), so pass those same words as
- * `label`.
+ * `ORDER_LABELS`, `QUOTE_LABELS`, `PAYMENT_LABELS` in
+ * src/lib/record-fields.ts), so pass those same words as `label`.
  */
 
 type FieldProps = {
@@ -48,10 +48,16 @@ type TextBoxProps = BoxProps & {
   type?: "text" | "tel" | "email";
   /** No wider than a short value needs. */
   short?: boolean;
+  /**
+   * Values already in use, offered by the browser while typing (a quote's
+   * project: the names other quotes have). Anything else can still be typed.
+   */
+  suggestions?: string[];
 };
 
 /** A one-line box. */
-export function TextBox({ id, label, hint, value, onChange, type = "text", short = false }: TextBoxProps) {
+export function TextBox({ id, label, hint, value, onChange, type = "text", short = false, suggestions }: TextBoxProps) {
+  const offers = suggestions && suggestions.length > 0 ? suggestions : null;
   return (
     <Field id={id} label={label} hint={hint}>
       <input
@@ -63,8 +69,17 @@ export function TextBox({ id, label, hint, value, onChange, type = "text", short
         // A phone must not put a capital at the start of an email address.
         autoCapitalize={type === "email" ? "none" : undefined}
         aria-describedby={hint ? `${id}-hint` : undefined}
+        list={offers ? `${id}-list` : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+      {offers && (
+        // The browser's own list of suggestions: no pop-up of the app's.
+        <datalist id={`${id}-list`}>
+          {offers.map((offer) => (
+            <option key={offer} value={offer} />
+          ))}
+        </datalist>
+      )}
     </Field>
   );
 }
@@ -107,6 +122,39 @@ export function MoneyBox({ id, label, hint, value, onChange }: BoxProps) {
         aria-describedby={hint ? `${id}-hint` : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+    </Field>
+  );
+}
+
+type SelectBoxProps = BoxProps & {
+  /** The first line, shown while nothing is chosen. It stands for "" (and is what is sent then). */
+  none: string;
+  /** The lines to choose from, in order. */
+  options: { value: string; text: string }[];
+};
+
+/**
+ * One choice from a list that is too long for buttons side by side (the
+ * way a payment was made): a plain box of choices. What it shows is what
+ * the form holds, so hand it a `value` that is "" or one of the `options`.
+ */
+export function SelectBox({ id, label, hint, value, onChange, none, options }: SelectBoxProps) {
+  return (
+    <Field id={id} label={label} hint={hint}>
+      <select
+        id={id}
+        className="select"
+        value={value}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">{none}</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.text}
+          </option>
+        ))}
+      </select>
     </Field>
   );
 }

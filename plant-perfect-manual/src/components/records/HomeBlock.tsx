@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { HomeBlock as HomeBlockData } from "@/lib/home-blocks";
 import { OrderRow } from "./OrderRow";
+import { PaymentRow } from "./PaymentRow";
+import { QuoteRow } from "./QuoteRow";
 import { RecordList } from "./RecordList";
 import { VendorRow } from "./VendorRow";
 import { ADD_LABELS } from "./words";
@@ -14,24 +16,34 @@ type Props = {
   today: string;
 };
 
+/** The rows of the block's list, each kind drawn with the row its own list uses. */
+function rowsOf(block: HomeBlockData, today: string) {
+  switch (block.kind) {
+    case "vendors":
+      return block.rows.map((vendor) => <VendorRow key={vendor.id} vendor={vendor} />);
+    case "orders":
+      return block.rows.map((order) => <OrderRow key={order.id} order={order} today={today} showStatus />);
+    case "quotes":
+      return block.rows.map((quote) => <QuoteRow key={quote.id} quote={quote} today={today} />);
+    case "payments":
+      return block.rows.map((payment) => <PaymentRow key={payment.id} payment={payment} today={today} />);
+  }
+}
+
 /**
  * On the page of a manual section that is the home of a list (7.1 Vendor
- * Contacts for the vendors, 7.2 Order Deadlines for the order deadlines):
- * the list's name, its first rows, "Open the full list" and, for an
- * Owner, the link that adds one. It is drawn between Official and
- * Discussion and looks like neither: no box, no gray. It is drawn also
- * when the list is empty, so the first record can be added from here.
+ * Contacts for the vendors, 7.2 Order Deadlines for the order deadlines,
+ * 8.2 Quotes for the quotes, 8.3 Payments Log for the payments): the
+ * list's name, its first rows, "Open the full list" and, for an Owner, the
+ * link that adds one. It is drawn between Official and Discussion and
+ * looks like neither: no box, no gray. It is drawn also when the list is
+ * empty, so the first record can be added from here.
  *
  * Nothing in it may be a button named "Edit official" or "Save as
  * official" (the browser tests of Phase 3 find those by name on these
  * pages). Each later slice adds its list's rows here.
  */
 export function HomeBlock({ block, canManage, today }: Props) {
-  // The rules already hand over the quotes and the payments (slice 2); their
-  // rows and pages are not built yet. Until they are, the home sections of
-  // those two lists draw nothing, as before. Whoever builds those screens
-  // takes this line away and adds the two kinds' rows below.
-  if (block.kind !== "vendors" && block.kind !== "orders") return null;
   const addLabel = ADD_LABELS[block.kind];
   return (
     <section className="block records-home" aria-labelledby="records-heading">
@@ -51,11 +63,7 @@ export function HomeBlock({ block, canManage, today }: Props) {
       {block.rows.length === 0 ? (
         <p className="muted">{block.emptyText}</p>
       ) : (
-        <RecordList label={block.label}>
-          {block.kind === "vendors"
-            ? block.rows.map((vendor) => <VendorRow key={vendor.id} vendor={vendor} />)
-            : block.rows.map((order) => <OrderRow key={order.id} order={order} today={today} showStatus />)}
-        </RecordList>
+        <RecordList label={block.label}>{rowsOf(block, today)}</RecordList>
       )}
       {block.more && (
         <p className="muted small record-list-note">

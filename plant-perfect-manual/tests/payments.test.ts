@@ -11,14 +11,18 @@ import {
   PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   type PaymentInput,
+  RANGE_RUNS_BACKWARDS,
   addPayment,
+  dateRangeWords,
   editPayment,
   listPayments,
   listPaymentsOfQuote,
   listPaymentsOfVendor,
   listRemovedPayments,
   loadPayment,
+  paymentTitle,
   paymentTotals,
+  readDateRange,
   removePayment,
   restorePayment,
 } from "@/lib/payments";
@@ -400,6 +404,60 @@ describe("the list of payments", () => {
     const nothing = { rows: [], more: false, count: 0, total: "$0.00", totalCents: "0" };
     expect(await asSystem((db) => listPaymentsOfQuote(db, unpaid.id))).toEqual(nothing);
     expect(await asSystem((db) => listPaymentsOfQuote(db, "not-an-id"))).toEqual(nothing);
+  });
+});
+
+describe("what the payments page says in words", () => {
+  it("a payment is named by its amount and who was paid, as the activity log names it", async () => {
+    const titles = (await asSystem((db) => listPayments(db))).rows.map(paymentTitle);
+    expect(titles.slice(0, 3)).toEqual([
+      "$1,200.00 to Northside Electric",
+      "$310.25 to Sam, Red River Roasters",
+      "$85.50 to County permit office",
+    ]);
+    // Who was paid already says so when that vendor has been removed since.
+    expect(paymentTitle({ amount: "$340.00", paidTo: { kind: "vendor", id: NO_SUCH_ID, label: "Old Mill Pottery (removed)", removed: true } })).toBe(
+      "$340.00 to Old Mill Pottery (removed)",
+    );
+  });
+
+  it("the dates of the filter are read from the address: only a real day counts, anything else is an open end", () => {
+    expect(readDateRange("2026-11-05", "2026-11-12")).toEqual({ from: "2026-11-05", to: "2026-11-12", backwards: false });
+    expect(readDateRange("2026-11-05", "")).toEqual({ from: "2026-11-05", to: null, backwards: false });
+    expect(readDateRange("", "2026-11-12")).toEqual({ from: null, to: "2026-11-12", backwards: false });
+    expect(readDateRange("", "")).toEqual({ from: null, to: null, backwards: false });
+    expect(readDateRange("soon", "2026-13-45")).toEqual({ from: null, to: null, backwards: false });
+    expect(readDateRange(undefined, ["2026-11-12"])).toEqual({ from: null, to: null, backwards: false });
+    expect(readDateRange("2026-11-12'--", null)).toEqual({ from: null, to: null, backwards: false });
+  });
+
+  it("a range that runs backwards is noticed (one day is not backwards), and the page has a sentence for it", async () => {
+    expect(readDateRange("2026-11-12", "2026-11-05")).toEqual({ from: "2026-11-12", to: "2026-11-05", backwards: true });
+    expect(readDateRange("2026-11-10", "2026-11-10").backwards).toBe(false);
+    expect(readDateRange("2026-11-10", "2026-11-09").backwards).toBe(true);
+    // An end that is no day is open, so nothing runs backwards.
+    expect(readDateRange("2026-11-12", "never").backwards).toBe(false);
+    // Such a range holds no day: the list is empty and every sum is zero, which is what the sentence says.
+    const asked = readDateRange("2026-11-12", "2026-11-05");
+    expect(await shown(asked)).toEqual([]);
+    expect(await sums(asked)).toEqual(["$0.00", "$0.00", "$0.00", "$0.00", 0]);
+    expect(RANGE_RUNS_BACKWARDS).toBe(
+      'The "From" date is later than the "To" date, so no payment can be in these dates. Change one of the two dates.',
+    );
+    expect(RANGE_RUNS_BACKWARDS.toLowerCase()).not.toContain("reload");
+  });
+
+  it("the chosen dates are said in words, to follow the word Totals", () => {
+    expect(dateRangeWords({})).toBe("for all dates");
+    expect(dateRangeWords({ from: null, to: null })).toBe("for all dates");
+    expect(dateRangeWords({ from: "2026-11-01", to: "2026-11-30" })).toBe("from Nov 1, 2026 to Nov 30, 2026");
+    expect(dateRangeWords({ from: "2026-11-10", to: "2026-11-10" })).toBe("for Nov 10, 2026");
+    expect(dateRangeWords({ from: "2026-11-01" })).toBe("from Nov 1, 2026 onward");
+    expect(dateRangeWords({ to: "2026-11-30" })).toBe("up to Nov 30, 2026");
+    // What is no day is an open end here too, as in the list and the sums.
+    expect(dateRangeWords({ from: "soon", to: "2026-11-30" })).toBe("up to Nov 30, 2026");
+    expect(dateRangeWords({ from: "2026-11-01", to: "2026-13-45" })).toBe("from Nov 1, 2026 onward");
+    expect(dateRangeWords({ from: "soon", to: "later" })).toBe("for all dates");
   });
 });
 

@@ -20,4 +20,6 @@ export function tieDots(line: string): string {
 export const ADD_LABELS: Partial<Record<RecordsKind, string>> = {
   vendors: "Add vendor",
   orders: "Add order deadline",
+  quotes: "Add quote",
+  payments: "Add payment",
 };

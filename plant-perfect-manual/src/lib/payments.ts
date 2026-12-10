@@ -42,7 +42,7 @@ import {
   requireNotChangedSince,
 } from "./records";
 import { isUuid } from "./sections";
-import { isDateKey } from "./time";
+import { formatDateKey, isDateKey } from "./time";
 import { NEW_VENDOR_CHOICE, type VendorPick, parseVendorPick, vendorForRecord, vendorLabel, vendorLabelFor } from "./vendors";
 
 export {
@@ -241,8 +241,54 @@ function toView(row: PaymentRow): PaymentView {
   };
 }
 
+/**
+ * How a payment is named where one line has to say which payment it is:
+ * the heading of its own page, its row in a list. `$1,200.00 to Northside
+ * Electric`, as the activity log names it. (A payment has no name of its
+ * own; who was paid already reads "(removed)" for a removed vendor.)
+ */
+export function paymentTitle(payment: Pick<PaymentView, "amount" | "paidTo">): string {
+  return `${payment.amount} to ${payment.paidTo.label}`;
+}
+
 /** A range of payment dates, both ends included. An end that is left out (or is not a day) is open. */
 export type DateRange = { from?: string | null; to?: string | null };
+
+/** The range of dates a page was asked for, as the lists and the sums will use it. */
+export type AskedRange = {
+  /** "2026-11-01", or null for an open end. */
+  from: string | null;
+  to: string | null;
+  /** "From" is a later day than "To": no day is in such a range, so the list is empty and every sum is zero. */
+  backwards: boolean;
+};
+
+/**
+ * Read the two ends of a range of dates from a page's address, where they
+ * may be anything: only a real day is kept, anything else is an open end
+ * (which is how `listPayments` and `paymentTotals` read them too).
+ */
+export function readDateRange(from: unknown, to: unknown): AskedRange {
+  const range = { from: isDateKey(from) ? from : null, to: isDateKey(to) ? to : null };
+  return { ...range, backwards: range.from !== null && range.to !== null && range.from > range.to };
+}
+
+/** Said on the page when the two dates of the filter run backwards. */
+export const RANGE_RUNS_BACKWARDS =
+  'The "From" date is later than the "To" date, so no payment can be in these dates. Change one of the two dates.';
+
+/**
+ * The chosen dates in words, to follow "Totals": "for all dates", "from
+ * Nov 1, 2026 to Nov 30, 2026", "for Nov 10, 2026" (one day), "from Nov 1,
+ * 2026 onward", "up to Nov 30, 2026".
+ */
+export function dateRangeWords(range: DateRange): string {
+  const { from, to } = readDateRange(range.from, range.to);
+  if (from && to) return from === to ? `for ${formatDateKey(from)}` : `from ${formatDateKey(from)} to ${formatDateKey(to)}`;
+  if (from) return `from ${formatDateKey(from)} onward`;
+  if (to) return `up to ${formatDateKey(to)}`;
+  return "for all dates";
+}
 
 export type PaymentFilters = DateRange & {
   /** Garden Center or Coffee Shop also shows the payments tagged Both. This narrows the list only, never the sums. */
