@@ -3,10 +3,11 @@ import { type Queryable, type Tx, sqlState } from "@/db/client";
 import { sections, users } from "@/db/schema";
 import { type BusinessTag, parseBusinessTag } from "./business";
 import { type Actor, AppError, can } from "./permissions";
-import { NO_SECTION_CHOICE, type RecordsKind } from "./record-fields";
+import { NO_SECTION_CHOICE, type RecordsKind, UNASSIGNED_CHOICE } from "./record-fields";
 import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
 import { type SectionNode, findNode, isUuid, loadTree } from "./sections";
 import { formatDate, formatDateKeyShort, isDateKey } from "./time";
+import { listAssignable } from "./users";
 
 /**
  * What every kind of operations record shares (Phase 4: vendors, order
@@ -35,6 +36,7 @@ export {
   RECORDS_KIND_PATHS,
   type RecordsKind,
   SHORT_LINE_MAX,
+  UNASSIGNED_CHOICE,
   isRecordsKind,
 } from "./record-fields";
 
@@ -302,7 +304,7 @@ export function requireBusinessTag(value: unknown): BusinessTag {
 
 // ------------------------------------------------- the manual section a record is linked to
 
-/** The manual section a record is linked to (a quote, later a to-do), named ready to show. */
+/** The manual section a record is linked to (a quote, a to-do), named ready to show. */
 export type LinkedSection = {
   id: string;
   /**
@@ -352,6 +354,40 @@ export async function sectionForRecord(
 ): Promise<string | null> {
   if (pick === null || pick === options.current) return pick;
   if (!findNode(await loadTree(tx), pick)) throw new AppError(SECTION_NOT_ON_OFFER);
+  return pick;
+}
+
+// ------------------------------------------------- the person a record is given to
+
+/** The person a to-do or a milestone is given to ("Assigned to"), named ready to show. */
+export type Assignee = { id: string; name: string };
+
+/** Read the "Assigned to" box of a record's form: a person's id, or empty for "Unassigned". Nothing is looked up here. */
+export function parseAssigneePick(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string" || !isUuid(value)) throw new AppError(FORM_UNREADABLE);
+  return value;
+}
+
+export const ASSIGNEE_NOT_ON_OFFER = `That person can no longer be chosen (they may have been removed, or may no longer change records). Choose someone else, or "${UNASSIGNED_CHOICE}".`;
+
+/**
+ * The person a record being saved will be given to, inside that record's
+ * transaction.
+ *  - A pick that has not changed (`current`, the person the record is
+ *    already given to) is always kept, also when that person has been
+ *    removed or made an Advisor since: the form shows them as the current
+ *    choice and saving leaves it.
+ *  - Any other pick must be among the people on offer (`listAssignable`:
+ *    whoever may manage records and has not been removed).
+ */
+export async function assigneeForRecord(
+  tx: Tx,
+  pick: string | null,
+  options: { current?: string | null } = {},
+): Promise<string | null> {
+  if (pick === null || pick === options.current) return pick;
+  if (!(await listAssignable(tx)).some((person) => person.id === pick)) throw new AppError(ASSIGNEE_NOT_ON_OFFER);
   return pick;
 }
 

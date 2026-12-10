@@ -194,3 +194,194 @@ export const PAID_TO_TYPED_LABEL = "Who was paid";
  * "this payment is not for a quote". A refusal about that box names it.
  */
 export const NO_QUOTE_CHOICE = "No quote";
+
+// ------------------------------------------- "Assigned to" (to-dos, milestones)
+
+/**
+ * The first line of the "Assigned to" box of a to-do's and a milestone's
+ * form, which stands for nobody. A refusal about that box names it.
+ */
+export const UNASSIGNED_CHOICE = "Unassigned";
+
+// ------------------------------------------------------------------- to-dos
+
+export const TODO_STATUSES = ["open", "in_progress", "done"] as const;
+export type TodoStatus = (typeof TODO_STATUSES)[number];
+
+export const TODO_STATUS_LABELS: Record<TodoStatus, string> = {
+  open: "Open",
+  in_progress: "In progress",
+  done: "Done",
+};
+
+export function isTodoStatus(value: unknown): value is TodoStatus {
+  return typeof value === "string" && (TODO_STATUSES as readonly string[]).includes(value);
+}
+
+/** In the order they break a tie between two to-dos that are due on the same day. */
+export const TODO_PRIORITIES = ["high", "normal", "low"] as const;
+export type TodoPriority = (typeof TODO_PRIORITIES)[number];
+
+export const TODO_PRIORITY_LABELS: Record<TodoPriority, string> = {
+  high: "High",
+  normal: "Normal",
+  low: "Low",
+};
+
+export function isTodoPriority(value: unknown): value is TodoPriority {
+  return typeof value === "string" && (TODO_PRIORITIES as readonly string[]).includes(value);
+}
+
+/**
+ * The words a list shows for a to-do's priority: "High priority", "Low
+ * priority", and nothing at all for Normal (a priority is only said when
+ * it is not the usual one).
+ */
+export function todoPriorityWords(priority: TodoPriority): string | null {
+  return priority === "normal" ? null : `${TODO_PRIORITY_LABELS[priority]} priority`;
+}
+
+/** A to-do's fields, as they are labelled on screen. */
+export const TODO_LABELS = {
+  title: "Title",
+  description: "Description",
+  assignedTo: "Assigned to",
+  dueDate: "Due date",
+  status: "Status",
+  priority: "Priority",
+  businessTag: "Business",
+  section: "Linked section",
+  /** On the to-do's own page: the Daily Log note it was made from. Not a box of the form. */
+  sourceNote: "Made from",
+} as const;
+
+/** The short label of the date box on the quick-add line of the To-do page (the same field as "Due date"). */
+export const TODO_QUICK_DUE_LABEL = "Due";
+
+/** The ways the To-do page can be ordered; the choice lives in the address (`?order=`). The first is the usual one. */
+export const TODO_ORDERS = ["due", "assigned", "section"] as const;
+export type TodoOrder = (typeof TODO_ORDERS)[number];
+
+export const TODO_ORDER_LABELS: Record<TodoOrder, string> = {
+  due: "Due date",
+  assigned: "Assigned to",
+  section: "Section",
+};
+
+export function isTodoOrder(value: unknown): value is TodoOrder {
+  return typeof value === "string" && (TODO_ORDERS as readonly string[]).includes(value);
+}
+
+/** Which to-dos the To-do page shows; the choice lives in the address (`?show=`). The first is the usual one. */
+export const TODO_SHOWS = ["not_done", "open", "in_progress", "done", "all"] as const;
+export type TodoShow = (typeof TODO_SHOWS)[number];
+
+export const TODO_SHOW_LABELS: Record<TodoShow, string> = {
+  not_done: "Not done",
+  open: "Open",
+  in_progress: "In progress",
+  done: "Done",
+  all: "All",
+};
+
+export function isTodoShow(value: unknown): value is TodoShow {
+  return typeof value === "string" && (TODO_SHOWS as readonly string[]).includes(value);
+}
+
+/** Where a to-do's own page is. */
+export function todoPath(todoId: string): string {
+  return `/todo/${todoId}`;
+}
+
+/** Where the form opens that makes a to-do from a Daily Log note ("To-do" under a note). */
+export function todoFromNotePath(noteId: string): string {
+  return `/todo/new?note=${encodeURIComponent(noteId)}`;
+}
+
+/** Where a note stands in the Daily Log. */
+export function notePath(note: { id: string; logDate: string }): string {
+  return `/daily-log/${note.logDate}#note-${note.id}`;
+}
+
+// --------------------------------------------------- the opening timeline
+
+export const MILESTONE_STATUSES = ["not_started", "in_progress", "done"] as const;
+export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
+
+export const MILESTONE_STATUS_LABELS: Record<MilestoneStatus, string> = {
+  not_started: "Not started",
+  in_progress: "In progress",
+  done: "Done",
+};
+
+export function isMilestoneStatus(value: unknown): value is MilestoneStatus {
+  return typeof value === "string" && (MILESTONE_STATUSES as readonly string[]).includes(value);
+}
+
+/** A milestone's fields, as they are labelled on screen. */
+export const MILESTONE_LABELS = {
+  name: "Name",
+  tiedTo: "Tied to",
+  targetDate: "Target date",
+  status: "Status",
+  assignedTo: "Assigned to",
+} as const;
+
+/** The one line of explanation under the "Tied to" box of the milestone form. */
+export const MILESTONE_HINTS = {
+  tiedTo: "A milestone that is tied takes its date and its status from that record",
+} as const;
+
+/**
+ * The kinds of record a milestone can be tied to. The "Tied to" box of the
+ * milestone form sends one value: empty for nothing, or the kind and the
+ * record's id with a colon between them ("quote:<id>", see `tieValue`).
+ */
+export const TIE_KINDS = ["todo", "order", "quote"] as const;
+export type TieKind = (typeof TIE_KINDS)[number];
+
+/** How each kind is called in a sentence ("the date comes from the quote ..."). */
+export const TIE_KIND_WORDS: Record<TieKind, string> = {
+  todo: "to-do",
+  order: "order deadline",
+  quote: "quote",
+};
+
+/** The headings of the three groups in the "Tied to" box. */
+export const TIE_KIND_GROUPS: Record<TieKind, string> = {
+  todo: "To-dos",
+  order: "Order deadlines",
+  quote: "Quotes",
+};
+
+/** The first line of the "Tied to" box, which stands for "tied to nothing". A refusal about that box names it. */
+export const NOT_TIED_CHOICE = "Nothing (it has its own date and status)";
+
+/** What the "Tied to" box sends for a record. */
+export function tieValue(kind: TieKind, id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** The two views of the timeline page; the choice lives in the address (`?view=`). The first is the usual one. */
+export const TIMELINE_VIEWS = ["weeks", "line"] as const;
+export type TimelineView = (typeof TIMELINE_VIEWS)[number];
+
+export const TIMELINE_VIEW_LABELS: Record<TimelineView, string> = {
+  weeks: "By week",
+  line: "Timeline",
+};
+
+export function isTimelineView(value: unknown): value is TimelineView {
+  return typeof value === "string" && (TIMELINE_VIEWS as readonly string[]).includes(value);
+}
+
+/** Where a milestone's own page is. */
+export function milestonePath(milestoneId: string): string {
+  return `${RECORDS_KIND_PATHS.timeline}/${milestoneId}`;
+}
+
+/** Where the page of the record a milestone is tied to is. */
+export function tiedRecordPath(kind: TieKind, id: string): string {
+  if (kind === "todo") return todoPath(id);
+  return `${kind === "order" ? RECORDS_KIND_PATHS.orders : RECORDS_KIND_PATHS.quotes}/${id}`;
+}

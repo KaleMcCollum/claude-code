@@ -683,3 +683,102 @@ export const payments = pgTable(
     index("payments_quote_idx").on(t.quoteId),
   ],
 );
+
+export const todoStatus = pgEnum("todo_status", ["open", "in_progress", "done"]);
+
+/** In this order: the database sorts High before Normal before Low. */
+export const todoPriority = pgEnum("todo_priority", ["high", "normal", "low"]);
+
+/**
+ * A to-do. It can be given to a person (`assignedTo`), have a due date, be
+ * linked to one manual section, and keep the Daily Log note it was made
+ * from (`sourceNoteId`, set when it is added and never changed).
+ * `statusAt` / `statusBy` say who set the current status and when; the
+ * database writes them, never the app. A to-do marked Done is not removed.
+ */
+export const todos = pgTable(
+  "todos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** What has to be done, one line. */
+    title: text("title").notNull(),
+    /** Rich text document (editor JSON), stored verbatim; empty is null. */
+    description: jsonb("description"),
+    /** Plain-text copy of `description`, for search. */
+    descriptionText: text("description_text").notNull().default(""),
+    /** The person it is given to; empty is "Unassigned". */
+    assignedTo: uuid("assigned_to").references(() => users.id),
+    /** A day a person typed in; a to-do may have none. */
+    dueDate: date("due_date", { mode: "string" }),
+    status: todoStatus("status").notNull().default("open"),
+    statusAt: ts("status_at"),
+    statusBy: uuid("status_by").references(() => users.id),
+    priority: todoPriority("priority").notNull().default("normal"),
+    businessTag: businessTag("business_tag"),
+    /** One manual section the to-do belongs with, if any. */
+    sectionId: uuid("section_id").references(() => sections.id),
+    /** The Daily Log note it was made from, if any. */
+    sourceNoteId: uuid("source_note_id").references(() => notes.id),
+    /** True when the AI made it (Phase 5). Always false until then. */
+    byAi: boolean("by_ai").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    /** Soft delete: hidden but kept, and can be restored. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [
+    index("todos_due_idx").on(t.dueDate),
+    index("todos_section_idx").on(t.sectionId),
+    index("todos_source_note_idx").on(t.sourceNoteId),
+  ],
+);
+
+export const milestoneStatus = pgEnum("milestone_status", ["not_started", "in_progress", "done"]);
+
+/**
+ * A milestone on the opening timeline. It can be tied to ONE record: a
+ * to-do, an order deadline or a quote (at most one of the three `tied...`
+ * columns is set). While it is tied it has no date and no status of its
+ * own (`targetDate`, `status`, `statusAt` and `statusBy` are all empty):
+ * the timeline shows the record's. While it is not tied, it has both a
+ * date and a status. The database checks all of this.
+ */
+export const milestones = pgTable(
+  "milestones",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** What the milestone is, one line. */
+    name: text("name").notNull(),
+    /** Its own date; empty while it is tied to a record. */
+    targetDate: date("target_date", { mode: "string" }),
+    /** Its own status; empty while it is tied to a record. */
+    status: milestoneStatus("status"),
+    statusAt: ts("status_at"),
+    statusBy: uuid("status_by").references(() => users.id),
+    /** The person it is given to; empty is "Unassigned". */
+    assignedTo: uuid("assigned_to").references(() => users.id),
+    tiedTodoId: uuid("tied_todo_id").references(() => todos.id),
+    tiedOrderId: uuid("tied_order_id").references(() => orderDeadlines.id),
+    tiedQuoteId: uuid("tied_quote_id").references(() => quotes.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    /** Soft delete: hidden but kept, and can be restored. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [
+    index("milestones_target_idx").on(t.targetDate),
+    index("milestones_tied_todo_idx").on(t.tiedTodoId),
+    index("milestones_tied_order_idx").on(t.tiedOrderId),
+    index("milestones_tied_quote_idx").on(t.tiedQuoteId),
+  ],
+);

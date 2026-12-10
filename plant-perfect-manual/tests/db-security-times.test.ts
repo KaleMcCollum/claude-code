@@ -7,6 +7,7 @@ import {
   comments,
   dailyLogs,
   endorsements,
+  milestones,
   noteSections,
   notes,
   officialVersions,
@@ -16,6 +17,7 @@ import {
   proposals,
   quotes,
   sections,
+  todos,
   vendors,
 } from "@/db/schema";
 import { addNote } from "@/lib/notes";
@@ -380,6 +382,50 @@ describe("database rules: times are the real time", () => {
     });
   });
 
+  it("a to-do and a milestone cannot be added, or removed, at a time in the past or the future", async () => {
+    const todo = (createdAt?: Date) =>
+      asUser(kale.id, (tx) => tx.insert(todos).values({ title: "Dated to-do", createdBy: kale.id, createdAt }).returning());
+    const milestone = (createdAt?: Date) =>
+      asUser(kale.id, (tx) =>
+        tx.insert(milestones).values({ name: "Dated milestone", targetDate: "2027-02-01", status: "not_started", createdBy: kale.id, createdAt }).returning(),
+      );
+    const [listed] = await todo(new Date());
+    const [marked] = await milestone(new Date());
+    const removeTodoAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) => tx.update(todos).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(todos.id, listed.id)).returning());
+    const removeMilestoneAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) => tx.update(milestones).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(milestones.id, marked.id)).returning());
+    await withRealTimeOnly(async () => {
+      for (const add of [todo, milestone]) {
+        expect(await refusal(add(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(add(FUTURE))).toMatch(NOT_NOW);
+        expect(await refusal(add(new Date(Date.now() - 2 * HOURS)))).toMatch(NOT_NOW);
+        expect(await add(new Date(Date.now() - HOURS / 2))).toHaveLength(1);
+        expect(await add(new Date())).toHaveLength(1);
+        expect(await add()).toHaveLength(1);
+      }
+      for (const remove of [removeTodoAt, removeMilestoneAt]) {
+        expect(await refusal(remove(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(remove(FUTURE))).toMatch(NOT_NOW);
+        expect(await remove(new Date())).toMatchObject([{ removedBy: kale.id }]);
+        // Restoring carries no time; removing again at a made-up time is refused again.
+        expect(await remove(null)).toMatchObject([{ removedAt: null, removedBy: null }]);
+        expect(await refusal(remove(OLD))).toMatch(NOT_NOW);
+      }
+      // The days a person types on them (due, target date) are not times something happened:
+      // any day is fine, long past or far off.
+      const [due] = await asUser(kale.id, (tx) => tx.insert(todos).values({ title: "Long overdue", dueDate: "2019-05-01", createdBy: kale.id }).returning());
+      expect(due.dueDate).toBe("2019-05-01");
+      const [far] = await asUser(kale.id, (tx) =>
+        tx.insert(milestones).values({ name: "Far off", targetDate: "2031-03-01", status: "not_started", createdBy: kale.id }).returning(),
+      );
+      expect(far.targetDate).toBe("2031-03-01");
+    });
+    // With the switch on (as in every other test file) a set time is taken.
+    expect(await todo(OLD)).toMatchObject([{ createdAt: OLD, statusAt: OLD }]);
+    expect(await milestone(OLD)).toMatchObject([{ createdAt: OLD, statusAt: OLD }]);
+  });
+
   it("only binds the app's role, and only someone with full database access can lift it", async () => {
     await withRealTimeOnly(async () => {
       const allowed = async (userId: string) => {
@@ -420,6 +466,8 @@ describe("database rules: times are the real time", () => {
       "comments.created_at on insert",
       "daily_logs.created_at on insert",
       "endorsements.created_at on insert",
+      "milestones.created_at on insert",
+      "milestones.removed_at on update",
       "note_revisions.created_at on insert",
       "note_sections.created_at on insert",
       "notes.created_at on insert",
@@ -438,6 +486,8 @@ describe("database rules: times are the real time", () => {
       "sections.archived_at on update",
       "sections.created_at on insert",
       "sections.updated_at on update",
+      "todos.created_at on insert",
+      "todos.removed_at on update",
       "users.created_at on insert",
       "users.removed_at on update",
       "vendors.created_at on insert",
