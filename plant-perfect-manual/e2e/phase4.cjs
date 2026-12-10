@@ -258,6 +258,11 @@ async function historyOf(page) {
   return plainSpaces((await page.locator(".record-history").allInnerTexts()).join(" | "));
 }
 
+/** What a part of the page says, or "missing" when it is not there (so that a check fails, instead of the test stopping). */
+const saysOf = async (part) => ((await part.count()) > 0 ? part.first().innerText() : "missing");
+/** Where a link leads, or "no link" when it is not there. */
+const leadsTo = async (link) => ((await link.count()) > 0 ? link.first().getAttribute("href") : "no link");
+
 const chosenIn = (group) => group.locator("label").filter({ has: group.page().locator("input:checked") }).innerText();
 /** What a box of choices shows right now. */
 const shownIn = (box) => box.locator("option:checked").innerText();
@@ -1008,7 +1013,7 @@ async function main() {
   const compareLinks = async (page) => (await quoteList(page).getByRole("link", { name: /^Compare/ }).evaluateAll((links) => links.map((link) => `${link.closest("li").querySelector(".title").textContent}: ${link.textContent} ${new URL(link.href).searchParams.get("project")}`))).join(" | ");
   check("the two quotes for one project (typed with different capitals) offer Compare (2); no other quote offers it", (await compareLinks(kale)) === "Lighted Sign for the Coffee Window: Compare (2) Lighted Sign for the Coffee Window | Lighted sign for the coffee window: Compare (2) Lighted sign for the coffee window", await compareLinks(kale));
   check("in the list a status is a word: nothing in a row can be changed", (await quoteList(kale).locator("select, button, input").count()) === 0 && (await controlsOf(kale)) === "select:business|select:status|button:Apply|button:Restore Snow removal, whole season (Mike)", await controlsOf(kale));
-  check("the vendor in a row leads to the vendor", /^\/vendors\/[0-9a-f-]{36}$/.test(await quoteList(kale).getByRole("link", { name: "Old Mill Pottery (removed)" }).getAttribute("href")));
+  check("the vendor in a row leads to the vendor", /^\/vendors\/[0-9a-f-]{36}$/.test(await leadsTo(quoteList(kale).getByRole("link", { name: "Old Mill Pottery (removed)" }))));
   check("the page says how the list is ordered", (await kale.locator(".page-head .meta").innerText()) === "Newest first. Where a project has more than one quote, Compare shows them side by side.", await kale.locator(".page-head .meta").innerText());
   await fold(kale, "Removed").locator("summary").click();
   rows = await rowsOf(fold(kale, "Removed").getByRole("list", { name: "Removed quotes" }));
@@ -1089,8 +1094,8 @@ async function main() {
   const neonUrl = kale.url();
   check("saving opens the quote's page: the amount is shown as dollars and cents however it was typed, the dates in words, the notes as typed", (await factsOf(kale)) === `Vendor: Red Valley Neon | Amount: $1,975.50 | Date received: ${fullDay(day(-1))} | Valid until: ${fullDay(day(30))} | Work date: ${fullDay(day(21))} | Status: [Received] | Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}`, await factsOf(kale));
   check("the quiet line says who added it, and the copy of the notes on the device is gone", (await historyOf(kale)) === `Added by Kale, ${today()}` && (await draftKeys(kale, "quote:")).length === 0, `${await historyOf(kale)} / ${(await draftKeys(kale)).join(", ")}`);
-  check("the vendor and the linked section are links", /^\/vendors\//.test(await kale.locator(".record-facts").getByRole("link", { name: "Red Valley Neon" }).getAttribute("href")) && /^\/sections\//.test(await kale.locator(".record-facts").getByRole("link", { name: "5.2 Signage" }).getAttribute("href")));
-  check("its page says the project now has three quotes, and offers Compare (3)", plainSpaces(await kale.locator(".record-compare").innerText()) === "There are 3 quotes for this project. Compare (3)", await kale.locator(".record-compare").innerText().catch(() => "missing"));
+  check("the vendor and the linked section are links", /^\/vendors\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "Red Valley Neon" }))) && /^\/sections\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "5.2 Signage" }))));
+  check("its page says the project now has three quotes, and offers Compare (3)", plainSpaces(await saysOf(kale.locator(".record-compare"))) === "There are 3 quotes for this project. Compare (3)", await saysOf(kale.locator(".record-compare")));
   check("an Owner has the status in a box, Edit, Remove and Add payment there", (await controlsOf(kale)) === "select:Status|button:Remove" && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await linksOf(kale.getByRole("region", { name: "Payments (0)" }))) === "Add payment" && (await kale.getByRole("region", { name: "Payments (0)" }).locator("p.muted").innerText()) === "No payments have been recorded for this quote.", await controlsOf(kale));
 
   // A second new quote, for both businesses, with as little as the form allows.
@@ -1135,7 +1140,7 @@ async function main() {
   const comparedQuotes = kale.locator("section.block");
   check("the long parts follow below, quote by quote, each under its vendor and amount", plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|")) === `${PRAIRIE} · $1,850.00|Sam Ortega, Northside Electric · $2,140.00|Red Valley Neon · $1,975.50` && (await factsOf(comparedQuotes.nth(0))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${SIGN_NOTES}` && (await factsOf(comparedQuotes.nth(1))) === "Business: Coffee Shop | Linked section: No section | Notes: Not filled in" && (await factsOf(comparedQuotes.nth(2))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}`, `${plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|"))} / ${await factsOf(comparedQuotes.nth(0))} / ${await factsOf(comparedQuotes.nth(1))} / ${await factsOf(comparedQuotes.nth(2))}`);
   const compareBox = kale.getByRole("region", { name: "Quotes side by side" });
-  check("nothing can be changed there, each quote can be opened, and on a computer the table needs no scrolling", (await controlsOf(kale)) === "" && (await comparedQuotes.nth(2).getByRole("link", { name: "Open this quote from Red Valley Neon" }).getAttribute("href")) === new URL(neonUrl).pathname && (await compareBox.evaluate((box) => box.scrollWidth <= box.clientWidth)));
+  check("nothing can be changed there, each quote can be opened, and on a computer the table needs no scrolling", (await controlsOf(kale)) === "" && (await leadsTo(comparedQuotes.nth(2).getByRole("link", { name: "Open this quote from Red Valley Neon" }))) === new URL(neonUrl).pathname && (await compareBox.evaluate((box) => box.scrollWidth <= box.clientWidth)));
   await shot(kale, "p4-desktop-18-compare", { fullPage: true });
   await kale.goto(`${BASE_URL}/quotes/compare?project=patio%20WIRING`);
   await kale.getByRole("heading", { level: 1 }).waitFor();
@@ -1157,8 +1162,8 @@ async function main() {
   check("Approved is a plain word in a box of choices: nothing on the page looks like the approval of official text", (await kale.locator(".approval, .approved, .official-box").count()) === 0 && (await optionsOf(kale.getByRole("combobox", { name: "Status" }))) === "Requested|Received|Approved|Declined" && (await kale.locator(".record-compare").count()) === 0);
   const wiringPayments = kale.getByRole("region", { name: "Payments (2)" });
   rows = await rowsOf(wiringPayments);
-  check("the page lists the payments made for the quote, the newest first, and what they add up to", rows.join(" || ") === [P_SECOND_HERE(), P_DEPOSIT_HERE()].join(" || ") && (await wiringPayments.locator(".record-sum").innerText()) === "Total paid for this quote: $2,100.00", `${rows.join(" || ")} / ${await wiringPayments.locator(".record-sum").innerText().catch(() => "missing")}`);
-  check("Add payment there carries the quote in its address", (await wiringPayments.getByRole("link", { name: "Add payment" }).getAttribute("href")) === `/payments/new?quote=${wiringUrl.split("/").pop()}`);
+  check("the page lists the payments made for the quote, the newest first, and what they add up to", rows.join(" || ") === [P_SECOND_HERE(), P_DEPOSIT_HERE()].join(" || ") && (await saysOf(wiringPayments.locator(".record-sum"))) === "Total paid for this quote: $2,100.00", `${rows.join(" || ")} / ${await saysOf(wiringPayments.locator(".record-sum"))}`);
+  check("Add payment there carries the quote in its address", (await leadsTo(wiringPayments.getByRole("link", { name: "Add payment" }))) === `/payments/new?quote=${wiringUrl.split("/").pop()}`);
   await shot(kale, "p4-desktop-19-quote", { fullPage: true });
 
   // The status, set on the quote's page: choose, and it is saved.
@@ -1216,7 +1221,7 @@ async function main() {
   await saveQuote.click();
   await kale.waitForURL(plantersUrl);
   check("saving something else leaves both as they are", (await eventually(async () => (await factsOf(kale)).startsWith("Vendor: Old Mill Pottery (removed) | Amount: $615.00 | "))) && (await factsOf(kale)).includes("| Linked section: Offices and Finishing (archived) |") && (await historyOf(kale)) === `Added by Kale, ${addedOn(25)} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
-  check("its payment, made to the removed vendor, is listed there with its sum", (await rowsOf(kale.getByRole("region", { name: "Payments (1)" }))).join(" || ") === `$340.00 to Old Mill Pottery (removed) / Paid on ${nearDay(day(-20))} · Cash · Garden Center / Sample planters` && (await kale.locator(".record-sum").innerText()) === "Total paid for this quote: $340.00", (await rowsOf(kale.getByRole("region", { name: "Payments (1)" }))).join(" || "));
+  check("its payment, made to the removed vendor, is listed there with its sum", (await rowsOf(kale.getByRole("region", { name: "Payments (1)" }))).join(" || ") === `$340.00 to Old Mill Pottery (removed) / Paid on ${nearDay(day(-20))} · Cash · Garden Center / Sample planters` && (await saysOf(kale.locator(".record-sum"))) === "Total paid for this quote: $340.00", (await rowsOf(kale.getByRole("region", { name: "Payments (1)" }))).join(" || "));
 
   // A quote that is removed while its edit form is open.
   await openList(kale, "/quotes", "Quotes");
@@ -1258,7 +1263,7 @@ async function main() {
   check("a line under them says how many payments they are over, and how a payment marked Both is counted", (await kale.locator(".totals-note").innerText()) === `Over 7 payments. ${TOTALS_NOTE}`, await kale.locator(".totals-note").innerText());
   const allLook = await kale.locator(".totals .totals-all dd").evaluate((el) => `${getComputedStyle(el).color} ${getComputedStyle(el).fontWeight}`);
   check("All stands out without colour, and the page names its home section", allLook === "rgb(0, 0, 0) 700" && (await linksOf(kale.getByRole("navigation", { name: "Manual section" }))) === "8.3 Payments Log" && (await kale.locator(".page-head .meta").innerText()) === "The newest payment date first.", allLook);
-  check("a payment to a removed vendor names it so, a payment for a removed quote too, and the quote in a row leads to the quote", (await paymentList(kale).getByRole("link", { name: "$340.00 to Old Mill Pottery (removed)" }).count()) === 1 && /^\/quotes\/[0-9a-f-]{36}$/.test(await paymentList(kale).getByRole("link", { name: "Snow removal, whole season (Mike) (removed)" }).getAttribute("href")));
+  check("a payment to a removed vendor names it so, a payment for a removed quote too, and the quote in a row leads to the quote", (await paymentList(kale).getByRole("link", { name: "$340.00 to Old Mill Pottery (removed)" }).count()) === 1 && /^\/quotes\/[0-9a-f-]{36}$/.test(await leadsTo(paymentList(kale).getByRole("link", { name: "Snow removal, whole season (Mike) (removed)" }))));
   await fold(kale, "Removed").locator("summary").click();
   rows = await rowsOf(fold(kale, "Removed").getByRole("list", { name: "Removed payments" }));
   check("a removed payment is in no total; an Owner finds it folded away at the foot", (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && rows.join(" || ") === `$75.00 to Lena Brandt, Brandt Paper Goods / Paid on ${nearDay(day(-5))} · Removed by Casey, ${addedOn(0)}` && (await fold(kale, "Removed").locator("p").first().innerText()) === REMOVED_NOTE("payments"), rows.join(" || "));
@@ -1294,7 +1299,7 @@ async function main() {
   seen = await paymentsAt(`?from=${day(-8)}&to=${day(-8)}`);
   check("or be one day", seen === `$85.50 to City permit office // Totals for ${fullDay(day(-8))}: Garden Center $0.00 | Coffee Shop $0.00 | Both $85.50 | All $85.50 // Over 1 payment`, seen);
   seen = await paymentsAt(`?from=${day(-3)}&to=${day(-14)}`);
-  check("dates that run backwards are said to, in a plain sentence: nothing is listed and every total is zero", seen === `no list // Totals from ${fullDay(day(-3))} to ${fullDay(day(-14))}: Garden Center $0.00 | Coffee Shop $0.00 | Both $0.00 | All $0.00 // No payments in these dates` && (await kale.locator(".payment-range-notice").innerText()) === RANGE_RUNS_BACKWARDS && (await mainOf(kale).getByText("No payments match these filters.", { exact: true }).isVisible()), `${seen} / ${await kale.locator(".payment-range-notice").innerText().catch(() => "no notice")}`);
+  check("dates that run backwards are said to, in a plain sentence: nothing is listed and every total is zero", seen === `no list // Totals from ${fullDay(day(-3))} to ${fullDay(day(-14))}: Garden Center $0.00 | Coffee Shop $0.00 | Both $0.00 | All $0.00 // No payments in these dates` && (await saysOf(kale.locator(".payment-range-notice"))) === RANGE_RUNS_BACKWARDS && (await mainOf(kale).getByText("No payments match these filters.", { exact: true }).isVisible()), `${seen} / ${await saysOf(kale.locator(".payment-range-notice"))}`);
   seen = await paymentsAt("?from=soon&to=2026-13-45&business=both%27--");
   check("filter values that are no dates and no business are ignored", seen.startsWith("$150.00 to Mike|") && seen.endsWith("// Totals for all dates: Garden Center $4,690.00 | Coffee Shop $612.40 | Both $235.50 | All $5,537.90 // Over 7 payments") && (await paymentFilters.locator("summary").innerText()) === "Filters" && (await kale.locator(".payment-range-notice").count()) === 0, seen);
 
@@ -1304,12 +1309,13 @@ async function main() {
   check("a restored payment is back in the list at its date, and in the totals", (await eventually(async () => (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $687.40 | Both $235.50 | All $5,612.90")) && (await namesOf(paymentList(kale))).includes("$900.00 to Sam Ortega, Northside Electric|$75.00 to Lena Brandt, Brandt Paper Goods|$612.40 to Red River Roasters") && (await fold(kale, "Removed").count()) === 0 && (await kale.locator(".totals-note").innerText()).startsWith("Over 8 payments. "), `${await totalsOf(kale)} / ${await namesOf(paymentList(kale))}`);
   await paymentList(kale).getByRole("link", { name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).click();
   await kale.getByRole("heading", { level: 1, name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
-  check("a payment's page shows every field; who was paid is a link to the vendor", (await factsOf(kale)) === `Paid on: ${fullDay(day(-5))} | Paid to: Lena Brandt, Brandt Paper Goods | Amount: $75.00 | Payment method: Card | Purpose: Sample cups | Business: Coffee Shop | Quote: No quote` && /^\/vendors\//.test(await kale.locator(".record-facts").getByRole("link", { name: "Lena Brandt, Brandt Paper Goods" }).getAttribute("href")) && (await controlsOf(kale)) === "button:Remove", `${await factsOf(kale)} / ${await controlsOf(kale)}`);
+  check("a payment's page shows every field; who was paid is a link to the vendor", (await factsOf(kale)) === `Paid on: ${fullDay(day(-5))} | Paid to: Lena Brandt, Brandt Paper Goods | Amount: $75.00 | Payment method: Card | Purpose: Sample cups | Business: Coffee Shop | Quote: No quote` && /^\/vendors\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "Lena Brandt, Brandt Paper Goods" }))) && (await controlsOf(kale)) === "button:Remove", `${await factsOf(kale)} / ${await controlsOf(kale)}`);
   await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
   check("removing a payment asks first, in place, and says it will no longer be counted", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_PAYMENT && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove payment|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
   await kale.getByRole("button", { name: "Remove payment" }).click();
   await removedNotice(kale).waitFor();
   check("a removed payment's page says who removed it and that it is not counted, with Restore only", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This payment is hidden from the list and is not counted in any total. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  const sampleCupsUrl = kale.url();
   await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Payments" }).click();
   await kale.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
   check("and the totals are as before", (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $612.40 | Both $235.50 | All $5,537.90" && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)", await totalsOf(kale));
@@ -1351,7 +1357,7 @@ async function main() {
   await shot(kale, "p4-desktop-24-payment", { fullPage: true });
   await kale.locator(".record-facts").getByRole("link", { name: "Patio wiring (Sam Ortega, Northside Electric)" }).click();
   await kale.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
-  check("the quote it names leads to the quote, whose page now lists three payments and their sum", kale.url() === wiringUrl && (await namesOf(kale.getByRole("region", { name: "Payments (3)" }))) === "$2,100.50 to Sam Ortega, Northside Electric|$900.00 to Sam Ortega, Northside Electric|$1,200.00 to Sam Ortega, Northside Electric" && (await kale.locator(".record-sum").innerText()) === "Total paid for this quote: $4,200.50", `${await namesOf(kale.getByRole("region", { name: /^Payments/ }))} / ${await kale.locator(".record-sum").innerText().catch(() => "missing")}`);
+  check("the quote it names leads to the quote, whose page now lists three payments and their sum", kale.url() === wiringUrl && (await namesOf(kale.getByRole("region", { name: "Payments (3)" }))) === "$2,100.50 to Sam Ortega, Northside Electric|$900.00 to Sam Ortega, Northside Electric|$1,200.00 to Sam Ortega, Northside Electric" && (await saysOf(kale.locator(".record-sum"))) === "Total paid for this quote: $4,200.50", `${await namesOf(kale.getByRole("region", { name: /^Payments/ }))} / ${await saysOf(kale.locator(".record-sum"))}`);
 
   // To someone who is not kept as a vendor.
   await openList(kale, "/payments", "Payments");
@@ -1449,6 +1455,11 @@ async function main() {
   await kale.waitForURL(new RegExp(`/payments/${ID}$`));
   await kale.getByRole("heading", { level: 1, name: "$100.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
   check("what the box shows is what is sent: pressing again saves the payment with no quote", (await factsOf(kale)).endsWith("| Payment method: Cash | Purpose: Not filled in | Business: Coffee Shop | Quote: No quote"), await factsOf(kale));
+  // (That quote is removed now. Its Add payment is gone; its address still works.)
+  await kale.goto(`${BASE_URL}/payments/new?quote=${cupsQuoteUrl.split("/").pop()}`);
+  await eventually(() => addPayment.isEnabled());
+  const startsFrom = JSON.parse(await heldByPaymentForm(newPayment));
+  check("a removed quote in the address starts nothing: the form opens as from the list", startsFrom.paidTo === "Choose who was paid" && startsFrom.business === "nothing chosen" && startsFrom.quote === "No quote" && (await linksOf(kale.getByRole("navigation", { name: "Back" }))) === "Payments", JSON.stringify(startsFrom));
 
   // A vendor and a quote that were removed since stay a payment's choices.
   await openList(kale, "/payments", "Payments");
@@ -1502,13 +1513,13 @@ async function main() {
   await karen.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
   rows = await rowsOf(quoteList(karen));
   check("she reads the whole list, amounts and statuses included", rows.join(" || ") === ["Parking lot striping / Valley Line Painting · $3,600.00 · Requested · Both", `${NEON_PROJECT} / Red Valley Neon · $1,975.50 · Received · Coffee Shop / Valid until ${nearDay(day(30))}`, Q_BASKETS, `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Declined · Coffee Shop / Valid until ${nearDay(day(-1))}`, `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Approved · Coffee Shop / Valid until ${nearDay(day(9))}`, Q_WIRING(), "Clay planters for the entrance / Old Mill Pottery (removed) · $615.00 · Received · Garden Center"].join(" || "), rows.join(" || "));
-  check("the only controls on her list are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|select:status|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0 && (await karen.getByText("Snow removal").count()) === 0, await controlsOf(karen));
+  check("the only controls on her list of quotes are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|select:status|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0 && (await karen.getByText("Snow removal").count()) === 0, await controlsOf(karen));
   await quoteList(karen).getByRole("link", { name: "Compare (3)", exact: true }).first().click();
   await karen.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
   check("she can compare the quotes for a project", (await compareOf(karen)).startsWith(`Vendor: ${PRAIRIE} | Sam Ortega, Northside Electric | Red Valley Neon || Amount: $1,800.00 | $2,140.00 | $1,975.50 || `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await compareOf(karen));
   await karen.goto(wiringUrl);
   await karen.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
-  check("a quote's page shows her every field, the status as a word, the payments and their sum, and no control at all", (await factsOf(karen)).includes("| Amount: $4,200.50 |") && (await factsOf(karen)).includes("| Status: Approved |") && (await namesOf(karen.getByRole("region", { name: "Payments (3)" }))).startsWith("$2,100.50 to ") && (await karen.locator(".record-sum").innerText()) === "Total paid for this quote: $4,200.50" && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await karen.getByRole("link", { name: "Add payment" }).count()) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
+  check("a quote's page shows her every field, the status as a word, the payments and their sum, and no control at all", (await factsOf(karen)).includes("| Amount: $4,200.50 |") && (await factsOf(karen)).includes("| Status: Approved |") && (await namesOf(karen.getByRole("region", { name: "Payments (3)" }))).startsWith("$2,100.50 to ") && (await saysOf(karen.locator(".record-sum"))) === "Total paid for this quote: $4,200.50" && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await karen.getByRole("link", { name: "Add payment" }).count()) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
   landed = await landsOn(`${wiringUrl}/edit`);
   check("the address of a quote's edit form sends her back to its page", landed === `${new URL(wiringUrl).pathname} Patio wiring (0 forms)`, landed);
   landed = await landsOn(`${BASE_URL}/quotes/new`);
@@ -1523,11 +1534,14 @@ async function main() {
   await karenPayments.getByRole("link", { name: "Open the full list" }).click();
   await karen.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
   check("she reads every payment and the four totals", (await totalsOf(karen)) === "Totals for all dates: Garden Center $6,790.50 | Coffee Shop $712.40 | Both $289.50 | All $7,792.40" && (await rowsOf(paymentList(karen))).length === 10 && (await namesOf(paymentList(karen))).startsWith("$100.00 to Lena Brandt, Brandt Paper Goods|$2,100.50 to Sam Ortega, Northside Electric|$54.00 to State licensing office|$150.00 to Mike|"), `${await totalsOf(karen)} / ${await namesOf(paymentList(karen))}`);
-  check("the only controls on her list are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|input:from|input:to|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0, await controlsOf(karen));
+  check("the only controls on her list of payments are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|input:from|input:to|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0, await controlsOf(karen));
   await shot(karen, "p4-desktop-27-advisor-payments", { fullPage: true });
   await paymentList(karen).getByRole("link", { name: "$54.00 to State licensing office" }).click();
   await karen.getByRole("heading", { level: 1, name: "$54.00 to State licensing office" }).waitFor();
   check("a payment's page shows her every field and the history, with no control at all", (await factsOf(karen)) === `Paid on: ${fullDay(day(-1))} | Paid to: State licensing office | Amount: $54.00 | Payment method: Other | Purpose: License renewal | Business: Both | Quote: No quote` && (await historyOf(karen)).startsWith(`Added by Kale, ${today()} · Last changed by `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await historyOf(karen)} / ${await controlsOf(karen)}`);
+  await karen.goto(sampleCupsUrl);
+  await karen.getByRole("heading", { level: 1, name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
+  check("a removed payment can be read by her at its address, without Restore", (await removedNotice(karen).locator("p").innerText()).startsWith("Removed by Kale, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
   landed = await landsOn(`${officeUrl}/edit`);
   check("the address of a payment's edit form sends her back to its page", landed === `${new URL(officeUrl).pathname} $54.00 to State licensing office (0 forms)`, landed);
   landed = await landsOn(`${BASE_URL}/payments/new?quote=${wiringUrl.split("/").pop()}`);
@@ -1843,7 +1857,7 @@ async function main() {
   await mobileAddQuote.tap();
   await mobile.waitForURL(new RegExp(`/quotes/${ID}$`));
   await mobile.getByRole("heading", { level: 1, name: "lighted sign for the coffee window", exact: true }).waitFor();
-  check("on a phone the quote is saved, and its page says the project now has four", (await factsOf(mobile)).startsWith(`Vendor: ${JO} | Amount: $2,300.00 | `) && plainSpaces(await mobile.locator(".record-compare").innerText()) === "There are 4 quotes for this project. Compare (4)" && (await historyOf(mobile)) === `Added by Casey, ${today()}`, `${await factsOf(mobile)} / ${await mobile.locator(".record-compare").innerText().catch(() => "missing")}`);
+  check("on a phone the quote is saved, and its page says the project now has four", (await factsOf(mobile)).startsWith(`Vendor: ${JO} | Amount: $2,300.00 | `) && plainSpaces(await saysOf(mobile.locator(".record-compare"))) === "There are 4 quotes for this project. Compare (4)" && (await historyOf(mobile)) === `Added by Casey, ${today()}`, `${await factsOf(mobile)} / ${await saysOf(mobile.locator(".record-compare"))}`);
   await fits("A quote's page with the line about its project");
   check("on a phone Compare on a quote's page is full size", (await height(mobile.locator(".record-compare").getByRole("link"))) >= 44);
   await mobile.locator(".record-compare").getByRole("link", { name: "Compare (4)" }).tap();
@@ -1889,7 +1903,7 @@ async function main() {
   await mobileAddPayment.tap();
   await mobile.waitForURL(new RegExp(`/payments/${ID}$`));
   await mobile.getByRole("heading", { level: 1, name: "$300.00 to Prairie Trenching" }).waitFor();
-  check("on a phone the payment and its new vendor are saved together, for the quote it was started from", (await factsOf(mobile)).endsWith("| Paid to: Prairie Trenching | Amount: $300.00 | Payment method: Cash | Purpose: Trenching to the pergola | Business: Garden Center | Quote: Patio wiring (Sam Ortega, Northside Electric)") && /^\/vendors\//.test(await mobile.locator(".record-facts").getByRole("link", { name: "Prairie Trenching" }).getAttribute("href")) && (await historyOf(mobile)) === `Added by Casey, ${today()}`, await factsOf(mobile));
+  check("on a phone the payment and its new vendor are saved together, for the quote it was started from", (await factsOf(mobile)).endsWith("| Paid to: Prairie Trenching | Amount: $300.00 | Payment method: Cash | Purpose: Trenching to the pergola | Business: Garden Center | Quote: Patio wiring (Sam Ortega, Northside Electric)") && /^\/vendors\//.test(await leadsTo(mobile.locator(".record-facts").getByRole("link", { name: "Prairie Trenching" }))) && (await historyOf(mobile)) === `Added by Casey, ${today()}`, await factsOf(mobile));
   await phoneShot("p4-phone-21-payment");
   await fits("A payment's page");
   check("on a phone Edit and Remove on a payment's page are full size", (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44);
@@ -1909,7 +1923,7 @@ async function main() {
   await mobile.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
   await phoneShot("p4-phone-23-payments");
   await fits("Payments");
-  const totalsInside = await mobile.locator("dl.totals > div").evaluateAll((rows) => rows.length === 4 && rows.every((row) => row.querySelector("dd").getBoundingClientRect().right <= document.documentElement.clientWidth && row.querySelector("dt").getBoundingClientRect().bottom <= row.querySelector("dd").getBoundingClientRect().bottom + 2));
+  const totalsInside = await mobile.locator("dl.totals > div").evaluateAll((rows) => rows.length === 4 && rows.every((row) => row.querySelector("dd").getBoundingClientRect().right <= document.documentElement.clientWidth && row.querySelector("dd").getBoundingClientRect().top < row.querySelector("dt").getBoundingClientRect().bottom));
   check("on a phone the four totals are one under the other, each with its amount on the same line", totalsInside && (await totalsOf(mobile)) === "Totals for all dates: Garden Center $7,090.50 | Coffee Shop $712.40 | Both $289.50 | All $8,092.40", await totalsOf(mobile));
   check("on a phone every payment's name, Add payment and Filters are easy to tap", (await tall(paymentList(mobile).locator(".title"))) >= 36 && (await height(mobile.getByRole("link", { name: "Add payment" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44);
   await mobile.locator("details.filters-plain summary").tap();

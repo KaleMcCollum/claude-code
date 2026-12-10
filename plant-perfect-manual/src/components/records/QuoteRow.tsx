@@ -13,9 +13,12 @@ type Props = {
   hideVendor?: boolean;
 };
 
-/** "Compare (3)": leads to the quotes for the same project, side by side. Shown when there are two or more. */
+/**
+ * "Compare (3)": leads to the quotes for the same project, side by side.
+ * Whoever draws it decides when: a row and a quote's page offer it when the
+ * project has two or more quotes (`quote.sameProject`, counted by the rules).
+ */
 export function CompareLink({ quote }: { quote: Pick<QuoteView, "project" | "sameProject"> }) {
-  if (quote.sameProject < 2) return null;
   return (
     <Link className="tap-link" href={quoteComparePath(quote.project)}>
       Compare ({quote.sameProject})

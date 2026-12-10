@@ -383,6 +383,13 @@ before.
   all; never narrowed by the list's business filter, no payment counted
   twice) and `listPaymentsOfQuote` for one quote. It comes back as text
   and goes through `BigInt(...)`. Removed rows are in no sum.
+- What the payments page says in words also comes from `payments.ts`:
+  `paymentTitle` names a payment where one line has to (`$1,200.00 to
+  Northside Electric`: its page's heading, its row in a list),
+  `readDateRange` reads the two dates of the filter from the address (only
+  a real day counts; it also says when they run backwards),
+  `dateRangeWords` puts them into the words that follow "Totals", and
+  `RANGE_RUNS_BACKWARDS` is the sentence for dates that run backwards.
 - Activity lines are plain sentences (`Added the vendor "Prairie Sign
   Works"`, `Set the order "Spring annuals" to Submitted`); `data` carries
   what changed from what to what. One-line names may appear in them; long
@@ -401,8 +408,10 @@ onto them.
   sentence under a list that stopped at its limit, `RecordsFold` for a part
   that is folded away ("Confirmed (3)") and `RemovedFold` for "Removed
   (n)", which a page draws for Owners only. Each kind has its row
-  (`VendorRow`, `OrderRow`), used by its list, by the home section's block
-  and by the pages of what points at it. Facts on one line are joined with
+  (`VendorRow`, `OrderRow`, `QuoteRow`, `PaymentRow`), used by its list, by
+  the home section's block and by the pages of what points at it (a
+  vendor's page lists its quotes, order deadlines and payments; a quote's
+  page its payments and their sum). Facts on one line are joined with
   `DOT` from `words.ts` (a dot tied to the word before it, so that a line
   on a phone never starts with the dot).
 - A record's page: `Facts` and `Fact` (every field is shown; an empty one
@@ -414,12 +423,18 @@ onto them.
 - A form: `RecordForm` is the frame (the refusal right above the one
   button, Cancel as a link, Return in a one-line box puts the keyboard
   away instead of sending) and `useRecordForm` does the sending and holds
-  the notes box. The boxes are `TextBox`, `DateBox`, `MoneyBox`, `Choices`
-  (`Field.tsx`), `BusinessChoice`, `SectionSelect`, `VendorPicker` and
-  `NotesBox` (the small editor without buttons of its own; its
-  "Formatting" button is drawn by `RichTextEditor` when it is `compact`
-  and inside a form). Label every box with the words in
-  `src/lib/record-fields.ts`: refusals name fields by them.
+  the notes box. The boxes are `TextBox` (with `suggestions`, the
+  browser's own list of values already in use: a quote's project names),
+  `DateBox`, `MoneyBox`, `SelectBox` (one choice from a longer list: the
+  way a payment was made, the quote it pays), `Choices` (`Field.tsx`),
+  `BusinessChoice` (`required` for a quote and a payment: no "None", and
+  nothing chosen until the person chooses), `SectionSelect`,
+  `VendorPicker` (with `typed` on the payment form, where "Paid to" also
+  offers "Someone else (type the name)") and `NotesBox` (the small editor
+  without buttons of its own; its "Formatting" button is drawn by
+  `RichTextEditor` when it is `compact` and inside a form). Label every
+  box with the words in `src/lib/record-fields.ts`: refusals name fields
+  by them.
 - What a box of choices shows is what is sent: `offered` (and
   `pickedVendor` for the vendor box) turn a choice that is no longer in
   the list into "nothing chosen", for the box and for what the form sends.
@@ -430,12 +445,27 @@ onto them.
   a refused press the page is drawn again around the form as it stands.
 - The status of a record is changed with `StatusSelect`, in a list row or
   on the record's page: choosing saves (two taps on a phone). Someone who
-  cannot change it is shown the word instead, by the page.
+  cannot change it is shown the word instead, by the page. An order
+  deadline's status can be changed in its list row; a quote's only on the
+  quote's own page (in every list it is a word: "Approved" is too easy to
+  set by a slip, and it is never drawn like the approval of official text).
+- Quotes for one project: a row and the quote's page offer `CompareLink`
+  ("Compare (n)") when `quote.sameProject` is 2 or more; it leads to
+  `/quotes/compare`, which asks `compareQuotes` with whatever the address
+  holds. That page is one table: a column per quote and, for each short
+  fact, the fact's name on a line of its own above the row of values (no
+  column of names, so three quotes fit at 360 pixels). From four quotes on
+  each column keeps a fixed width and the table scrolls inside its own
+  box (`.compare-box`), never the page; the long parts follow below, quote
+  by quote.
+- The payments page shows `paymentTotals` for the dates of the filter
+  (handed the dates only, never the business) above the list, and says so
+  in words that come from `payments.ts`. "Add payment" on a quote's page
+  opens `/payments/new?quote=<id>`: the form then starts with that quote,
+  its vendor (unless removed) and its business; "Paid on" starts at today.
 - A home section's page draws `HomeBlock` from what `loadHomeBlock` hands
-  back; a later slice adds its kind's rows there and its add link's words
-  to `words.ts`. (The rules already hand over the quotes and the payments.
-  Until their rows and pages are built, the first line of `HomeBlock`
-  draws nothing for those two; whoever builds them takes that line away.)
+  back; a later slice adds its kind's rows there (`rowsOf` in
+  `HomeBlock.tsx`) and its add link's words to `words.ts`.
 - Pages decide who sees what with `can(user, "manage_records")` and
   `canEditRecord`, and send anyone else away from a form's address
   (`redirect`). They never work out a rule or write a refusal.
@@ -448,9 +478,19 @@ to the last part ("Lists with nothing in them"). Every new control that
 only an Owner may have goes into `OWNER_CONTROLS` there, and the Advisor's
 pages are also checked whole with `controlsOf`, so a control nobody thought
 of cannot slip through. `rowsOf`, `factsOf` and `historyOf` read a list or
-a record's page as one line of text. One thing to know: what sits in a
-fold that is closed has no `innerText`; read it with `textContent` (as
-`namesOf` does) or open the fold first.
+a record's page as one line of text (`factsOf` also takes a part of a
+page); `totalsOf` reads the four totals of the payments page and
+`compareOf` the side-by-side table of a project's quotes;
+`heldByQuoteForm` and `heldByPaymentForm` read everything a form holds.
+One thing to know: what sits in a fold that is closed has no `innerText`;
+read it with `textContent` (as `namesOf` does) or open the fold first.
+Another: the parts build on one another. A part that adds a vendor, a
+quote or a payment changes what later parts count ("Removed (14)" at the
+end, the first five rows of a home section's block), so give a new vendor
+a name that sorts after "Northside Electric", and bring the counts of the
+last part in line. The slice 1 parts were left as they were when slice 2
+added its seed data: quotes and payments in the seed hang on the vendors
+that were already there.
 
 ## The proposal form never loses what was typed
 

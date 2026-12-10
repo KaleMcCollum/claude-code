@@ -14,6 +14,9 @@ export const metadata: Metadata = { title: "Compare quotes" };
 
 type Params = { [key: string]: string | string[] | undefined };
 
+/** How wide a quote's column is, in pixels, where there are more quotes than fit side by side. */
+const COLUMN_WIDTH = 116;
+
 /** A day, or the muted words for a date that was left empty. */
 function day(value: string | null) {
   return value ? formatDateKey(value) : <span className="muted">Not filled in</span>;
@@ -82,7 +85,9 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
             // With more quotes than fit, the box scrolls sideways: it must be reachable from the keyboard.
             tabIndex={count > 3 ? 0 : undefined}
           >
-            <table className="compare" style={{ minWidth: `${count * 104}px` }}>
+            {/* Up to three quotes share the width there is. From four on, each column keeps
+                room for a date on one line, and the box scrolls where they no longer fit. */}
+            <table className="compare" style={count > 3 ? { minWidth: `${count * COLUMN_WIDTH}px` } : undefined}>
               <tbody>
                 {ROWS.map((row) => (
                   // (The name row and its values row belong together.)
