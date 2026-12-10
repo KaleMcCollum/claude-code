@@ -718,6 +718,15 @@ second slice (quotes, payments) have `.data/probes/p4-2/`, built the same
 way: `run.py` runs every entry of `probes.py` four at a time, `run.py Q`
 only those whose label starts so, and it says BROKEN where a change left
 no test passing at all (a slip in the probe, not a rule that is watched).
+Its screens were tried like those of the first slice, from
+`.data/probes/p4-2s/`: `run.py A` and `run.py B` each apply a group of
+changes that cannot hide one another (every change has a check of its
+own that has to fail), and `run.py S1` to `S5` one change each that makes
+a press never go through, so that the test stops on the spot (a form
+that keeps its own copy of `seen`, a form that sends what its box no
+longer shows). A check that reads a part of a page which a change might
+take away uses `saysOf` or `leadsTo` in `e2e/phase4.cjs`: it then fails
+with "missing" instead of stopping the whole test after half a minute.
 These folders are lost whenever the build machine is replaced; the method
 is what matters. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
