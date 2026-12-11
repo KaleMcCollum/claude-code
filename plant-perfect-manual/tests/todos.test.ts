@@ -402,9 +402,21 @@ describe("the list of to-dos", () => {
     const low = await addTodo(kale, form({ title: "Same day, low", dueDate: "2026-12-04", priority: "low", now: at(20) }));
     const high = await addTodo(kale, form({ title: "Same day, high", dueDate: "2026-12-04", priority: "high", now: at(21) }));
     const normal = await addTodo(kale, form({ title: "Same day, normal", dueDate: "2026-12-04", now: at(22) }));
+    // (Several more of Normal priority, so that "in the order they were added" cannot come out right by chance.)
+    const more = [];
+    for (const n of [1, 2, 3, 4]) more.push(await addTodo(kale, form({ title: `Same day, normal, later ${n}`, dueDate: "2026-12-04", now: at(22 + n) })));
     const list = await shown();
-    expect(list.slice(list.indexOf("Same day, high"), list.indexOf("Same day, high") + 4)).toEqual(["Same day, high", "Order the open sign", "Same day, normal", "Same day, low"]);
-    for (const { id } of [low, high, normal]) await removeTodo(kale, id);
+    expect(list.slice(list.indexOf("Same day, high"), list.indexOf("Same day, high") + 8)).toEqual([
+      "Same day, high",
+      "Order the open sign",
+      "Same day, normal",
+      "Same day, normal, later 1",
+      "Same day, normal, later 2",
+      "Same day, normal, later 3",
+      "Same day, normal, later 4",
+      "Same day, low",
+    ]);
+    for (const { id } of [low, high, normal, ...more]) await removeTodo(kale, id);
   });
 
   it("can show one status, or all of them", async () => {

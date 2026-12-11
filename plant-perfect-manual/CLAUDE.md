@@ -820,7 +820,7 @@ longer shows). A check that reads a part of a page which a change might
 take away uses `saysOf` or `leadsTo` in `e2e/phase4.cjs`: it then fails
 with "missing" instead of stopping the whole test after half a minute.
 The rules of the third slice (to-dos, milestones, the timeline, Today,
-search) have `.data/probes/p4-3/`, the same runner with 544 entries
+search) have `.data/probes/p4-3/`, the same runner with 550 entries
 (`run.py T` for the to-dos, `M` and `N` for milestones, `L` the timeline,
 `Y` Today, `H` section pages, `S` search, `A` the action files, `D` the
 database).
