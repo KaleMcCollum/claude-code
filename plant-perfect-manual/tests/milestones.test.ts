@@ -1,7 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem, asUser } from "@/db/client";
-import { activityLog, milestones } from "@/db/schema";
+import { activityLog, milestones, orderDeadlines, todos } from "@/db/schema";
 import {
   MILESTONE_HINTS,
   MILESTONE_LABELS,
@@ -181,7 +181,8 @@ describe("adding a milestone", () => {
     await expect(addMilestone(kale, form({ status: "finished" }))).rejects.toThrow("Choose Not started, In progress or Done.");
     await expect(addMilestone(kale, form({ assignedTo: "not-an-id" }))).rejects.toThrow(FORM_UNREADABLE);
     // The "Tied to" box sends nothing, or a kind and a record's id.
-    for (const bad of ["quote", `quote:${quote}:extra`, `note:${quote}`, "quote:not-an-id", `${quote}`, 5, { kind: "quote" }]) {
+    // (It comes from a browser: a list that holds a good value is not one.)
+    for (const bad of ["quote", `quote:${quote}:extra`, `note:${quote}`, "quote:not-an-id", `${quote}`, 5, { kind: "quote" }, [`quote:${quote}`]]) {
       await expect(addMilestone(kale, form({ tiedTo: bad }))).rejects.toThrow(FORM_UNREADABLE);
     }
     await expect(addMilestone(kale, null as unknown as MilestoneInput)).rejects.toThrow(FORM_UNREADABLE);
@@ -393,6 +394,13 @@ describe("what a milestone shows", () => {
         statusWords: null,
         state: "no_date",
       });
+      // A record that was finished and then removed no longer makes its milestone done: there is nothing to go by.
+      await asSystem((db) => db.update(todos).set({ status: "done" }).where(eq(todos.id, todo)));
+      await asSystem((db) => db.update(orderDeadlines).set({ status: "confirmed" }).where(eq(orderDeadlines.id, order)));
+      expect(await view(byTodo)).toMatchObject({ state: "no_date", statusWords: null, date: null });
+      expect(await view(byOrder)).toMatchObject({ state: "no_date", statusWords: null, date: null });
+      await asSystem((db) => db.update(todos).set({ status: "open" }).where(eq(todos.id, todo)));
+      await asSystem((db) => db.update(orderDeadlines).set({ status: "not_started" }).where(eq(orderDeadlines.id, order)));
     } finally {
       await restoreTodo(kale, todo);
       await restoreOrder(kale, order);
@@ -433,6 +441,13 @@ describe("the list of milestones", () => {
       ["Signs are up", "2027-02-01", "ahead"],
     ]);
     expect((await asUser(karen.id, (tx) => listMilestones(tx, TODAY))).map((milestone) => milestone.name)).toEqual(list.map((milestone) => milestone.name));
+    // Milestones on the same day stand in the order they were added, whatever their names.
+    const later = await addMilestone(kale, form({ name: "Aisle signs hung", targetDate: "2026-12-20", now: at(40) }));
+    const earlier = await addMilestone(kale, form({ name: "Zinnia bench built", targetDate: "2026-12-20", now: at(1.5) }));
+    const sameDay = (await asSystem((db) => listMilestones(db, TODAY))).filter((milestone) => milestone.date === "2026-12-20").map((milestone) => milestone.name);
+    expect(sameDay).toEqual(["Zinnia bench built", "Greenhouse frame", "Aisle signs hung"]);
+    await removeMilestone(kale, later.id);
+    await removeMilestone(kale, earlier.id);
   });
 
   it("what is still to come leaves out what is done or past, puts what is overdue first and what has no date last", async () => {

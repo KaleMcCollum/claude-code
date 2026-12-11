@@ -131,9 +131,6 @@ export const COMING_UP_KIND_WORDS: Record<ComingUpRow["kind"], string> = {
   milestone: "Milestone",
 };
 
-/** Where rows of different kinds stand on the same day. */
-const KIND_RANK: Record<ComingUpRow["kind"], number> = { order: 0, quote: 1, milestone: 2 };
-
 /**
  * The to-dos for Today: not Done and due today or earlier, in one group
  * per person who has something (A to Z), then the ones given to nobody.
@@ -231,8 +228,9 @@ export async function loadComingUp(q: Queryable, todayKey: string, limit: number
       milestoneWords: null,
     });
   }
-  // (A stable sort: rows of one kind on the same day stay in the order their own list gave them.)
-  rows.sort((a, b) => (a.date === b.date ? KIND_RANK[a.kind] - KIND_RANK[b.kind] : a.date < b.date ? -1 : 1));
+  // In date order. (The sort keeps rows of the same day in the order they were put in above: order
+  // deadlines, then quotes, then milestones, each kind in the order its own list gave.)
+  rows.sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
   const shown = cutList(rows, limit);
   return { days: COMING_UP_DAYS, rows: shown.rows, more: shown.more || orders.more || quotes.more };
 }

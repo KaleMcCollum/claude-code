@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem, asUser } from "@/db/client";
 import { addMilestone, removeMilestone, setMilestoneStatus, tieValue } from "@/lib/milestones";
-import { addOrder, removeOrder, setOrderStatus } from "@/lib/orders";
+import { addOrder, listOrdersDue, removeOrder, setOrderStatus } from "@/lib/orders";
 import type { Actor } from "@/lib/permissions";
-import { addQuote, removeQuote, setQuoteStatus } from "@/lib/quotes";
+import { addQuote, listQuoteFollowUps, removeQuote, setQuoteStatus } from "@/lib/quotes";
 import { SOLO_FLAG_DAYS } from "@/lib/proposals";
 import { COMING_UP_DAYS, COMING_UP_KIND_WORDS, type ComingUpRow, countdown, loadComingUp, loadToday, loadTodayTodos } from "@/lib/today";
 import { addTodo, removeTodo, setTodoStatus, tickTodo } from "@/lib/todos";
@@ -168,7 +168,8 @@ describe("Coming up on Today", () => {
 
   it("lists the quotes to follow up: Requested or Received, with a Valid until date in the next 14 days or already passed", async () => {
     await quote("Parking lot striping", "2026-11-25");
-    const awning = await quote("Awning", "2026-12-05", { status: "received" });
+    // (Its work date is another day: the row stands at "Valid until".)
+    const awning = await quote("Awning", "2026-12-05", { status: "received", workDate: "2026-12-01" });
     // Not shown: Approved, Declined, no Valid until date, a date too far off, removed.
     await quote("Fence", "2026-12-05", { status: "approved" });
     await quote("Gate", "2026-11-20", { status: "declined" });
@@ -274,6 +275,24 @@ describe("Coming up on Today", () => {
     ]);
     // Seen from another year, a date is said with its year.
     expect((await comingUp("2027-01-02")).rows[0].dateWords).toBe("Nov 18, 2026");
+  });
+
+  it("the lists behind it hand over the soonest first, so that a cut keeps what is most pressing", async () => {
+    const until = "2026-12-14";
+    const orders = await asSystem((db) => listOrdersDue(db, TODAY, until, 2));
+    expect([orders.rows.map((row) => row.what), orders.more]).toEqual([["Poinsettias", "Same day order"], true]);
+    expect((await asSystem((db) => listOrdersDue(db, TODAY, until))).rows.map((row) => [row.what, row.overdue])).toEqual([
+      ["Poinsettias", true],
+      ["Same day order", false],
+      ["Spring annuals", false],
+      ["Due on the last day", false],
+    ]);
+    const followUps = await asSystem((db) => listQuoteFollowUps(db, until, 1));
+    expect([followUps.rows.map((row) => row.project), followUps.more]).toEqual([["Parking lot striping"], true]);
+    expect((await asSystem((db) => listQuoteFollowUps(db, until))).rows.map((row) => [row.project, row.validUntil])).toEqual([
+      ["Parking lot striping", "2026-11-25"],
+      ["Awning", "2026-12-05"],
+    ]);
   });
 
   it("stops at a number of rows and says there are more; Today hands it over, to an Advisor too", async () => {
