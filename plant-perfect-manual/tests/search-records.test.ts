@@ -289,15 +289,30 @@ describe("search over operations records", () => {
   });
 
   it("a record that points at a removed one is still found, and says so", async () => {
-    const blank = { name: "", phone: "", email: "", handles: "", businessTag: "", lastContacted: "" };
-    const hilltop = await addVendor(kale, { ...blank, company: "Hilltop Clay" });
+    const blank = { phone: "", email: "", handles: "", businessTag: "", lastContacted: "" };
+    const hilltop = await addVendor(kale, { ...blank, name: "Dana Whitfield", company: "Hilltop Clay" });
     const pots = await addQuote(kale, { project: "Clay pot shelving", vendorId: hilltop.id, amount: "", receivedOn: "", validUntil: "", workDate: "", businessTag: "garden_center", sectionId: "" });
-    expect(found(await run("hilltop"))).toEqual({ ...NOTHING, vendors: ["Hilltop Clay"], quotes: ["Clay pot shelving"] });
+    const saucers = await addOrder(kale, { vendorId: hilltop.id, what: "Terracotta saucers", dueDate: "2026-12-12", businessTag: "" });
+    const samples = await addPayment(kale, { paidOn: "2026-11-27", vendorId: hilltop.id, amount: "40", method: "cash", purpose: "Samples", businessTag: "garden_center", quoteId: "" });
+    // By the vendor's company, and by the name of the person there.
+    for (const words of ["hilltop", "whitfield"]) {
+      expect(found(await run(words)), words).toEqual({
+        ...NOTHING,
+        vendors: ["Dana Whitfield, Hilltop Clay"],
+        quotes: ["Clay pot shelving"],
+        orders: ["Terracotta saucers"],
+        payments: ["$40.00 to Dana Whitfield, Hilltop Clay"],
+      });
+    }
     await removeVendor(kale, hilltop.id);
-    const results = await run("hilltop");
+    const results = await run("whitfield");
     expect(found(results).vendors).toEqual([]);
-    expect(results.quotes.map((hit) => [hit.project, hit.vendor])).toEqual([["Clay pot shelving", "Hilltop Clay (removed)"]]);
+    expect(results.quotes.map((hit) => [hit.project, hit.vendor])).toEqual([["Clay pot shelving", "Dana Whitfield, Hilltop Clay (removed)"]]);
+    expect(results.orders.map((hit) => [hit.what, hit.vendor])).toEqual([["Terracotta saucers", "Dana Whitfield, Hilltop Clay (removed)"]]);
+    expect(results.payments.map((hit) => hit.title)).toEqual(["$40.00 to Dana Whitfield, Hilltop Clay (removed)"]);
     await removeQuote(kale, pots.id);
+    await removeOrder(kale, saucers.id);
+    await removePayment(kale, samples.id);
     expect(found(await run("hilltop"))).toEqual(NOTHING);
   });
 

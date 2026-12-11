@@ -224,9 +224,10 @@ How the rules layer uses this (`src/lib/proposals.ts`, `src/lib/official.ts`):
 ## What the database guarantees for records (Phase 4)
 
 Operations records are the lists of Phase 4: vendors and order deadlines
-(`drizzle/0012` and `0013`), quotes and payments (`0014` and `0015`);
-to-dos, milestones and documents follow, each slice with its own pair of
-steps. These hold whatever the app code does, for the app's limited role:
+(`drizzle/0012` and `0013`), quotes and payments (`0014` and `0015`),
+to-dos and the milestones of the opening timeline (`0016` and `0017`);
+documents follow, with their own pair of steps. These hold whatever the
+app code does, for the app's limited role:
 
 - Anyone who can read may read a record. Adding and changing need the
   permission `manage_records` (Owners). Nothing can be deleted.
@@ -266,6 +267,23 @@ steps. These hold whatever the app code does, for the app's limited role:
   two (`payments_vendor_or_typed_name`; the typed name and the purpose are
   one-line names). It always has the day it was paid, a way of paying and
   a business. The quote it names, if any, is a real one.
+- A to-do says what has to be done (one line). The person it is given to
+  is a real person, its linked section a real section, the note it was
+  made from a real note. That note, and whether the AI made it (`by_ai`,
+  always false until Phase 5), are set when it is added and are not among
+  the columns the app may change. Its status is one of the three, stamped
+  as for an order deadline; a new one is Open, of Normal priority.
+- A milestone has a name (one line) and is tied to at most one record: a
+  to-do, an order deadline or a quote, each a real one
+  (`milestones_at_most_one_tie`). While it is tied it stores no date and
+  no status of its own, and nobody who set one
+  (`milestones_tied_has_no_date_or_status`); while it is not tied it has
+  both (`milestones_not_tied_has_date_and_status`). Both checks bind
+  everyone, full access included. For the app's role a second small
+  trigger, `milestones_who_and_when_while_tied`, clears the status stamp
+  again while the milestone is tied (its name sorts after
+  `milestones_who_and_when` on purpose: that one stamps, this one clears).
+  So tying clears the stamp, and untying stamps whoever untied it.
 - Which list a section is the home of (`sections.records_home`, at most
   one section per list) is out of the app's reach: a section the app adds
   is nobody's home, and the mark never changes (`sections_who_and_when`).
@@ -283,9 +301,10 @@ policies, a column list for UPDATE (never the whole table, never `id`,
 that check a time that was sent sort before the one that stamps). Then the
 two real-time triggers go into the pinned list in
 `tests/db-security-times.test.ts`, the table gets its cases in
-`tests/db-security-records.test.ts`, and the slice gets a case in
-`tests/carryover.test.ts` that starts from the last step of the slice
-before.
+`tests/db-security-records.test.ts` (to-dos and milestones have a file of
+their own, `tests/db-security-todos-milestones.test.ts`), and the slice
+gets a case in `tests/carryover.test.ts` that starts from the last step
+of the slice before.
 
 ## How the rules for records are built (Phase 4)
 
@@ -298,7 +317,9 @@ before.
   the same on every database (`aToZ`), a business that is required
   (`requireBusinessTag`: quotes and payments), the manual section a
   record is linked to (`parseSectionPick`, `sectionForRecord`,
-  `linkedSection`: quotes now, to-dos next) and the home
+  `linkedSection`: quotes and to-dos), the person a record is given to
+  (`parseAssigneePick`, `assigneeForRecord`, `Assignee`: to-dos and
+  milestones) and the home
   sections (`loadRecordsHomes`, `homeSection`). Do not copy any of it into
   a kind's own file. `src/lib/record-fields.ts` holds the lengths, the
   lists' names and addresses and each kind's field labels and status
@@ -307,7 +328,7 @@ before.
   into the browser's code). A refusal names a field by its label there, so
   a form labels its boxes with the same words.
 - Each kind has one file (`vendors.ts`, `orders.ts`, `quotes.ts`,
-  `payments.ts`): a view type with
+  `payments.ts`, `todos.ts`, `milestones.ts`): a view type with
   real dates; `add…`, `edit…`, `remove…`, `restore…`, the status setter
   where there is a status; list readers that take `q` and stop at
   `LIST_SHOWN` (`{ rows, more }`); `listRemoved…`; `load…` for the record's
@@ -316,8 +337,13 @@ before.
   too, and a section that is no longer in use reads "Signage (archived)"
   (a reader that names sections loads the tree itself). Screens never work
   that out. What a home section's page shows of its list comes from
-  `loadHomeBlock` (`src/lib/home-blocks.ts`); each slice adds its lists
-  there (vendors, order deadlines, quotes and payments so far).
+  `loadHomeBlock` (`src/lib/home-blocks.ts`): all five lists have their
+  block (the timeline's shows the milestones still to come). What any
+  section's page shows under "Linked records" comes from
+  `loadLinkedRecords` in the same file: the to-dos linked to that very
+  section that are not done, and its quotes; null when nothing is linked,
+  and the page then draws no such block at all. (Documents join in their
+  slice.)
 - Every change: `assertCan(actor, "manage_records")`, read and check the
   whole form before any transaction, one `asUser`, a quiet return when
   nothing would change, the write with `.returning()` and `requireChanged`
@@ -334,12 +360,14 @@ before.
   a list has no such check: the last press wins.
 - The forms never lose what was typed. No sentence an add or edit form can
   be answered with says "reload" (`tests/record-forms.test.ts` walks every
-  refusal; a new one gets a case there). A refused press has the form's
+  refusal of the first four kinds, `tests/todo-milestone-forms.test.ts`
+  those of to-dos and milestones; a new one gets a case there). A refused press has the form's
   page drawn again in place: every add and edit action hands `runAction`
   an `afterRefusal` made by `redrawFormPage(stillShown)` in
   `src/lib/actions.ts`, where `stillShown` asks what the page asks
   (`canEditRecord` for an edit page). Where the page would no longer show
-  the form (the record was removed meanwhile), it is left as it is.
+  the form (the record was removed meanwhile; for the form that makes a
+  to-do from a note, the note was), it is left as it is.
   Buttons on a list or on a record's own page hold nothing typed and may
   say "Reload the page".
 - A pick that has not changed is always kept. A record whose vendor has
@@ -348,10 +376,13 @@ before.
   is on offer only when it differs from what is stored: `vendorForRecord`
   for a vendor, `sectionForRecord` for a linked section (it has to be
   among the sections in use), `quoteForPayment` for the quote a payment
-  names. The same will hold for "Assigned to", for which `listAssignable`
-  in `src/lib/users.ts` is the list on offer. A refusal about a box names
+  names, `assigneeForRecord` for "Assigned to" (`listAssignable` in
+  `src/lib/users.ts` is the list on offer; someone removed or made an
+  Advisor since keeps what was given to them) and `tieForMilestone` for
+  the record a milestone is tied to. A refusal about a box names
   the first line of that box, so the words of that line live with the
-  labels (`NO_SECTION_CHOICE`, `NO_QUOTE_CHOICE`).
+  labels (`NO_SECTION_CHOICE`, `NO_QUOTE_CHOICE`, `UNASSIGNED_CHOICE`,
+  `NOT_TIED_CHOICE`).
 - A payment's "Paid to" box sends one value: a vendor's id, `NEW_VENDOR`,
   or `PAID_TO_TYPED` together with the name typed in "Who was paid".
   Exactly one of the vendor and the typed name is stored.
@@ -394,6 +425,64 @@ before.
   Works"`, `Set the order "Spring annuals" to Submitted`); `data` carries
   what changed from what to what. One-line names may appear in them; long
   text never does (`notes: { changed: true }`).
+- To-dos (`todos.ts`). The quick-add line of the To-do page sends a title
+  and, if the person likes, a due date (`addTodo` with nothing else: Open,
+  Normal priority, Unassigned); the full form sends every box. The three
+  orderings of the list (due date, person, section) and its filter are
+  `listTodos(q, today, { order, show })`, read from the address with
+  `isTodoOrder` and `isTodoShow`; the ordering is done in TypeScript
+  (`byDueDate`: no date last, then High, Normal, Low, then as added), so
+  it is the same on both databases. The checkbox is `tickTodo` (a tick is
+  Done, an untick Open), the status on the to-do's own page
+  `setTodoStatus`. Both hold the row (`requireTodo(..., { lock: true })`),
+  so two people ticking the same box in the same moment is one change,
+  recorded once; neither has the two-people check of the edit form (the
+  last press wins). A to-do made from a Daily Log note keeps the note
+  (`sourceNoteId`, never changed afterwards): `todoStartFromNote` gives
+  the form its starting values (the note's business, and its section when
+  it is filed under exactly one section in use), `todosForNotes` gives the
+  lines under a note wherever the note shows (the way `proposalsForNotes`
+  does), `todoFromNotePath` is the address of that form.
+- Milestones (`milestones.ts`). A milestone that is tied to a to-do, an
+  order deadline or a quote stores no date and no status: every reader
+  works them out from the tied record (`toView`), so changing a quote's
+  work date moves its milestone with no second write. A view carries the
+  date and the status words it shows, the sentence that says where they
+  come from (`tieWords`), and how it is drawn (`state`: `done`, `past`
+  for a quote's milestone whose date has passed, `overdue`, `ahead`,
+  `no_date`). A quote's milestone is never done by itself and never
+  overdue. When the tied record is removed the milestone keeps the tie,
+  says so, and has no date. The "Tied to" box sends one value,
+  `tieValue(kind, id)` ("quote:<id>") or empty; while it names a record
+  the date and status boxes are not read. `setMilestoneStatus` refuses a
+  tied milestone in a sentence, and holds the row (a save that ties it in
+  the same moment would otherwise leave a status on a tied milestone,
+  which the database refuses with an error nobody should read).
+- The timeline page is `loadTimeline(q, today, openingDate)`: `weeks` for
+  "By week" (Monday to Sunday, `mondayOf` in `time.ts`; opening day stands
+  in its week), `line` for "Timeline" (from the earliest overdue
+  milestone, or today, to the last milestone or opening day; "Today" and
+  "Opening day" are entries of their own), `noDate` for the end of both,
+  `nextId` for the one milestone in teal. Opening day is never a stored
+  milestone. The sentence that counts down to it is `countdown(days)` in
+  `today.ts`, the same on Today and on the timeline page.
+- Today (`today.ts`): `loadTodayTodos` (not done, due today or earlier, one
+  group per person A to Z, then "Unassigned") and `loadComingUp` (the
+  next `COMING_UP_DAYS` days plus what is overdue: order deadlines that
+  are Not started, quotes that are Requested or Received with a "Valid
+  until" date, milestones that are not done; one list in date order; a
+  milestone tied to an order deadline that is in the list goes onto that
+  order's row as `milestoneWords`). `loadToday` hands both over.
+- Search (`search.ts`) has a group per kind of record; the table at the
+  top of that file says what is searched and what each filter looks at.
+  A kind that lacks what a filter asks about is left out while that
+  filter is on. Milestones are matched in TypeScript, because their date
+  is worked out; everything else by the database. Tests:
+  `tests/search-records.test.ts`.
+- Addresses that more than one screen needs live with the labels in
+  `record-fields.ts` (`todoPath`, `todoFromNotePath`, `notePath`,
+  `TODO_ADD_FROM_TODAY_PATH` with `quickAddDue` for what `?due=` means,
+  `milestonePath`, `milestoneOnTimelinePath`, `tiedRecordPath`).
 
 ## How the screens for records are built (Phase 4)
 
@@ -465,7 +554,10 @@ onto them.
   its vendor (unless removed) and its business; "Paid on" starts at today.
 - A home section's page draws `HomeBlock` from what `loadHomeBlock` hands
   back; a later slice adds its kind's rows there (`rowsOf` in
-  `HomeBlock.tsx`) and its add link's words to `words.ts`.
+  `HomeBlock.tsx`) and its add link's words to `words.ts`. (The rules
+  already hand over the timeline's block. Until the screens of that slice
+  draw its rows, `HomeBlock` answers nothing for it: the one line at its
+  top is theirs to take away.)
 - Pages decide who sees what with `can(user, "manage_records")` and
   `canEditRecord`, and send anyone else away from a form's address
   (`redirect`). They never work out a rule or write a refusal.
@@ -727,6 +819,11 @@ that keeps its own copy of `seen`, a form that sends what its box no
 longer shows). A check that reads a part of a page which a change might
 take away uses `saysOf` or `leadsTo` in `e2e/phase4.cjs`: it then fails
 with "missing" instead of stopping the whole test after half a minute.
+The rules of the third slice (to-dos, milestones, the timeline, Today,
+search) have `.data/probes/p4-3/`, the same runner with 544 entries
+(`run.py T` for the to-dos, `M` and `N` for milestones, `L` the timeline,
+`Y` Today, `H` section pages, `S` search, `A` the action files, `D` the
+database).
 These folders are lost whenever the build machine is replaced; the method
 is what matters. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
@@ -738,7 +835,9 @@ the check after the change itself (`requireChanged`) is never reached that
 way. Its tests put a stand-in in the database for a moment, a trigger that
 quietly skips every change to that table ("a change ... that the database
 does not make" in `tests/quotes.test.ts` and its neighbours); a new kind
-of record gets the same test. Tests of what happens "at the same moment"
+of record gets the same test. Another such pair: an action first asks
+whether an id that came from the browser is an id at all, and the rule
+behind it asks again, with the same sentence. Tests of what happens "at the same moment"
 (`tests/same-moment.test.ts`, `tests/same-moment-records.test.ts`) only
 run against a real Postgres server.
 
