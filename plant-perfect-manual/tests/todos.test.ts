@@ -40,6 +40,7 @@ import {
   tickTodo,
   todoFromNotePath,
   todoPath,
+  todoDueWords,
   todoPriorityWords,
   todoStartFromNote,
   todosForNotes,
@@ -283,6 +284,20 @@ describe("adding a to-do", () => {
       ["todo.added", kale.id],
       ["todo.removed", kale.id],
     ]);
+  });
+});
+
+describe("what a list says about a to-do's due date", () => {
+  it("says overdue in words, today as today, another day as its date, and nothing for no date", () => {
+    const today = "2026-11-30";
+    expect(todoDueWords({ dueDate: null, overdue: false }, today)).toBeNull();
+    expect(todoDueWords({ dueDate: "2026-11-30", overdue: false }, today)).toBe("Due today");
+    expect(todoDueWords({ dueDate: "2026-12-03", overdue: false }, today)).toBe("Due Dec 3");
+    expect(todoDueWords({ dueDate: "2027-01-04", overdue: false }, today)).toBe("Due Jan 4, 2027");
+    // A to-do that is done keeps its date and is never called overdue.
+    expect(todoDueWords({ dueDate: "2026-11-03", overdue: false }, today)).toBe("Due Nov 3");
+    expect(todoDueWords({ dueDate: "2026-11-03", overdue: true }, today)).toBe(overdueWords("2026-11-03", today));
+    expect(todoDueWords({ dueDate: "2026-11-03", overdue: true }, today)).toBe("Overdue, was due Nov 3");
   });
 });
 

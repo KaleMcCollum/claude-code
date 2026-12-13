@@ -37,6 +37,7 @@ import {
 } from "@/lib/proposals";
 import { findNode, loadTree } from "@/lib/sections";
 import { formatDate, formatDateTime } from "@/lib/time";
+import { todosForNotes } from "@/lib/todos";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -71,6 +72,11 @@ const loadPage = cache(async (id: string) => {
         tx,
         notes.map((note) => note.id),
       ),
+      // The to-dos made from those notes are listed under them, as everywhere a note shows.
+      noteTodos: await todosForNotes(
+        tx,
+        notes.map((note) => note.id),
+      ),
       comments: await loadProposalComments(tx, id),
     };
   });
@@ -92,7 +98,7 @@ const COMPARED_WITH = {
 export default async function ProposalPage({ params, searchParams }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, comments } = data;
+  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, comments } = data;
 
   const open = view.status === "open";
   const approved = view.status === "approved";
@@ -329,6 +335,7 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
                   user.id,
                   tree,
                   (noteProposals.get(note.id) ?? []).filter((proposal) => proposal.id !== view.id),
+                  noteTodos.get(note.id),
                 )}
                 mode="discussion"
                 canWrite={false}

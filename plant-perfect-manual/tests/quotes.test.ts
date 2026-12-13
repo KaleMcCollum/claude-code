@@ -4,14 +4,20 @@ import { asSystem, asUser } from "@/db/client";
 import { activityLog, quotes, sections, vendors } from "@/db/schema";
 import type { Actor } from "@/lib/permissions";
 import {
+  QUOTE_COMPARE_ORDER,
   QUOTE_HINTS,
   QUOTE_LABELS,
+  QUOTE_LIST_ORDER,
+  QUOTE_ORDERS,
+  QUOTE_ORDER_LABELS,
   QUOTE_STATUSES,
   QUOTE_STATUS_LABELS,
   type QuoteInput,
   addQuote,
   compareQuotes,
+  compareWords,
   editQuote,
+  isQuoteOrder,
   listProjectNames,
   listQuoteChoices,
   listQuotes,
@@ -19,9 +25,12 @@ import {
   listRemovedQuotes,
   loadQuote,
   projectKey,
+  quoteCompareOrderPath,
   quoteComparePath,
+  quoteDateWords,
   quoteLabel,
   quoteLabelFor,
+  quoteListWords,
   removeQuote,
   restoreQuote,
   setQuoteStatus,
@@ -293,44 +302,100 @@ describe("the list of quotes", () => {
   // striping / Northside Electric (garden center, received), Coffee bar counter / Dakota Millwork
   // (coffee shop), Loading dock door / Prairie Sign Works (garden center). Two more were removed.
 
-  it("shows the newest first, and leaves out what was removed", async () => {
-    expect(await shown()).toEqual([
+  it("shows the newest date received first, a quote with no date received at the day it was added, and leaves out what was removed", async () => {
+    // Two have a date received (November 5 and November 3); the other four were added on November 2.
+    const inDateOrder = [
+      "Parking lot striping / Ann, Northside Electric",
+      "Parking lot striping / Prairie Sign Works",
       "Loading dock door / Prairie Sign Works",
       "Coffee bar counter / Dakota Millwork",
-      "Parking lot striping / Ann, Northside Electric",
       "Sample banner / Prairie Sign Works",
       "Greenhouse fan repair / Ann, Northside Electric",
-      "Parking lot striping / Prairie Sign Works",
-    ]);
+    ];
+    expect(await shown()).toEqual(inDateOrder);
+    expect(await shown({ order: "date" })).toEqual(inDateOrder);
+    expect(await shown({ order: null })).toEqual(inDateOrder);
     expect((await asSystem((db) => listQuotes(db))).more).toBe(false);
+    // Each quote says the day it was added, and the line of its row says which day it stands at.
+    const rows = (await asSystem((db) => listQuotes(db))).rows;
+    expect(rows.map((quote) => [quote.receivedOn, quote.addedOn])).toEqual([
+      ["2026-11-05", "2026-11-02"],
+      ["2026-11-03", "2026-11-02"],
+      [null, "2026-11-02"],
+      [null, "2026-11-02"],
+      [null, "2026-11-02"],
+      [null, "2026-11-02"],
+    ]);
+    expect(quoteDateWords(rows[0], "2026-11-30")).toBe("Date received Nov 5");
+    expect(quoteDateWords(rows[2], "2026-11-30")).toBe("No date received, added Nov 2");
+    expect(quoteDateWords(rows[0], "2027-01-04")).toBe("Date received Nov 5, 2026");
+  });
+
+  it("can be ordered by price instead: the lowest amount first, quotes with no amount yet last", async () => {
+    const byPrice = (await asSystem((db) => listQuotes(db, { order: "price" }))).rows.map((quote) => [quote.project, quote.vendor.label, quote.amount]);
+    const amounts = byPrice.map(([, , amount]) => amount);
+    // Every amount there is comes before every quote without one, and the amounts never go down.
+    const cents = amounts.filter((amount): amount is string => amount !== null).map((amount) => Number(amount.replace(/[$,]/g, "")));
+    expect(cents.length).toBeGreaterThan(1);
+    expect(cents).toEqual([...cents].sort((a, b) => a - b));
+    expect(amounts.slice(cents.length).every((amount) => amount === null)).toBe(true);
+    expect(amounts.slice(0, cents.length)).not.toContain(null);
+    // (An amount of zero is an amount, and the lowest there can be.)
+    expect(byPrice[0]).toEqual(["Sample banner", "Prairie Sign Works", "$0.00"]);
+    // The same six quotes as by date, and the filters narrow them the same way.
+    expect([...(await shown({ order: "price" }))].sort()).toEqual([...(await shown())].sort());
+    expect(await shown({ order: "price", status: "received" })).toEqual(["Parking lot striping / Ann, Northside Electric"]);
+    // Quotes with the same amount, or with none, stand in date order among themselves.
+    const without = (await asSystem((db) => listQuotes(db, { order: "price" }))).rows.filter((quote) => quote.amount === null).map((quote) => quote.project);
+    const dated = (await asSystem((db) => listQuotes(db))).rows.filter((quote) => quote.amount === null).map((quote) => quote.project);
+    expect(without).toEqual(dated);
+  });
+
+  it("says in words which order it is in, and reads the order from the address", () => {
+    expect(QUOTE_ORDERS).toEqual(["date", "price"]);
+    expect(QUOTE_ORDER_LABELS).toEqual({ date: "Date", price: "Price" });
+    expect(QUOTE_LIST_ORDER).toBe("date");
+    expect(QUOTE_COMPARE_ORDER).toBe("price");
+    expect(isQuoteOrder("date")).toBe(true);
+    expect(isQuoteOrder("price")).toBe(true);
+    for (const other of ["", "Price", "amount", undefined, null, 1, ["price"]]) expect(isQuoteOrder(other)).toBe(false);
+    expect(quoteListWords("date")).toBe("Newest date received first. Where a project has more than one quote, Compare shows them side by side.");
+    expect(quoteListWords("price")).toBe(
+      "Lowest amount first; quotes with no amount yet are last. Where a project has more than one quote, Compare shows them side by side.",
+    );
+    expect(compareWords(3, "price")).toBe("3 quotes for this project, side by side, lowest amount first.");
+    expect(compareWords(2, "date")).toBe("2 quotes for this project, side by side, newest date received first.");
+    expect(quoteCompareOrderPath("Parking lot striping", "price")).toBe("/quotes/compare?project=Parking%20lot%20striping");
+    expect(quoteCompareOrderPath("Parking lot striping", "date")).toBe("/quotes/compare?project=Parking%20lot%20striping&order=date");
   });
 
   it("can be narrowed to a business (a quote tagged Both shows under either) and to a status", async () => {
     expect(await shown({ business: "coffee_shop" })).toEqual([
+      "Parking lot striping / Prairie Sign Works",
       "Coffee bar counter / Dakota Millwork",
       "Sample banner / Prairie Sign Works",
-      "Parking lot striping / Prairie Sign Works",
     ]);
     expect(await shown({ business: "garden_center" })).toEqual([
-      "Loading dock door / Prairie Sign Works",
       "Parking lot striping / Ann, Northside Electric",
-      "Greenhouse fan repair / Ann, Northside Electric",
       "Parking lot striping / Prairie Sign Works",
+      "Loading dock door / Prairie Sign Works",
+      "Greenhouse fan repair / Ann, Northside Electric",
     ]);
     expect(await shown({ business: "both" })).toEqual(["Parking lot striping / Prairie Sign Works"]);
     expect(await shown({ status: "received" })).toEqual(["Parking lot striping / Ann, Northside Electric"]);
     expect(await shown({ status: "declined" })).toEqual([]);
     expect(await shown({ business: "garden_center", status: "requested" })).toEqual([
+      "Parking lot striping / Prairie Sign Works",
       "Loading dock door / Prairie Sign Works",
       "Greenhouse fan repair / Ann, Northside Electric",
-      "Parking lot striping / Prairie Sign Works",
     ]);
     expect(await shown({ business: null, status: null })).toHaveLength(6);
   });
 
   it("stops at a number of rows and says there are more", async () => {
     const first = await asSystem((db) => listQuotes(db, {}, 2));
-    expect(first.rows.map((quote) => quote.project)).toEqual(["Loading dock door", "Coffee bar counter"]);
+    expect(first.rows.map((quote) => `${quote.project} / ${quote.vendor.label}`)).toEqual(["Parking lot striping / Ann, Northside Electric", "Parking lot striping / Prairie Sign Works"]);
+    expect(await asSystem((db) => listQuotes(db, { order: "price" }, 1))).toMatchObject({ more: true, rows: [{ amount: "$0.00" }] });
     expect(first.more).toBe(true);
     expect((await asSystem((db) => listQuotes(db, {}, 6))).more).toBe(false);
     expect((await asSystem((db) => listQuotes(db, { business: "coffee_shop" }, 2))).more).toBe(true);
@@ -365,7 +430,7 @@ describe("quotes for the same project", () => {
     shouting = (await addQuote(kale, form({ project: "PARKING LOT striping", vendorId: NEW_VENDOR, newVendor: "Valley Line Painting", amount: "3600", businessTag: "garden_center", now: at(10) }))).id;
     const { rows } = await asSystem((db) => listQuotes(db));
     // Each of the three says how many there are, itself included; the list offers "Compare (3)" from that.
-    expect(rows.filter((quote) => quote.sameProject === 3).map((quote) => quote.vendor.label)).toEqual(["Valley Line Painting", "Ann, Northside Electric", "Prairie Sign Works"]);
+    expect(rows.filter((quote) => quote.sameProject === 3).map((quote) => quote.vendor.label)).toEqual(["Ann, Northside Electric", "Prairie Sign Works", "Valley Line Painting"]);
     expect(rows.filter((quote) => quote.sameProject === 1).map((quote) => quote.project)).toEqual(["Loading dock door", "Coffee bar counter", "Sample banner", "Greenhouse fan repair"]);
     // The count does not shrink with the filters: it is over every quote that is not removed.
     expect((await asSystem((db) => listQuotes(db, { status: "received" }))).rows.map((quote) => quote.sameProject)).toEqual([3]);
@@ -373,34 +438,49 @@ describe("quotes for the same project", () => {
     expect(quoteComparePath("Parking lot striping & arrows")).toBe("/quotes/compare?project=Parking%20lot%20striping%20%26%20arrows");
   });
 
-  it("are handed over together, in the order they were added, under the name the first one gave the project", async () => {
+  it("are handed over together, the lowest amount first, under the name the first one gave the project", async () => {
     const compared = await asSystem((db) => compareQuotes(db, "parking LOT striping"));
+    // (The first quote added spelled it so; it is not the cheapest, and so not the first column.)
     expect(compared.project).toBe("Parking lot striping");
     expect(compared.more).toBe(false);
+    expect(compared.order).toBe("price");
     expect(compared.quotes.map((quote) => [quote.vendor.label, quote.amount, quote.receivedOn, quote.validUntil, quote.workDate, quote.status])).toEqual([
-      ["Prairie Sign Works", "$4,200.50", "2026-11-03", "2026-12-15", "2027-04-12", "requested"],
-      ["Ann, Northside Electric", "$3,950.00", "2026-11-05", null, null, "received"],
       ["Valley Line Painting", "$3,600.00", null, null, null, "requested"],
+      ["Ann, Northside Electric", "$3,950.00", "2026-11-05", null, null, "received"],
+      ["Prairie Sign Works", "$4,200.50", "2026-11-03", "2026-12-15", "2027-04-12", "requested"],
     ]);
+    for (const usual of [{}, { order: null }, { order: "price" as const }]) {
+      expect((await asSystem((db) => compareQuotes(db, "Parking lot striping", usual))).quotes.map((quote) => quote.amount)).toEqual(["$3,600.00", "$3,950.00", "$4,200.50"]);
+    }
+    // Asked for by date: the newest date received first, and the one with no date received at the day it was added.
+    const byDate = await asSystem((db) => compareQuotes(db, "Parking lot striping", { order: "date" }));
+    expect(byDate).toMatchObject({ project: "Parking lot striping", order: "date", more: false });
+    expect(byDate.quotes.map((quote) => quote.vendor.label)).toEqual(["Ann, Northside Electric", "Prairie Sign Works", "Valley Line Painting"]);
     // The long parts come with each quote too.
-    expect(compared.quotes[0]).toMatchObject({ notes: doc("  Two coats.  Includes arrows. "), businessTag: "both", section: { label: "5.2 Signage" } });
+    expect(compared.quotes[2]).toMatchObject({ notes: doc("  Two coats.  Includes arrows. "), businessTag: "both", section: { label: "5.2 Signage" } });
     // Spaces around and between the words in the address do not matter.
     expect((await asSystem((db) => compareQuotes(db, "  Parking   lot striping "))).quotes).toHaveLength(3);
     expect((await asUser(karen.id, (tx) => compareQuotes(tx, "Parking lot striping"))).quotes).toHaveLength(3);
-    expect(await asSystem((db) => compareQuotes(db, "Parking lot striping", 2))).toMatchObject({ more: true, quotes: [{ vendor: { label: "Prairie Sign Works" } }, { vendor: { label: "Ann, Northside Electric" } }] });
+    expect(await asSystem((db) => compareQuotes(db, "Parking lot striping", { limit: 2 }))).toMatchObject({
+      project: "Parking lot striping",
+      more: true,
+      quotes: [{ vendor: { label: "Valley Line Painting" } }, { vendor: { label: "Ann, Northside Electric" } }],
+    });
+    expect((await asSystem((db) => compareQuotes(db, "Parking lot striping", { limit: 3 }))).more).toBe(false);
   });
 
   it("a project with one quote, with none, or an address that names no project", async () => {
     expect((await asSystem((db) => compareQuotes(db, "Coffee bar counter"))).quotes.map((quote) => quote.vendor.label)).toEqual(["Dakota Millwork"]);
-    expect(await asSystem((db) => compareQuotes(db, "Parking lot"))).toEqual({ project: "Parking lot", quotes: [], more: false });
+    expect(await asSystem((db) => compareQuotes(db, "Parking lot"))).toEqual({ project: "Parking lot", quotes: [], order: "price", more: false });
     for (const nothing of ["", "   ", undefined, null, 7, ["Parking lot striping"], "x".repeat(500)]) {
-      expect(await asSystem((db) => compareQuotes(db, nothing))).toEqual({ project: "", quotes: [], more: false });
+      expect(await asSystem((db) => compareQuotes(db, nothing))).toEqual({ project: "", quotes: [], order: "price", more: false });
     }
+    expect(await asSystem((db) => compareQuotes(db, "", { order: "date" }))).toEqual({ project: "", quotes: [], order: "date", more: false });
   });
 
   it("a removed quote is not compared and not counted, and is back when it is restored", async () => {
     await removeQuote(casey, shouting);
-    expect((await asSystem((db) => compareQuotes(db, "Parking lot striping"))).quotes.map((quote) => quote.vendor.label)).toEqual(["Prairie Sign Works", "Ann, Northside Electric"]);
+    expect((await asSystem((db) => compareQuotes(db, "Parking lot striping"))).quotes.map((quote) => quote.vendor.label)).toEqual(["Ann, Northside Electric", "Prairie Sign Works"]);
     expect((await asSystem((db) => listQuotes(db, { status: "received" }))).rows[0].sameProject).toBe(2);
     // The removed one's own page says how many are left to compare with.
     expect((await view(shouting)).sameProject).toBe(2);
@@ -814,5 +894,46 @@ describe("removing a quote", () => {
       await expect(restoreQuote(kale, bad)).rejects.toThrow("That quote could not be found. Reload the page and try again.");
       expect(await asSystem((db) => loadQuote(db, bad))).toBeNull();
     }
+  });
+});
+
+describe("the two orders of quotes, side by side", () => {
+  // Four quotes for one project, added on November 2 (US Central) one after the other:
+  //   Early   received November 1, $300
+  //   Undated no date received (so it stands at November 2), no amount yet
+  //   Late    received November 3, $100
+  //   Latest  received November 4, $100
+  const PROJECT = "Order of quotes";
+  const names = (rows: { notes: RichDoc | null }[]) => rows.map((quote) => (quote.notes?.content?.[0] as { content: { text: string }[] }).content[0].text);
+
+  beforeAll(async () => {
+    const add = (name: string, more: { receivedOn?: string; amount?: string }, minutes: number) =>
+      addQuote(kale, form({ project: PROJECT, receivedOn: more.receivedOn ?? "", amount: more.amount ?? "", notes: doc(name), now: at(minutes) }));
+    await add("Early", { receivedOn: "2026-11-01", amount: "300" }, 40);
+    await add("Undated", {}, 41);
+    await add("Late", { receivedOn: "2026-11-03", amount: "100" }, 42);
+    await add("Latest", { receivedOn: "2026-11-04", amount: "100" }, 43);
+  });
+
+  it("by date: the newest date received first, the quote with no date received at the day it was added", async () => {
+    const listed = (await asSystem((db) => listQuotes(db))).rows.filter((quote) => quote.project === PROJECT);
+    expect(names(listed)).toEqual(["Latest", "Late", "Undated", "Early"]);
+    expect(names((await asSystem((db) => compareQuotes(db, PROJECT, { order: "date" }))).quotes)).toEqual(["Latest", "Late", "Undated", "Early"]);
+  });
+
+  it("by price: the lowest amount first, the same amount in date order, no amount last", async () => {
+    const listed = (await asSystem((db) => listQuotes(db, { order: "price" }))).rows.filter((quote) => quote.project === PROJECT);
+    expect(names(listed)).toEqual(["Latest", "Late", "Early", "Undated"]);
+    expect(names((await asSystem((db) => compareQuotes(db, PROJECT))).quotes)).toEqual(["Latest", "Late", "Early", "Undated"]);
+    // Cut short, the side-by-side page keeps the cheapest ones.
+    expect(await asSystem((db) => compareQuotes(db, PROJECT, { limit: 3 }))).toMatchObject({ more: true, quotes: [{ amount: "$100.00" }, { amount: "$100.00" }, { amount: "$300.00" }] });
+  });
+
+  it("quotes added on the same day with no date received stand newest added first", async () => {
+    const first = await addQuote(kale, form({ project: "Same day", notes: doc("First"), now: at(50) }));
+    const second = await addQuote(kale, form({ project: "Same day", notes: doc("Second"), now: at(51) }));
+    expect(first.id).not.toBe(second.id);
+    expect(names((await asSystem((db) => compareQuotes(db, "Same day", { order: "date" }))).quotes)).toEqual(["Second", "First"]);
+    expect(names((await asSystem((db) => compareQuotes(db, "Same day"))).quotes)).toEqual(["Second", "First"]);
   });
 });

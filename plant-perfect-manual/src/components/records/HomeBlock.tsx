@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { HomeBlock as HomeBlockData } from "@/lib/home-blocks";
+import { MilestoneRow } from "./MilestoneRow";
 import { OrderRow } from "./OrderRow";
 import { PaymentRow } from "./PaymentRow";
 import { QuoteRow } from "./QuoteRow";
@@ -27,13 +28,17 @@ function rowsOf(block: HomeBlockData, today: string) {
       return block.rows.map((quote) => <QuoteRow key={quote.id} quote={quote} today={today} />);
     case "payments":
       return block.rows.map((payment) => <PaymentRow key={payment.id} payment={payment} today={today} />);
+    case "timeline":
+      // The milestones still to come, each with its status as a word.
+      return block.rows.map((milestone) => <MilestoneRow key={milestone.id} milestone={milestone} today={today} />);
   }
 }
 
 /**
  * On the page of a manual section that is the home of a list (7.1 Vendor
  * Contacts for the vendors, 7.2 Order Deadlines for the order deadlines,
- * 8.2 Quotes for the quotes, 8.3 Payments Log for the payments): the
+ * 8.2 Quotes for the quotes, 8.3 Payments Log for the payments, 10
+ * Opening Timeline for the milestones still to come): the
  * list's name, its first rows, "Open the full list" and, for an Owner, the
  * link that adds one. It is drawn between Official and Discussion and
  * looks like neither: no box, no gray. It is drawn also when the list is
@@ -44,8 +49,6 @@ function rowsOf(block: HomeBlockData, today: string) {
  * pages). Each later slice adds its list's rows here.
  */
 export function HomeBlock({ block, canManage, today }: Props) {
-  // The timeline's rows are drawn by the screens of its slice; until then its home section shows nothing.
-  if (block.kind === "timeline") return null;
   const addLabel = ADD_LABELS[block.kind];
   return (
     <section className="block records-home" aria-labelledby="records-heading">

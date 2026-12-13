@@ -3,6 +3,9 @@ import Link from "next/link";
 import { ActionButton } from "@/components/decisions/ActionButton";
 import { NoteBlock } from "@/components/notes/NoteBlock";
 import { toNoteBlockData, toSectionOptions } from "@/components/notes/data";
+import { RecordList } from "@/components/records/RecordList";
+import { TodoRow } from "@/components/records/TodoRow";
+import { DOT, TIED_DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/permissions";
@@ -15,9 +18,11 @@ import {
   proposalsForNotes,
   waitingText,
 } from "@/lib/proposals";
+import { RECORDS_KINDS, RECORDS_KIND_LABELS, RECORDS_KIND_PATHS, TODO_ADD_FROM_TODAY_PATH } from "@/lib/record-fields";
 import { loadTree } from "@/lib/sections";
 import { type StaleSection, countdown, loadToday } from "@/lib/today";
 import { formatDate, formatDateKey, formatDateKeyLong } from "@/lib/time";
+import { todosForNotes } from "@/lib/todos";
 import { addApprovalAction } from "./proposals/actions";
 
 export const metadata: Metadata = { title: "Today" };
@@ -62,13 +67,20 @@ function StaleList({ sections }: { sections: StaleSection[] }) {
 export default async function TodayPage() {
   const user = await requireUser();
   const today = await loadToday(user);
-  const { unsorted, stale, opening, awaiting, decidedAlone, approvers } = today;
+  const { unsorted, stale, opening, awaiting, decidedAlone, approvers, todos, comingUp } = today;
   const canWrite = can(user, "write_notes");
   const canComment = can(user, "comment");
+  // Owners tick a to-do done right here, and add one.
+  const canManage = can(user, "manage_records");
   // Titles of direct edits name their section, and the sorting form lists the sections.
-  const { tree, noteProposals } = await asUser(user.id, async (tx) => ({
+  const { tree, noteProposals, noteTodos } = await asUser(user.id, async (tx) => ({
     tree: await loadTree(tx),
     noteProposals: await proposalsForNotes(
+      tx,
+      unsorted.notes.map((note) => note.id),
+    ),
+    // The to-dos made from each note are listed under it.
+    noteTodos: await todosForNotes(
       tx,
       unsorted.notes.map((note) => note.id),
     ),
@@ -94,6 +106,99 @@ export default async function TodayPage() {
           </>
         )}
       </p>
+
+      {/* What has to be done today or is overdue, by the person it is given to. Always drawn. */}
+      <section className="block" aria-labelledby="todos-heading">
+        <div className="block-head">
+          <h2 id="todos-heading">To-dos ({todos.count})</h2>
+          <div className="block-actions">
+            <Link className="tap-link" href="/todo">
+              To-do
+            </Link>
+            {canManage && (
+              <Link className="tap-link" href={TODO_ADD_FROM_TODAY_PATH}>
+                Add to-do
+              </Link>
+            )}
+          </div>
+        </div>
+        {todos.count === 0 ? (
+          <p className="muted">Nothing is due today, and nothing is overdue.</p>
+        ) : (
+          <>
+            {todos.groups.map((group) => (
+              <div key={group.assignedTo?.id ?? "unassigned"} className="todo-group" role="group" aria-label={`To-dos: ${group.heading}`}>
+                <h3 className="todo-group-name">{group.heading}</h3>
+                <RecordList label={`To-dos: ${group.heading}`}>
+                  {group.todos.map((todo) => (
+                    <TodoRow key={todo.id} todo={todo} today={today.todayKey} canTick={canManage} hideAssignee />
+                  ))}
+                </RecordList>
+              </div>
+            ))}
+            {todos.more && (
+              <p className="muted small record-list-note">
+                Showing the first {todos.count}. The rest are on the <Link href="/todo">To-do</Link> page.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Order deadlines, quotes to follow up and milestones: what is overdue, and the days ahead. Always drawn. */}
+      <section className="block" aria-labelledby="coming-heading">
+        <div className="block-head">
+          <h2 id="coming-heading">Coming up ({comingUp.rows.length})</h2>
+          <div className="block-actions">
+            <Link className="tap-link" href={RECORDS_KIND_PATHS.orders}>
+              {RECORDS_KIND_LABELS.orders}
+            </Link>
+            <Link className="tap-link" href={RECORDS_KIND_PATHS.quotes}>
+              {RECORDS_KIND_LABELS.quotes}
+            </Link>
+            <Link className="tap-link" href={RECORDS_KIND_PATHS.timeline}>
+              {RECORDS_KIND_LABELS.timeline}
+            </Link>
+          </div>
+        </div>
+        {comingUp.rows.length === 0 ? (
+          <p className="muted">
+            Nothing is overdue, and nothing comes up in the next {comingUp.days} days.
+          </p>
+        ) : (
+          <>
+            <p className="muted small list-note">What is overdue, and the next {comingUp.days} days.</p>
+            <RecordList label="Coming up">
+              {comingUp.rows.map((row) => (
+                <li key={`${row.kind}-${row.id}`}>
+                  <div className="record-row-main">
+                    <Link className="title" href={row.href}>
+                      {row.title}
+                    </Link>
+                    {row.lateWords && <p className="record-flag">{row.lateWords}</p>}
+                    <p className="muted small">
+                      {row.kindWords}
+                      {/* "Order by Dec 12", "Quote valid until Dec 12"; a milestone's date stands on its own. */}
+                      {row.kind === "milestone" ? DOT : " "}
+                      {row.dateWords}
+                      {row.vendor && (
+                        <>
+                          {DOT}
+                          {row.vendor}
+                        </>
+                      )}
+                      {row.milestoneWords && ` ${row.milestoneWords}`}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </RecordList>
+            {comingUp.more && (
+              <p className="muted small record-list-note">There is more than is shown here. The lists have the rest.</p>
+            )}
+          </>
+        )}
+      </section>
 
       <section className="block" aria-labelledby="awaiting-heading">
         <div className="block-head">
@@ -192,11 +297,12 @@ export default async function TodayPage() {
               {unsorted.notes.map((note) => (
                 <NoteBlock
                   key={note.id}
-                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id))}
+                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id))}
                   mode="today"
                   canWrite={canWrite}
                   canComment={canComment}
                   canPropose={can(user, "propose")}
+                  canAddTodo={canManage}
                   sections={sections}
                 />
               ))}
@@ -235,9 +341,18 @@ export default async function TodayPage() {
         )}
       </section>
 
-      <p className="muted small" style={{ marginTop: 32 }}>
-        To-dos and deadlines will show here when that part is built (phase 4).
-      </p>
+      {/* The five lists that have no entry in the menu: reached from here also when a home section is archived. */}
+      <nav className="today-lists" aria-label="Lists">
+        <span className="muted">Lists:</span>{" "}
+        {RECORDS_KINDS.map((kind, index) => (
+          <span key={kind}>
+            <span className="record-choice">
+              <Link href={RECORDS_KIND_PATHS[kind]}>{RECORDS_KIND_LABELS[kind]}</Link>
+              {index < RECORDS_KINDS.length - 1 && TIED_DOT}
+            </span>{" "}
+          </span>
+        ))}
+      </nav>
     </>
   );
 }

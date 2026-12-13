@@ -9,10 +9,11 @@ import { endorseConfirm } from "@/components/decisions/endorse";
 import { NoteBlock } from "@/components/notes/NoteBlock";
 import { toNoteBlockData } from "@/components/notes/data";
 import { HomeBlock } from "@/components/records/HomeBlock";
+import { LinkedRecords } from "@/components/records/LinkedRecords";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
-import { loadHomeBlock } from "@/lib/home-blocks";
+import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { loadDiscussion } from "@/lib/notes";
 import { approvalLine, endorsementLine, loadOfficial } from "@/lib/official";
 import { can } from "@/lib/permissions";
@@ -29,6 +30,7 @@ import {
 import { isEmptyDoc } from "@/lib/richtext";
 import { isUuid, loadTree, pathTo } from "@/lib/sections";
 import { centralDateKey, formatDate } from "@/lib/time";
+import { todosForNotes } from "@/lib/todos";
 import { loadUserNames } from "@/lib/users";
 import { addApprovalAction, endorseProposalAction } from "../../proposals/actions";
 
@@ -83,6 +85,8 @@ const loadPage = cache(async (id: string) => {
       // A section that is the home of a list of operations records (7.1
       // Vendor Contacts, 7.2 Order Deadlines) shows that list; null otherwise.
       homeBlock: await loadHomeBlock(tx, id, today),
+      // The to-dos (not done) and quotes that are linked to this section; null when nothing is.
+      linked: await loadLinkedRecords(tx, id, today),
       official,
       // The approved change behind the text on screen: its approvals can still grow.
       officialProposal: official ? await loadProposal(tx, official.proposalId) : null,
@@ -101,18 +105,23 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function SectionPage({ params, searchParams }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, tree, path, node, today, homeBlock, official, officialProposal, waiting, approvers, names } = data;
+  const { user, tree, path, node, today, homeBlock, linked, official, officialProposal, waiting, approvers, names } = data;
 
   // The Discussion's order and business filter live in the address.
   const query = await searchParams;
   const order: Order = query.order === "oldest" ? "oldest" : "newest";
   const business: BusinessFilter =
     query.business === "garden_center" || query.business === "coffee_shop" ? query.business : null;
-  const { thread, noteProposals } = await asUser(user.id, async (tx) => {
+  const { thread, noteProposals, noteTodos } = await asUser(user.id, async (tx) => {
     const notes = await loadDiscussion(tx, tree, node.id, { order, business });
     return {
       thread: notes,
       noteProposals: await proposalsForNotes(
+        tx,
+        notes.map((note) => note.id),
+      ),
+      // The to-dos made from each note are listed under it, as in the Daily Log.
+      noteTodos: await todosForNotes(
         tx,
         notes.map((note) => note.id),
       ),
@@ -238,6 +247,9 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
       {/* The list this section is the home of, if any: between Official and Discussion, and part of neither. */}
       {homeBlock && <HomeBlock block={homeBlock} canManage={can(user, "manage_records")} today={today} />}
 
+      {/* What is linked to this section, drawn only when something is. */}
+      {linked && <LinkedRecords linked={linked} canManage={can(user, "manage_records")} today={today} />}
+
       <section className="block" aria-labelledby="discussion-heading">
         <div className="block-head">
           <h2 id="discussion-heading">Discussion</h2>
@@ -280,7 +292,7 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
               {thread.map((note) => (
                 <NoteBlock
                   key={note.id}
-                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id))}
+                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id))}
                   mode="discussion"
                   canWrite={false}
                   canComment={canComment}

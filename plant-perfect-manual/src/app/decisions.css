@@ -576,7 +576,11 @@ a.btn-text {
   }
 }
 
-/* The five note actions (Sort, Add comment, Propose, Edit, Remove) on one row of a phone. */
+/* The note actions on a phone. A note's author has six (Sort, Add comment,
+   Propose, To-do, Edit, Remove): they take up to two rows, each action at
+   least 44 pixels tall, and the page never scrolls sideways. (Five fit on
+   one row at 390 pixels with this spacing; someone who is not the author
+   has five.) */
 @media (max-width: 430px) {
   .note-actions {
     gap: 0;

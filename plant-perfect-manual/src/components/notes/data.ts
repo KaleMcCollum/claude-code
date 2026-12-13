@@ -2,6 +2,7 @@ import type { BusinessTag } from "@/lib/business";
 import type { NoteSectionLink, NoteView } from "@/lib/notes";
 import { type NoteProposalLine, PROPOSAL_STATUS_LABELS, displayTitle } from "@/lib/proposals";
 import type { RichDoc } from "@/lib/richtext";
+import type { NoteTodoLine } from "@/lib/todos";
 import { type SectionNode, flattenTree } from "@/lib/sections";
 import { formatDate, formatDateKey, formatDateTime, formatTime } from "@/lib/time";
 
@@ -32,6 +33,8 @@ export type NoteBlockData = {
   comments: { id: string; body: RichDoc; authorName: string; when: string }[];
   /** Proposals made from this note, each with where it stands ("waiting for approval"). */
   proposals: { id: string; title: string; status: string }[];
+  /** To-dos made from this note, oldest first, each with its status in small words ("open", "done"). */
+  todos: { id: string; title: string; status: string }[];
   /** True when the person looking at it is the one who wrote it. */
   mine: boolean;
 };
@@ -57,12 +60,14 @@ export type SectionOption = { id: string; number: string; title: string; depth: 
  * Each is named as in every other list (`displayTitle`), which needs the
  * sections as they are now: a section proposal is described with today's
  * names and numbers, not with the ones stored when it was made.
+ * `todos` are the to-dos made from this note (`todosForNotes`).
  */
 export function toNoteBlockData(
   note: NoteView,
   viewerId: string,
   tree: SectionNode[],
   proposals: NoteProposalLine[] = [],
+  todos: NoteTodoLine[] = [],
 ): NoteBlockData {
   return {
     id: note.id,
@@ -91,6 +96,7 @@ export function toNoteBlockData(
       title: displayTitle(proposal, tree),
       status: PROPOSAL_STATUS_LABELS[proposal.status].toLowerCase(),
     })),
+    todos: todos.map((todo) => ({ id: todo.id, title: todo.title, status: todo.statusWords })),
     mine: note.authorId === viewerId,
   };
 }

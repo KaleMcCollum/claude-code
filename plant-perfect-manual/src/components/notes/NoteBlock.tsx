@@ -12,6 +12,7 @@ import {
 import type { ActionResult } from "@/lib/actions";
 import { BUSINESS_LABELS } from "@/lib/business";
 import { commentDraftKey, noteDraftKey, useHasDraft } from "@/lib/drafts";
+import { todoFromNotePath, todoPath } from "@/lib/record-fields";
 import { EMPTY_DOC } from "@/lib/richtext";
 import { useDraftOwner } from "../DraftOwner";
 import { RichText } from "../RichText";
@@ -36,6 +37,8 @@ type Props = {
   canComment: boolean;
   /** May the person make a proposal from this note (Owners)? Not offered in Discussion. */
   canPropose?: boolean;
+  /** May the person make a to-do from this note (whoever may manage records: Owners)? Not offered in Discussion. */
+  canAddTodo?: boolean;
   /** Sections a note can be filed under. Not needed in Discussion. */
   sections?: SectionOption[];
 };
@@ -62,10 +65,12 @@ export function NoteBlock({
   canWrite,
   canComment,
   canPropose = false,
+  canAddTodo = false,
   sections = [],
 }: Props) {
   const manage = canWrite && mode !== "discussion";
   const propose = canPropose && mode !== "discussion";
+  const addTodo = canAddTodo && mode !== "discussion";
   const canEdit = manage && note.mine;
   const when = mode === "log" ? note.time : note.dateTime;
   // Used in the names of this note's buttons, so each one says which note it is for.
@@ -156,6 +161,12 @@ export function NoteBlock({
         </p>
       ))}
 
+      {note.todos.map((todo) => (
+        <p key={todo.id} className="note-proposal muted small">
+          To-do: <Link href={todoPath(todo.id)}>{todo.title}</Link> ({todo.status})
+        </p>
+      ))}
+
       {note.edited && (
         <details className="note-edited">
           <summary>Edited {note.edited}</summary>
@@ -208,7 +219,7 @@ export function NoteBlock({
         </div>
       )}
 
-      {open === null && (manage || canComment || propose) && (
+      {open === null && (manage || canComment || propose || addTodo) && (
         <div className="note-actions">
           {manage && (
             <button type="button" className="btn-text" aria-label={`Sort ${label}`} onClick={() => show("sort")}>
@@ -232,6 +243,11 @@ export function NoteBlock({
               aria-label={`Propose from ${label}`}
             >
               Propose
+            </Link>
+          )}
+          {addTodo && (
+            <Link className="btn-text" href={todoFromNotePath(note.id)} aria-label={`To-do from ${label}`}>
+              To-do
             </Link>
           )}
           {canEdit && (

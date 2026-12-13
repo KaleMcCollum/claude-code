@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { BUSINESS_LABELS } from "@/lib/business";
-import { QUOTE_LABELS, QUOTE_STATUS_LABELS, type QuoteView, quoteComparePath } from "@/lib/quotes";
+import { QUOTE_LABELS, QUOTE_STATUS_LABELS, type QuoteView, quoteComparePath, quoteDateWords } from "@/lib/quotes";
 import { formatDateKeyShort } from "@/lib/time";
 import { RecordRow } from "./RecordList";
 import { DOT } from "./words";
@@ -11,6 +11,12 @@ type Props = {
   today: string;
   /** Leave the vendor out (on that vendor's own page). */
   hideVendor?: boolean;
+  /**
+   * The box that changes the status right in the row, for an Owner on the
+   * Quotes list. The row then leaves the status out of its words. Without
+   * it the status is said as a word.
+   */
+  statusBox?: React.ReactNode;
 };
 
 /**
@@ -29,11 +35,13 @@ export function CompareLink({ quote }: { quote: Pick<QuoteView, "project" | "sam
 /**
  * One quote in a list: the project, leading to the quote's page; who gave
  * it (a link to the vendor), the amount, the status as a plain word and
- * the business; and, when it has one, the day it is valid until. Where the
- * project has two or more quotes, "Compare (n)" stands beside the row.
- * Nothing in the row can be changed: the status is set on the quote's page.
+ * the business; then the day it stands at when quotes are in date order
+ * (the date received, or the day it was added) and, when it has one, the
+ * day it is valid until. Where the project has two or more quotes,
+ * "Compare (n)" stands beside the row, after the status box when the row
+ * has one.
  */
-export function QuoteRow({ quote, today, hideVendor = false }: Props) {
+export function QuoteRow({ quote, today, hideVendor = false, statusBox }: Props) {
   const facts: React.ReactNode[] = [];
   if (!hideVendor) {
     facts.push(
@@ -42,12 +50,23 @@ export function QuoteRow({ quote, today, hideVendor = false }: Props) {
       </Link>,
     );
   }
-  facts.push(quote.amount ?? "No amount yet", QUOTE_STATUS_LABELS[quote.status], BUSINESS_LABELS[quote.businessTag]);
+  facts.push(quote.amount ?? "No amount yet");
+  if (!statusBox) facts.push(QUOTE_STATUS_LABELS[quote.status]);
+  facts.push(BUSINESS_LABELS[quote.businessTag]);
+  const compare = quote.sameProject >= 2 ? <CompareLink quote={quote} /> : null;
   return (
     <RecordRow
       href={`/quotes/${quote.id}`}
       title={quote.project}
-      side={quote.sameProject >= 2 ? <CompareLink quote={quote} /> : undefined}
+      side={
+        statusBox || compare ? (
+          <>
+            {statusBox}
+            {compare}
+          </>
+        ) : undefined
+      }
+      sideClass={statusBox ? "quote-side" : undefined}
     >
       <p className="muted small">
         {facts.map((fact, index) => (
@@ -58,11 +77,15 @@ export function QuoteRow({ quote, today, hideVendor = false }: Props) {
           </span>
         ))}
       </p>
-      {quote.validUntil && (
-        <p className="muted small">
-          {QUOTE_LABELS.validUntil} {formatDateKeyShort(quote.validUntil, today)}
-        </p>
-      )}
+      <p className="muted small">
+        {quoteDateWords(quote, today)}
+        {quote.validUntil && (
+          <>
+            {DOT}
+            {QUOTE_LABELS.validUntil} {formatDateKeyShort(quote.validUntil, today)}
+          </>
+        )}
+      </p>
     </RecordRow>
   );
 }

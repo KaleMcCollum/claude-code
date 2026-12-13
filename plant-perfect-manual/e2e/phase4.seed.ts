@@ -24,20 +24,29 @@
  * (slice 1: vendors and order deadlines; slice 2: quotes and payments,
  * among them two quotes for one project, a quote whose vendor was removed
  * and whose manual section was archived afterwards, a payment to someone
- * who is not a vendor, and one quote and one payment that were removed).
+ * who is not a vendor, and one quote and one payment that were removed;
+ * slice 3: to-dos for Today and the To-do page, the milestones of the
+ * timeline, an opening date counted from today so that the timeline
+ * looks the same whenever the test runs, two Daily Log notes and a
+ * proposal made from one of them).
  */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { asSystem, closeDb } from "../src/db/client";
 import { roles, systemFlags, users } from "../src/db/schema";
+import { addMilestone, removeMilestone } from "../src/lib/milestones";
+import { addNote, sortNote } from "../src/lib/notes";
 import { addOrder, removeOrder } from "../src/lib/orders";
 import { addPayment, removePayment } from "../src/lib/payments";
 import type { Actor } from "../src/lib/permissions";
+import { createProposal } from "../src/lib/proposals";
 import { addQuote, removeQuote, setQuoteStatus } from "../src/lib/quotes";
 import type { RichDoc } from "../src/lib/richtext";
 import { archiveSection, flattenTree, loadTree } from "../src/lib/sections";
+import { saveSettings } from "../src/lib/settings";
 import { addDays, centralDateKey } from "../src/lib/time";
+import { addTodo, removeTodo, tickTodo } from "../src/lib/todos";
 import { addVendor, removeVendor } from "../src/lib/vendors";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -114,6 +123,10 @@ async function main() {
   let patioWiring: string;
   let snowRemoval: string;
   let sampleCups: string;
+  let menuToPrinter: string;
+  let cashDrawer: string;
+  let tentSale: string;
+  let signNote: string;
   try {
     // ---- Vendors. On screen they are listed A to Z by company, then name.
     const prairie = await addVendor(kale, {
@@ -379,6 +392,114 @@ async function main() {
       quoteId: snow.id,
       added: 2,
     });
+
+    // ---- To-dos (slice 3). On Today: what is due today or earlier, by person.
+    const todo = (
+      who: Actor,
+      title: string,
+      more: {
+        dueDate?: string;
+        assignedTo?: Actor;
+        status?: string;
+        priority?: string;
+        businessTag?: string;
+        sectionId?: string;
+        description?: RichDoc;
+        added: number;
+      },
+    ) =>
+      addTodo(who, {
+        title,
+        dueDate: more.dueDate ?? "",
+        assignedTo: more.assignedTo?.id ?? "",
+        status: more.status ?? "open",
+        priority: more.priority ?? "normal",
+        businessTag: more.businessTag ?? "",
+        sectionId: more.sectionId ?? "",
+        description: more.description ?? null,
+        now: daysAgo(more.added),
+      });
+    // Overdue, and High priority. A milestone further down is tied to it.
+    const electrician = await todo(casey, "Call the electrician about the patio", {
+      dueDate: day(-3),
+      assignedTo: kale,
+      priority: "high",
+      businessTag: "garden_center",
+      sectionId: sectionId("5.1"),
+      added: 6,
+    });
+    await todo(kale, "Renew the seed license", { dueDate: day(-1), added: 5 });
+    await todo(casey, "Pick paint colors for the coffee bar", {
+      dueDate: day(4),
+      assignedTo: casey,
+      status: "in_progress",
+      priority: "low",
+      businessTag: "coffee_shop",
+      added: 4,
+    });
+    // No due date: on the To-do page only, never on Today. A milestone is tied to it.
+    const plowWalk = await todo(kale, "Walk the lot with the plow driver", { added: 4 });
+    await todo(kale, "Book the opening band", { dueDate: day(10), assignedTo: kale, businessTag: "both", added: 3 });
+    // Two for Casey that are due today: the one of High priority stands first, though it was added later.
+    await todo(casey, "Order sign brackets", {
+      dueDate: day(0),
+      assignedTo: casey,
+      businessTag: "coffee_shop",
+      sectionId: sectionId("5.2"),
+      description: doc("Two brackets, black.  Ask for the 12 inch ones."),
+      added: 2,
+    });
+    await todo(kale, "Confirm the espresso machine delivery", { dueDate: day(0), assignedTo: casey, priority: "high", added: 1 });
+    await todo(kale, "Hang the hours sign", { dueDate: day(0), assignedTo: kale, added: 1 });
+    // Marked done, and removed, further down.
+    menuToPrinter = (await todo(casey, "Send the menu to the printer", { dueDate: day(-5), assignedTo: casey, added: 7 })).id;
+    cashDrawer = (await todo(kale, "Buy a second cash drawer", { dueDate: day(2), added: 6 })).id;
+
+    // ---- Milestones (slice 3). Opening day is set to 60 days from today further down.
+    const milestone = (
+      who: Actor,
+      name: string,
+      more: { targetDate?: string; status?: string; assignedTo?: Actor; tiedTo?: string; added: number },
+    ) =>
+      addMilestone(who, {
+        name,
+        assignedTo: more.assignedTo?.id ?? "",
+        tiedTo: more.tiedTo ?? "",
+        targetDate: more.targetDate ?? "",
+        status: more.status ?? "not_started",
+        now: daysAgo(more.added),
+      });
+    await milestone(kale, "Building permit signed", { targetDate: day(-20), status: "done", assignedTo: kale, added: 30 });
+    await milestone(kale, "Fire inspection", { targetDate: day(-4), assignedTo: casey, added: 28 });
+    await milestone(casey, "Staff hired", { targetDate: day(8), status: "in_progress", assignedTo: casey, added: 27 });
+    await milestone(kale, "Soft opening for friends", { targetDate: day(54), added: 26 });
+    await milestone(kale, "First week review", { targetDate: day(67), assignedTo: kale, added: 25 });
+    // Tied to a to-do: it takes the to-do's due date and status.
+    await milestone(casey, "Electrician booked", { tiedTo: `todo:${electrician.id}`, added: 5 });
+    // Tied to a to-do that has no due date: it has no date yet.
+    await milestone(kale, "Snow plan agreed", { tiedTo: `todo:${plowWalk.id}`, added: 3 });
+    tentSale = (await milestone(casey, "Tent sale weekend", { targetDate: day(20), added: 24 })).id;
+
+    // ---- Two Daily Log notes (slice 3): one filed under one section, one not sorted yet.
+    signNote = (
+      await addNote(casey, {
+        body: doc("The sign company needs the bracket size before they can finish the lighted sign."),
+        now: daysAgo(2),
+      })
+    ).id;
+    await addNote(kale, { body: doc("Ask the plow driver where the snow can be piled."), now: daysAgo(1) });
+    // A proposal made from the first note: the note then also shows on that proposal's page.
+    await createProposal(
+      casey,
+      {
+        kind: "decision",
+        sectionId: sectionId("5.2"),
+        title: "Bracket size goes on every sign order",
+        proposedOfficial: doc("Every sign order names the bracket size."),
+        noteIds: [signNote],
+      },
+      { now: daysAgo(1) },
+    );
   } finally {
     await asSystem((db) => db.delete(systemFlags).where(eq(systemFlags.key, "allow_set_time")));
   }
@@ -394,6 +515,13 @@ async function main() {
   await setQuoteStatus(casey, patioWiring, "approved");
   // The last subsection of 5, so that no other section's number changes.
   await archiveSection(kale, sectionId("5.3"));
+  // Slice 3. A tick, a removal and the sorting of a note happen at the real time.
+  await tickTodo(casey, menuToPrinter, true);
+  await removeTodo(kale, cashDrawer);
+  await removeMilestone(casey, tentSale);
+  await sortNote(casey, signNote, tree, { sectionIds: [sectionId("5.2")], businessTag: "coffee_shop", sorted: true });
+  // Opening day, 60 days from today (the timeline and the countdown count from it).
+  await saveSettings(kale, { openingDate: day(60), staleDays: 30 });
 
   // Next to the test database, for the browser test to read.
   const folder = process.env.PGLITE_DIR ? path.dirname(process.env.PGLITE_DIR) : null;
@@ -401,7 +529,7 @@ async function main() {
 
   await closeDb();
   console.log(
-    `Added 7 vendors (1 removed), 8 order deadlines (1 removed), 7 quotes (1 removed) and 8 payments (1 removed), counted from ${today}.`,
+    `Added 7 vendors (1 removed), 8 order deadlines (1 removed), 7 quotes (1 removed), 8 payments (1 removed), 10 to-dos (1 done, 1 removed), 8 milestones (1 removed) and 2 notes, counted from ${today}.`,
   );
 }
 

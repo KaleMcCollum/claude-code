@@ -35,6 +35,7 @@ import {
   goneWhileEditing,
   linkedSection,
   notAllowedByDatabase,
+  overdueWords,
   parseAssigneePick,
   parseDay,
   parseSectionPick,
@@ -51,7 +52,7 @@ import {
 } from "./records";
 import type { RichDoc } from "./richtext";
 import { type SectionNode, flattenTree, isUuid, loadTree } from "./sections";
-import { formatDateKey } from "./time";
+import { formatDateKey, formatDateKeyShort } from "./time";
 
 export {
   TODO_ADD_FROM_TODAY_PATH,
@@ -280,6 +281,17 @@ export function isOverdue(todo: { status: TodoStatus; dueDate: string | null }, 
 export function sourceNoteLabel(note: { authorName: string | null; logDate: string; removed: boolean }): string {
   const label = `Note${note.authorName ? ` by ${note.authorName}` : ""}, ${formatDateKey(note.logDate)}`;
   return note.removed ? `${label} (removed)` : label;
+}
+
+/**
+ * The words a list shows for a to-do's due date: "Overdue, was due Nov 3"
+ * (not done, and the day has passed), "Due today", "Due Dec 3", or nothing
+ * for a to-do with no due date. `today` is the US Central day.
+ */
+export function todoDueWords(todo: Pick<TodoView, "dueDate" | "overdue">, today: string): string | null {
+  if (todo.dueDate === null) return null;
+  if (todo.overdue) return overdueWords(todo.dueDate, today);
+  return todo.dueDate === today ? "Due today" : `Due ${formatDateKeyShort(todo.dueDate, today)}`;
 }
 
 function toView(row: TodoRow, tree: SectionNode[], today: string): TodoView {

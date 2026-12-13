@@ -27,19 +27,28 @@ type RowProps = {
   children?: React.ReactNode;
   /** What can be changed right in the row, or a button for it (Restore). */
   side?: React.ReactNode;
+  /** A second class for the side, where it holds more than one thing (a quote's status box and "Compare"). */
+  sideClass?: string;
+  /** What stands before the words: the checkbox of a to-do. */
+  lead?: React.ReactNode;
+  /** An id for the row, where another page leads straight to it (a milestone on the timeline). */
+  id?: string;
+  /** A class for the row, where it is drawn differently (a milestone that is done: gray). */
+  className?: string;
 };
 
 /** One row of a list of records. */
-export function RecordRow({ href, title, children, side }: RowProps) {
+export function RecordRow({ href, title, children, side, sideClass, lead, id, className }: RowProps) {
   return (
-    <li>
+    <li id={id} className={className}>
+      {lead}
       <div className="record-row-main">
         <Link className="title" href={href}>
           {title}
         </Link>
         {children}
       </div>
-      {side && <div className="record-row-side">{side}</div>}
+      {side && <div className={sideClass ? `record-row-side ${sideClass}` : "record-row-side"}>{side}</div>}
     </li>
   );
 }

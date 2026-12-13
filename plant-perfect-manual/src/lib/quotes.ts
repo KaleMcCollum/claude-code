@@ -7,7 +7,15 @@ import type { BusinessTag } from "./business";
 import { formatMoney, parseMoney } from "./money";
 import { businessFilterTags } from "./notes";
 import { type Actor, AppError, assertCan } from "./permissions";
-import { NAME_MAX, QUOTE_LABELS, QUOTE_STATUS_LABELS, type QuoteStatus, isQuoteStatus } from "./record-fields";
+import {
+  NAME_MAX,
+  QUOTE_LABELS,
+  QUOTE_STATUS_LABELS,
+  type QuoteOrder,
+  type QuoteStatus,
+  isQuoteStatus,
+  quoteComparePath,
+} from "./record-fields";
 import {
   FORM_UNREADABLE,
   LIST_SHOWN,
@@ -38,14 +46,19 @@ import {
 } from "./records";
 import type { RichDoc } from "./richtext";
 import { type SectionNode, isUuid, loadTree } from "./sections";
+import { centralDateKey, formatDateKeyShort } from "./time";
 import { parseVendorPick, vendorForRecord, vendorLabel, vendorLabelFor } from "./vendors";
 
 export {
   QUOTE_HINTS,
   QUOTE_LABELS,
+  QUOTE_ORDERS,
+  QUOTE_ORDER_LABELS,
   QUOTE_STATUSES,
   QUOTE_STATUS_LABELS,
+  type QuoteOrder,
   type QuoteStatus,
+  isQuoteOrder,
   isQuoteStatus,
   quoteComparePath,
 } from "./record-fields";
@@ -85,6 +98,12 @@ export type QuoteView = {
   amountCents: string | null;
   /** Calendar days a person typed, "2026-11-10", or null. */
   receivedOn: string | null;
+  /**
+   * The US Central day it was added, "2026-11-10". A quote with no date
+   * received stands at this day when a list is in date order; a list says
+   * which of the two it shows with `quoteDateWords`.
+   */
+  addedOn: string;
   validUntil: string | null;
   /** When the work or delivery is planned. */
   workDate: string | null;
@@ -275,6 +294,7 @@ function toView(row: QuoteRow, around: Around): QuoteView {
     amount: row.amountCents === null ? null : formatMoney(row.amountCents),
     amountCents: row.amountCents === null ? null : String(row.amountCents),
     receivedOn: row.receivedOn,
+    addedOn: centralDateKey(row.createdAt),
     validUntil: row.validUntil,
     workDate: row.workDate,
     status: row.status,
@@ -291,15 +311,94 @@ function toView(row: QuoteRow, around: Around): QuoteView {
   };
 }
 
+/** The day a quote stands at when quotes are in date order: the date received, or the day it was added. */
+function standsAt(row: Pick<QuoteRow, "receivedOn" | "createdAt">): string {
+  return row.receivedOn ?? centralDateKey(row.createdAt);
+}
+
+type Orderable = Pick<QuoteRow, "id" | "receivedOn" | "createdAt" | "amountCents">;
+
+/**
+ * By date: the newest date received first, a quote with no date received
+ * at the day it was added; on the same day, the one added last first.
+ * Worked out here and not by the database, so that there is one rule for
+ * the list and for the side-by-side page.
+ */
+function byDate(a: Orderable, b: Orderable): number {
+  const [dayA, dayB] = [standsAt(a), standsAt(b)];
+  if (dayA !== dayB) return dayA < dayB ? 1 : -1;
+  return b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
+}
+
+/** By price: the lowest amount first, quotes with no amount yet last; the same amount, in date order. */
+function byPrice(a: Orderable, b: Orderable): number {
+  if (a.amountCents !== b.amountCents) {
+    if (a.amountCents === null) return 1;
+    if (b.amountCents === null) return -1;
+    return a.amountCents < b.amountCents ? -1 : 1;
+  }
+  return byDate(a, b);
+}
+
+const comparing = (order: QuoteOrder) => (order === "price" ? byPrice : byDate);
+
+/** The order the Quotes list is in unless the address says otherwise, and the same for the side-by-side page. */
+export const QUOTE_LIST_ORDER: QuoteOrder = "date";
+export const QUOTE_COMPARE_ORDER: QuoteOrder = "price";
+
+/** How each order is said in a sentence: "newest date received first", "lowest amount first". */
+const ORDER_WORDS: Record<QuoteOrder, string> = {
+  date: "newest date received first",
+  price: "lowest amount first",
+};
+
+/** The line under the heading of the Quotes list: which order it is in, and what Compare is for. */
+export function quoteListWords(order: QuoteOrder): string {
+  const first = order === "price" ? "Lowest amount first; quotes with no amount yet are last." : "Newest date received first.";
+  return `${first} Where a project has more than one quote, Compare shows them side by side.`;
+}
+
+/** The line under the heading of the side-by-side page: "3 quotes for this project, side by side, lowest amount first." */
+export function compareWords(count: number, order: QuoteOrder): string {
+  return `${count} quotes for this project, side by side, ${ORDER_WORDS[order]}.`;
+}
+
+/**
+ * The line of a quote's row that says the day it stands at in date order:
+ * "Date received Dec 2", or, for a quote with no date received, "No date
+ * received, added Dec 3". `today` is the US Central day, for leaving the
+ * year out of dates in this year.
+ */
+export function quoteDateWords(quote: Pick<QuoteView, "receivedOn" | "addedOn">, today: string): string {
+  return quote.receivedOn
+    ? `${QUOTE_LABELS.receivedOn} ${formatDateKeyShort(quote.receivedOn, today)}`
+    : `No date received, added ${formatDateKeyShort(quote.addedOn, today)}`;
+}
+
+/**
+ * Where the quotes for one project are shown side by side, in an order
+ * other than the page's usual one. (`quoteComparePath(project)` is the
+ * page as it opens.)
+ */
+export function quoteCompareOrderPath(project: string, order: QuoteOrder): string {
+  return order === QUOTE_COMPARE_ORDER ? quoteComparePath(project) : `${quoteComparePath(project)}&order=${order}`;
+}
+
 export type QuoteFilters = {
   /** Garden Center or Coffee Shop also shows the quotes tagged Both. */
   business?: BusinessTag | null;
   status?: QuoteStatus | null;
+  /** By date received (the usual one) or by price. */
+  order?: QuoteOrder | null;
 };
 
 /**
- * The quotes, newest first (by when they were added). Removed ones are
- * left out. Stops at `limit` rows; `more` says there are more.
+ * The quotes of the Quotes list. Removed ones are left out. Stops at
+ * `limit` rows; `more` says there are more.
+ *
+ *  - Ordered by date (the usual one): the newest date received first; a
+ *    quote with no date received stands at the day it was added.
+ *  - Or by price: the lowest amount first, quotes with no amount yet last.
  */
 export async function listQuotes(
   q: Queryable,
@@ -307,18 +406,16 @@ export async function listQuotes(
   limit: number = LIST_SHOWN,
 ): Promise<RecordList<QuoteView>> {
   const around = await loadAround(q);
-  const rows = await selectQuotes(q)
-    .where(
-      and(
-        isNull(quotes.removedAt),
-        filters.business ? inArray(quotes.businessTag, businessFilterTags(filters.business)) : undefined,
-        filters.status ? eq(quotes.status, filters.status) : undefined,
-      ),
-    )
-    .orderBy(desc(quotes.createdAt), desc(quotes.id))
-    .limit(limit + 1);
+  const rows = await selectQuotes(q).where(
+    and(
+      isNull(quotes.removedAt),
+      filters.business ? inArray(quotes.businessTag, businessFilterTags(filters.business)) : undefined,
+      filters.status ? eq(quotes.status, filters.status) : undefined,
+    ),
+  );
+  rows.sort(comparing(filters.order ?? QUOTE_LIST_ORDER));
   return cutList(
-    rows.map((row) => toView(row, around)),
+    rows.slice(0, limit + 1).map((row) => toView(row, around)),
     limit,
   );
 }
@@ -386,8 +483,10 @@ export async function listQuoteFollowUps(q: Queryable, until: string, limit: num
 export type QuoteComparison = {
   /** The project's name as its first quote spelled it (or, with no quote, as it was asked for). */
   project: string;
-  /** Its quotes that are not removed, in the order they were added. */
+  /** Its quotes that are not removed, in the order asked for. */
   quotes: QuoteView[];
+  /** The order they are in: by price unless the address asked for the date. */
+  order: QuoteOrder;
   /** True when the project has more quotes than are shown. */
   more: boolean;
 };
@@ -395,16 +494,25 @@ export type QuoteComparison = {
 /**
  * The quotes that are for the same project as `project`: the same project
  * text, capitals ignored. `project` comes from the page's address, so it
- * may be anything: what cannot be a project name finds nothing.
+ * may be anything: what cannot be a project name finds nothing. They come
+ * by price, the lowest amount first, so that the cheapest quote is the
+ * first column (quotes with no amount yet last); or by date when `order`
+ * says so.
  */
-export async function compareQuotes(q: Queryable, project: unknown, limit: number = LIST_SHOWN): Promise<QuoteComparison> {
+export async function compareQuotes(
+  q: Queryable,
+  project: unknown,
+  options: { order?: QuoteOrder | null; limit?: number } = {},
+): Promise<QuoteComparison> {
+  const order = options.order ?? QUOTE_COMPARE_ORDER;
+  const limit = options.limit ?? LIST_SHOWN;
   let asked: string | null = null;
   try {
     asked = cleanLine(project, { label: QUOTE_LABELS.project, max: NAME_MAX });
   } catch {
     // Not text, or too long to be a project name: there is no such project.
   }
-  if (!asked) return { project: "", quotes: [], more: false };
+  if (!asked) return { project: "", quotes: [], order, more: false };
   const around = await loadAround(q);
   const key = projectKey(asked);
   // Which quotes are for the same project is worked out here, not by the
@@ -412,11 +520,16 @@ export async function compareQuotes(q: Queryable, project: unknown, limit: numbe
   // and those of this project kept.
   const inUse = await selectQuotes(q).where(isNull(quotes.removedAt)).orderBy(asc(quotes.createdAt), asc(quotes.id));
   const ofProject = inUse.filter((row) => projectKey(row.project) === key);
+  // (The project keeps the name its first quote gave it, whatever the order.)
+  const name = ofProject[0]?.project ?? asked;
   const shown = cutList(
-    ofProject.slice(0, limit + 1).map((row) => toView(row, around)),
+    [...ofProject]
+      .sort(comparing(order))
+      .slice(0, limit + 1)
+      .map((row) => toView(row, around)),
     limit,
   );
-  return { project: shown.rows[0]?.project ?? asked, quotes: shown.rows, more: shown.more };
+  return { project: name, quotes: shown.rows, order, more: shown.more };
 }
 
 /**

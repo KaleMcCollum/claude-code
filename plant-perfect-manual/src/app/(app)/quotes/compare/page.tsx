@@ -1,12 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { RichText } from "@/components/RichText";
+import { AddressChoices } from "@/components/records/AddressChoices";
 import { Fact, Facts } from "@/components/records/RecordFacts";
 import { DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
-import { QUOTE_LABELS, QUOTE_STATUS_LABELS, type QuoteView, compareQuotes } from "@/lib/quotes";
+import {
+  QUOTE_LABELS,
+  QUOTE_ORDERS,
+  QUOTE_ORDER_LABELS,
+  QUOTE_STATUS_LABELS,
+  type QuoteView,
+  compareQuotes,
+  compareWords,
+  isQuoteOrder,
+  quoteCompareOrderPath,
+} from "@/lib/quotes";
 import { NO_SECTION_CHOICE, RECORDS_KIND_LABELS } from "@/lib/records";
 import { formatDateKey } from "@/lib/time";
 
@@ -36,8 +47,9 @@ const ROWS: { name: string; says: (quote: QuoteView) => React.ReactNode }[] = [
 ];
 
 /**
- * The quotes for one project, side by side: one column per quote, in the
- * order they were added, and one row per short fact, with the fact's name
+ * The quotes for one project, side by side: one column per quote, the
+ * lowest amount first (so the cheapest quote is the first column) or, when
+ * the address says so, by date; and one row per short fact, with the fact's name
  * as a small line above its row (so no width is spent on a column of
  * names: three quotes fit on a phone). More than fit scroll inside the
  * table's own box, never the page. The long parts (business, linked
@@ -50,9 +62,11 @@ const ROWS: { name: string; says: (quote: QuoteView) => React.ReactNode }[] = [
  */
 export default async function CompareQuotesPage({ searchParams }: { searchParams: Promise<Params> }) {
   const user = await requireUser();
-  const { project } = await searchParams;
+  const { project, order: wantedOrder } = await searchParams;
   // (The address can hold anything; the rules read it.)
-  const comparison = await asUser(user.id, (tx) => compareQuotes(tx, project));
+  const comparison = await asUser(user.id, (tx) =>
+    compareQuotes(tx, project, { order: isQuoteOrder(wantedOrder) ? wantedOrder : null }),
+  );
   const quotes = comparison.quotes;
   const count = quotes.length;
 
@@ -64,11 +78,7 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
           <Link href="/quotes">{RECORDS_KIND_LABELS.quotes}</Link>
         </nav>
         <h1>{count > 0 ? comparison.project : "Compare quotes"}</h1>
-        {count > 1 && (
-          <p className="meta">
-            {count} quotes for this project, side by side, in the order they were added.
-          </p>
-        )}
+        {count > 1 && <p className="meta">{compareWords(count, comparison.order)}</p>}
         {count === 1 && <p className="meta">This project has one quote, so there is nothing to compare it with yet.</p>}
       </header>
 
@@ -78,6 +88,21 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
         </p>
       ) : (
         <>
+          {count > 1 && (
+            <AddressChoices
+              label="Order of the quotes"
+              groups={[
+                {
+                  name: "Order by",
+                  choices: QUOTE_ORDERS.map((choice) => ({
+                    text: QUOTE_ORDER_LABELS[choice],
+                    href: quoteCompareOrderPath(comparison.project, choice),
+                    current: choice === comparison.order,
+                  })),
+                },
+              ]}
+            />
+          )}
           <div
             className="compare-box"
             role="region"

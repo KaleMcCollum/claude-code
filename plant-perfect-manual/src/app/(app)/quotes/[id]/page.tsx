@@ -6,6 +6,7 @@ import { RichText } from "@/components/RichText";
 import { ActionButton } from "@/components/decisions/ActionButton";
 import { PaymentRow } from "@/components/records/PaymentRow";
 import { CompareLink } from "@/components/records/QuoteRow";
+import { OnTimeline } from "@/components/records/OnTimeline";
 import { Fact, Facts, HistoryLine } from "@/components/records/RecordFacts";
 import { ListCut, RecordList } from "@/components/records/RecordList";
 import { RemoveButton } from "@/components/records/RemoveButton";
@@ -14,6 +15,7 @@ import { ADD_LABELS } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { milestonesTiedTo } from "@/lib/milestones";
 import { listPaymentsOfQuote } from "@/lib/payments";
 import { can } from "@/lib/permissions";
 import { QUOTE_LABELS, QUOTE_STATUSES, QUOTE_STATUS_LABELS, loadQuote } from "@/lib/quotes";
@@ -37,7 +39,13 @@ const loadPage = cache(async (id: string) => {
   return asUser(user.id, async (tx) => {
     const quote = await loadQuote(tx, id);
     if (!quote) return null;
-    return { user, quote, payments: await listPaymentsOfQuote(tx, quote.id) };
+    return {
+      user,
+      quote,
+      payments: await listPaymentsOfQuote(tx, quote.id),
+      // The milestones of the timeline that are tied to it stand at its work date.
+      milestones: await milestonesTiedTo(tx, "quote", quote.id),
+    };
   });
 });
 
@@ -59,7 +67,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function QuotePage({ params }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, quote, payments } = data;
+  const { user, quote, payments, milestones } = data;
   const today = centralDateKey();
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, quote);
@@ -121,6 +129,7 @@ export default async function QuotePage({ params }: PageProps) {
             ))}
         </Fact>
         <Fact label={QUOTE_LABELS.notes}>{quote.notes && <RichText doc={quote.notes} />}</Fact>
+        <OnTimeline milestones={milestones} />
       </Facts>
       <HistoryLine lines={[historyLine(quote.history), statusSetLine(quote, quote.history)]} />
 

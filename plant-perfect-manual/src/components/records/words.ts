@@ -7,6 +7,13 @@ import type { RecordsKind } from "@/lib/record-fields";
  */
 export const DOT = "\u00a0· ";
 
+/**
+ * The same dot for a piece that must stay whole on its line (a choice in a
+ * row of choices): the dot without the space after it. The space goes
+ * after the piece, where the line may break.
+ */
+export const TIED_DOT = "\u00a0·";
+
 /** The same for a sentence that already has its dots (the quiet history line). */
 export function tieDots(line: string): string {
   return line.split(" · ").join(DOT);
@@ -22,4 +29,5 @@ export const ADD_LABELS: Partial<Record<RecordsKind, string>> = {
   orders: "Add order deadline",
   quotes: "Add quote",
   payments: "Add payment",
+  timeline: "Add milestone",
 };

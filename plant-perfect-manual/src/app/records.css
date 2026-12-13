@@ -373,6 +373,319 @@
   gap: 0 20px;
 }
 
+/* ---------- Choices kept in the address ---------- */
+
+/* How a list is ordered, what it shows, which view of the timeline: plain
+   words in a row, as the Discussion's choices are. The current one is bold
+   and not a link. Never tabs. */
+.record-choices {
+  margin: 12px 0 6px;
+  font-size: 15px;
+}
+
+.record-choices p {
+  margin: 0;
+}
+
+.record-choices-name {
+  color: var(--muted);
+}
+
+/* (A choice stays whole, with the dot after it: a line never starts with a dot.) */
+.record-choice {
+  white-space: nowrap;
+}
+
+.record-choices a,
+.record-choices .current {
+  display: inline-block;
+  padding: 6px 0;
+}
+
+.record-choices .current {
+  font-weight: 600;
+}
+
+/* A quote's row on the Quotes list: the status box, then "Compare (3)". */
+.record-row-side.quote-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  padding-top: 10px;
+}
+
+.quote-side .action-error {
+  flex-basis: 100%;
+}
+
+/* ---------- To-dos ---------- */
+
+/* The quick-add line: what has to be done, an optional date, Save. */
+.todo-quick-add {
+  max-width: 720px;
+}
+
+.todo-quick-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+
+.todo-quick-boxes .field {
+  margin: 0;
+}
+
+.todo-quick-boxes .field > label {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.todo-quick-title {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.todo-quick-boxes .input.short {
+  width: 170px;
+}
+
+.todo-quick-boxes .btn {
+  min-height: 42px;
+}
+
+.todo-quick-add .notice {
+  margin: 10px 0 0;
+}
+
+.todo-more-fields {
+  margin: 2px 0 0;
+  font-size: 15px;
+}
+
+/* A row that starts with its checkbox. The box is the tap area: nothing
+   is drawn around it. */
+.record-list > li.todo-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0 4px;
+}
+
+.todo-tick {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-height: 44px;
+  margin-left: -6px;
+  cursor: pointer;
+}
+
+.todo-tick input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* A tick that was refused says so under the to-do's words. */
+.record-list > li.todo-row:has(> .todo-tick-error) {
+  flex-wrap: wrap;
+}
+
+.todo-tick-error {
+  order: 3;
+  flex-basis: 100%;
+  margin: 0 0 4px;
+}
+
+/* To-dos under a person's or a section's name (the To-do page, Today,
+   "Linked records"): a small plain heading, then the rows. */
+.todo-group {
+  margin-top: 14px;
+}
+
+.todo-group-name {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.linked-kind + .linked-kind {
+  margin-top: 16px;
+}
+
+/* On the form that makes a to-do from a note: the note it comes from. */
+.todo-source {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+/* ---------- The timeline ---------- */
+
+.timeline-week {
+  margin-top: 22px;
+}
+
+.timeline-week-name {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+.timeline-week-name .muted {
+  font-weight: 400;
+}
+
+/* On the timeline a milestone's name is near-black: teal is kept for the next one. */
+.timeline-week .record-list .title,
+.timeline-line .title {
+  color: var(--text);
+}
+
+.timeline-opening {
+  margin-bottom: 16px;
+}
+
+/* What is done, and a quote's milestone whose date has passed: gray. */
+.timeline-week .record-list .milestone-behind .title,
+.timeline-line .milestone-behind .title,
+.milestone-behind .title,
+.milestone-behind .record-row-main > p,
+.timeline-line .milestone-behind > p {
+  color: var(--muted);
+}
+
+.milestone-behind .title {
+  font-weight: 400;
+}
+
+/* The next milestone: the only teal on the timeline. */
+.timeline-week .record-list .milestone-next .title,
+.timeline-line .milestone-next .title {
+  color: var(--accent);
+}
+
+/* "Opening day" in its week, "Today" on the line: a day, not a milestone. */
+.timeline-day .record-row-main {
+  padding-top: 10px;
+}
+
+.timeline-day p {
+  margin: 0;
+}
+
+.timeline-day-name {
+  font-weight: 700;
+}
+
+/* The Timeline view: one light gray line down the page, a small mark and a
+   line of text for each milestone. No bars, no colours per status. */
+.timeline-line {
+  margin: 14px 0 0 5px;
+  padding: 0 0 0 22px;
+  border-left: 2px solid var(--line-strong);
+  list-style: none;
+}
+
+.timeline-line > li {
+  position: relative;
+  padding: 0 0 18px;
+}
+
+.timeline-line > li:last-child {
+  padding-bottom: 2px;
+}
+
+.timeline-line > li::before {
+  position: absolute;
+  top: 7px;
+  left: -29px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: #ffffff;
+  content: "";
+}
+
+.timeline-line > li.milestone-behind::before {
+  border-color: var(--line-strong);
+  background: var(--line-strong);
+}
+
+.timeline-line > li.milestone-next::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* "Today" and "Opening day" on the line: a short stroke across it. */
+.timeline-line > li.timeline-day::before {
+  top: 11px;
+  left: -31px;
+  width: 16px;
+  height: 0;
+  border: 0;
+  border-top: 2px solid var(--text);
+  border-radius: 0;
+  background: none;
+}
+
+.timeline-line .title {
+  display: inline-block;
+  padding: 2px 0;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.timeline-line .title:hover {
+  text-decoration: underline;
+}
+
+.timeline-line p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* On a milestone's form and page: where a tied milestone's date and status come from. */
+.milestone-tied-note {
+  max-width: 640px;
+  margin: -6px 0 18px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.milestone-tie-words {
+  display: block;
+  margin-top: 2px;
+}
+
+/* ---------- Today ---------- */
+
+/* The head of a block with more than one link beside its name. */
+.block-head:has(> .block-actions) {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+/* The line of list links at the foot of Today. */
+.today-lists {
+  margin-top: 32px;
+  font-size: 15px;
+}
+
+.today-lists a {
+  display: inline-block;
+  padding: 6px 0;
+}
+
 /* ---------- Phones and small tablets ---------- */
 
 @media (max-width: 820px) {
@@ -418,5 +731,38 @@
   .compare td {
     padding-right: 8px;
     font-size: 15px;
+  }
+
+  .record-choices a,
+  .record-choices .current,
+  .today-lists a {
+    padding: 11px 0;
+  }
+
+  /* The quick-add line on a phone: the title on a line of its own, the date and Save under it. */
+  .todo-quick-title {
+    flex-basis: 100%;
+  }
+
+  .todo-quick-boxes .input,
+  .todo-quick-boxes .btn {
+    min-height: 44px;
+  }
+
+  .todo-tick {
+    width: 44px;
+    margin-left: -12px;
+  }
+
+  .timeline-line .title {
+    padding: 10px 0 2px;
+  }
+
+  .timeline-line > li::before {
+    top: 15px;
+  }
+
+  .timeline-line > li.timeline-day::before {
+    top: 11px;
   }
 }

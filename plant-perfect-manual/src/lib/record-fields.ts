@@ -121,6 +121,25 @@ export function isQuoteStatus(value: unknown): value is QuoteStatus {
   return typeof value === "string" && (QUOTE_STATUSES as readonly string[]).includes(value);
 }
 
+/**
+ * The two ways a list of quotes can be ordered; the choice lives in the
+ * address (`?order=`). "Date" is by the date received, the newest first (a
+ * quote with no date received stands at the day it was added); "Price" is
+ * the lowest amount first, with the quotes that have no amount yet last.
+ * The Quotes list starts on Date, the side-by-side page on Price.
+ */
+export const QUOTE_ORDERS = ["date", "price"] as const;
+export type QuoteOrder = (typeof QUOTE_ORDERS)[number];
+
+export const QUOTE_ORDER_LABELS: Record<QuoteOrder, string> = {
+  date: "Date",
+  price: "Price",
+};
+
+export function isQuoteOrder(value: unknown): value is QuoteOrder {
+  return typeof value === "string" && (QUOTE_ORDERS as readonly string[]).includes(value);
+}
+
 /** A quote's ten fields, as they are labelled on screen. */
 export const QUOTE_LABELS = {
   project: "Project",

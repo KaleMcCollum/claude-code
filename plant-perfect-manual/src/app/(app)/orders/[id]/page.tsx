@@ -4,12 +4,14 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { RichText } from "@/components/RichText";
 import { ActionButton } from "@/components/decisions/ActionButton";
+import { OnTimeline } from "@/components/records/OnTimeline";
 import { Fact, Facts, HistoryLine } from "@/components/records/RecordFacts";
 import { RemoveButton } from "@/components/records/RemoveButton";
 import { StatusSelect } from "@/components/records/StatusSelect";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { milestonesTiedTo } from "@/lib/milestones";
 import { ORDER_LABELS, ORDER_STATUSES, ORDER_STATUS_LABELS, loadOrder } from "@/lib/orders";
 import { can } from "@/lib/permissions";
 import {
@@ -30,8 +32,11 @@ const STATUS_OPTIONS = ORDER_STATUSES.map((status) => ({ value: status, text: OR
 const loadPage = cache(async (id: string) => {
   const user = await requireUser();
   const today = centralDateKey();
-  const order = await asUser(user.id, (tx) => loadOrder(tx, id, today));
-  return order ? { user, today, order } : null;
+  return asUser(user.id, async (tx) => {
+    const order = await loadOrder(tx, id, today);
+    // The milestones of the timeline that are tied to it take their date and status from it.
+    return order ? { user, today, order, milestones: await milestonesTiedTo(tx, "order", order.id) } : null;
+  });
 });
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -48,7 +53,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function OrderPage({ params }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, today, order } = data;
+  const { user, today, order, milestones } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, order);
   const removed = removedLine(order);
@@ -92,6 +97,7 @@ export default async function OrderPage({ params }: PageProps) {
           {order.businessTag && BUSINESS_LABELS[order.businessTag]}
         </Fact>
         <Fact label={ORDER_LABELS.notes}>{order.notes && <RichText doc={order.notes} />}</Fact>
+        <OnTimeline milestones={milestones} />
       </Facts>
       <HistoryLine lines={[historyLine(order.history), statusSetLine(order, order.history)]} />
 

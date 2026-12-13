@@ -6,6 +6,16 @@ import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS, isBusinessTag } from "@/lib/business";
 import { PROPOSAL_STATUS_LABELS, displayTitle } from "@/lib/proposals";
 import {
+  ORDER_LABELS,
+  ORDER_STATUS_LABELS,
+  PAYMENT_LABELS,
+  PAYMENT_METHOD_LABELS,
+  QUOTE_STATUS_LABELS,
+  RECORDS_KIND_LABELS,
+  TIMELINE_WORDS,
+  TODO_STATUS_LABELS,
+} from "@/lib/record-fields";
+import {
   type CommentHit,
   type NoteHit,
   type ProposalHit,
@@ -16,7 +26,7 @@ import {
   searchWords,
 } from "@/lib/search";
 import { type SectionNode, findNode, flattenTree, isUuid, loadTree } from "@/lib/sections";
-import { formatDate, formatDateTime, isDateKey } from "@/lib/time";
+import { formatDate, formatDateKey, formatDateTime, isDateKey } from "@/lib/time";
 import { loadUserNames } from "@/lib/users";
 
 export const metadata: Metadata = { title: "Search" };
@@ -178,6 +188,67 @@ function ProposalHits({ hits, query, tree }: { hits: ProposalHit[]; query: strin
   );
 }
 
+/** One operations record that was found, ready to draw: its name, the facts on the line under it, and a piece of its long text. */
+type RecordLine = {
+  id: string;
+  href: string;
+  name: string;
+  /** Short facts, joined with dots. Nothing empty. */
+  facts: string[];
+  /** "Added by Kale, Nov 3, 2026": what the "Written by" and date filters look at when the record has no date of its own. */
+  added: string;
+  excerpt: string | null;
+};
+
+const addedLine = (hit: { createdAt: Date; addedByName: string | null }) =>
+  `Added${hit.addedByName ? ` by ${hit.addedByName}` : ""}, ${formatDate(hit.createdAt)}`;
+
+/** Leaves out what is empty. */
+const filled = (facts: (string | null | false)[]): string[] => facts.filter((fact): fact is string => Boolean(fact));
+
+/**
+ * A group of operations records that were found (to-dos, quotes, vendors,
+ * payments, order deadlines, milestones): each by its name, leading to the
+ * record, with a line of its facts and, where the words were found in its
+ * long text, a piece of that text.
+ */
+function RecordHits({ title, what, lines, more, query }: { title: string; what: string; lines: RecordLine[]; more: boolean; query: string }) {
+  if (lines.length === 0) return null;
+  return (
+    <section aria-label={title}>
+      <h2 className="results-heading">
+        {title} ({lines.length}
+        {more ? "+" : ""})
+      </h2>
+      {more && <CutShort what={what} />}
+      <ul className="results">
+        {lines.map((line) => (
+          <li key={line.id}>
+            <Link href={line.href}>
+              <Highlight text={line.name} query={query} />
+            </Link>
+            <p className="muted small" style={{ margin: "2px 0 0" }}>
+              {line.facts.map((fact, index) => (
+                // (The facts of one line never change places.)
+                <span key={index}>
+                  <Highlight text={fact} query={query} />
+                  {" · "}
+                </span>
+              ))}
+              {line.added}
+            </p>
+            {line.excerpt && (
+              <p className="excerpt">
+                <Highlight text={line.excerpt} query={query} />
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Params> }) {
   const user = await requireUser();
   const params = await searchParams;
@@ -208,7 +279,92 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     results.official.length +
     results.proposals.length +
     results.notes.length +
-    results.comments.length;
+    results.comments.length +
+    results.todos.length +
+    results.quotes.length +
+    results.vendors.length +
+    results.payments.length +
+    results.orders.length +
+    results.milestones.length;
+  const cutShort =
+    results.moreNotes ||
+    results.moreComments ||
+    results.moreTodos ||
+    results.moreQuotes ||
+    results.moreVendors ||
+    results.morePayments ||
+    results.moreOrders ||
+    results.moreMilestones;
+
+  // The operations records that were found, each kind as lines ready to draw.
+  const todoLines: RecordLine[] = results.todos.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.title,
+    facts: filled([
+      TODO_STATUS_LABELS[hit.status],
+      hit.dueDate && `Due ${formatDateKey(hit.dueDate)}`,
+      hit.businessTag && BUSINESS_LABELS[hit.businessTag],
+    ]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
+  const quoteLines: RecordLine[] = results.quotes.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.project,
+    facts: filled([
+      hit.vendor,
+      hit.amount ?? "No amount yet",
+      QUOTE_STATUS_LABELS[hit.status],
+      hit.receivedOn && `Received ${formatDateKey(hit.receivedOn)}`,
+      BUSINESS_LABELS[hit.businessTag],
+    ]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
+  const vendorLines: RecordLine[] = results.vendors.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.label,
+    facts: filled([hit.handles, hit.phone, hit.email, hit.businessTag && BUSINESS_LABELS[hit.businessTag]]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
+  const paymentLines: RecordLine[] = results.payments.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.title,
+    facts: filled([
+      `${PAYMENT_LABELS.paidOn} ${formatDateKey(hit.paidOn)}`,
+      PAYMENT_METHOD_LABELS[hit.method],
+      hit.purpose,
+      BUSINESS_LABELS[hit.businessTag],
+    ]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
+  const orderLines: RecordLine[] = results.orders.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.what,
+    facts: filled([
+      hit.vendor,
+      `${ORDER_LABELS.dueDate} ${formatDateKey(hit.dueDate)}`,
+      ORDER_STATUS_LABELS[hit.status],
+      hit.businessTag && BUSINESS_LABELS[hit.businessTag],
+    ]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
+  const milestoneLines: RecordLine[] = results.milestones.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.name,
+    facts: filled([hit.date ? formatDateKey(hit.date) : TIMELINE_WORDS.noDate, hit.statusWords]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
   const people = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1]));
 
   return (
@@ -224,7 +380,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             type="search"
             name="q"
             defaultValue={query}
-            placeholder="Search notes, official text and sections"
+            placeholder="Search the manual, notes and records"
             aria-label="Search for"
           />
           <button type="submit" className="btn btn-primary">
@@ -289,7 +445,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         <p className="meta" role="status">
           {total === 0
             ? "Nothing found"
-            : `${total}${results.moreNotes || results.moreComments ? " or more" : ""} ${total === 1 ? "result" : "results"}`}{" "}
+            : `${total}${cutShort ? " or more" : ""} ${total === 1 ? "result" : "results"}`}{" "}
           for
           &ldquo;{query}&rdquo;{filtering ? " with these filters" : ""}
         </p>
@@ -300,10 +456,17 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       <ProposalHits hits={results.proposals} query={query} tree={tree} />
       <NoteHits hits={results.notes} more={results.moreNotes} query={query} />
       <CommentHits hits={results.comments} more={results.moreComments} query={query} />
+      <RecordHits title="To-dos" what="to-dos" lines={todoLines} more={results.moreTodos} query={query} />
+      <RecordHits title={RECORDS_KIND_LABELS.quotes} what="quotes" lines={quoteLines} more={results.moreQuotes} query={query} />
+      <RecordHits title={RECORDS_KIND_LABELS.vendors} what="vendors" lines={vendorLines} more={results.moreVendors} query={query} />
+      <RecordHits title={RECORDS_KIND_LABELS.payments} what="payments" lines={paymentLines} more={results.morePayments} query={query} />
+      <RecordHits title={RECORDS_KIND_LABELS.orders} what="order deadlines" lines={orderLines} more={results.moreOrders} query={query} />
+      <RecordHits title="Milestones" what="milestones" lines={milestoneLines} more={results.moreMilestones} query={query} />
 
       <p className="muted small" style={{ marginTop: 28 }}>
-        Search covers section names, official text, proposals, notes and comments. To-dos, quotes
-        and documents are added as those parts are built.
+        Search covers section names, official text, proposals, notes and comments, and the records: to-dos,
+        quotes, vendors, payments, order deadlines and the milestones of the timeline. Amounts are not searched.
+        Documents are added when that part is built.
       </p>
     </>
   );
