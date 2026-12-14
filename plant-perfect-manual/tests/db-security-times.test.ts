@@ -22,6 +22,7 @@ import {
   todos,
   vendors,
 } from "@/db/schema";
+import { linkDocumentToSection, loadDocument, recordDocument, removeDocument, restoreDocument, takeOffDocument } from "@/lib/documents";
 import { addNote } from "@/lib/notes";
 import { loadOfficial, saveOfficial } from "@/lib/official";
 import { addOrder, loadOrder, removeOrder, restoreOrder, setOrderStatus } from "@/lib/orders";
@@ -33,8 +34,10 @@ import type { RichDoc } from "@/lib/richtext";
 import { centralDateKey } from "@/lib/time";
 import { NEW_VENDOR, addVendor, loadVendor, removeVendor, restoreVendor } from "@/lib/vendors";
 import { actorFor, insertUser, refusal, withRealTimeOnly, withTestDatabase } from "./helpers/db";
+import { sampleFile, storeFile, withTestFiles } from "./helpers/files";
 
 withTestDatabase();
+withTestFiles();
 
 /**
  * "When" is part of every record (who approved, and when). Through the
@@ -468,6 +471,27 @@ describe("database rules: times are the real time", () => {
     // With the switch on (as in every other test file) a set time is taken.
     expect(await document(OLD)).toMatchObject([{ createdAt: OLD, updatedAt: OLD }]);
     expect(await link(OLD)).toMatchObject([{ createdAt: OLD }]);
+  });
+
+  it("the rules for documents cannot be used to back-date either, and work at the real time", async () => {
+    const signage = await section("Signage");
+    await withRealTimeOnly(async () => {
+      const backDated = await storeFile(sampleFile.pdf("back-dated"));
+      expect(await refusal(recordDocument(kale, { key: backDated, name: "Back-dated.pdf", now: OLD }))).toMatch(NOT_NOW);
+      expect(await refusal(recordDocument(kale, { key: backDated, name: "Back-dated.pdf", now: FUTURE }))).toMatch(NOT_NOW);
+      expect(await asSystem((db) => db.select().from(documents).where(eq(documents.storageKey, backDated)))).toEqual([]);
+
+      const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf("real time")), name: "Real time.pdf" });
+      await linkDocumentToSection(casey, id, signage);
+      const [link] = await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.documentId, id)));
+      await takeOffDocument(casey, link.id);
+      await removeDocument(casey, id);
+      const near = (time: Date | null | undefined) => time != null && Math.abs(time.getTime() - Date.now()) < HOURS;
+      const document = (await asSystem((db) => loadDocument(db, id)))!;
+      const [off] = await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.id, link.id)));
+      expect([near(document.uploadedAt), near(document.removedAt), near(document.updatedAt), near(link.createdAt), near(off.removedAt)]).toEqual([true, true, true, true, true]);
+      await restoreDocument(kale, id);
+    });
   });
 
   it("only binds the app's role, and only someone with full database access can lift it", async () => {

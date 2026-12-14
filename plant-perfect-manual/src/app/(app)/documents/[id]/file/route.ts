@@ -24,6 +24,14 @@ import { can } from "@/lib/permissions";
  *    or a big picture starts showing before all of it has arrived.
  *  - Nothing is kept by the browser or by anything on the way
  *    (`private, no-store`).
+ *
+ * One thing to know: this handler says how long its answer is
+ * (`Content-Length`), but Next.js 16 leaves that header out of every route
+ * handler's answer and sends the body in pieces instead (see
+ * `FORBIDDEN_HEADERS` in next/dist/server/send-response.js). A part that
+ * was asked for still says where it stands in the whole file
+ * (`Content-Range: bytes 0-99/5000`). A page that needs a file's size has
+ * it from the document (`sizeBytes`), not from this answer.
  */
 
 const SIGNED_OUT = "You have been signed out. Sign in again, then open the file again.";

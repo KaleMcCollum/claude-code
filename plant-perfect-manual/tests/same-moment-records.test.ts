@@ -1,15 +1,28 @@
 import { asc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem } from "@/db/client";
-import { activityLog, orderDeadlines, payments, vendors } from "@/db/schema";
+import { activityLog, documentLinks, documents, orderDeadlines, payments, proposals, vendors } from "@/db/schema";
+import {
+  DECIDED_KEEPS_FILES,
+  editDocument,
+  linkDocumentToSection,
+  loadDocument,
+  recordDocument,
+  removeDocument,
+  renameDocument,
+  takeOffDocument,
+} from "@/lib/documents";
 import { type MilestoneInput, addMilestone, editMilestone, loadMilestone, setMilestoneStatus, tieValue } from "@/lib/milestones";
 import { addOrder, loadOrder, setOrderStatus } from "@/lib/orders";
 import { type PaymentInput, addPayment, editPayment, listPaymentsOfQuote, loadPayment, paymentTotals, removePayment } from "@/lib/payments";
 import { type Actor, AppError } from "@/lib/permissions";
+import { approveProposal, createProposal } from "@/lib/proposals";
 import { type QuoteInput, addQuote, editQuote, loadQuote, setQuoteStatus } from "@/lib/quotes";
+import { flattenTree, loadTree } from "@/lib/sections";
 import { type TodoInput, addTodo, editTodo, loadTodo, removeTodo, setTodoStatus, tickTodo } from "@/lib/todos";
 import { type VendorInput, addVendor, editVendor, loadVendor, removeVendor } from "@/lib/vendors";
 import { actorFor, withTestDatabase } from "./helpers/db";
+import { sampleFile, storeFile, withTestFiles } from "./helpers/files";
 
 /**
  * Operations records when two people press a button at the very same
@@ -24,6 +37,7 @@ import { actorFor, withTestDatabase } from "./helpers/db";
 
 const onServer = Boolean(process.env.TEST_DATABASE_URL);
 if (onServer) withTestDatabase();
+if (onServer) withTestFiles();
 
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 const settle = <T>(work: Promise<T>): Promise<Settled<T>> =>
@@ -503,6 +517,134 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       else expect(now).toMatchObject({ tie: null, status: "in_progress", statusByName: "Casey" });
       // Back to where each round starts: tied to nothing, Not started.
       await editMilestone(kale, id, milestoneForm({ name: "Lettering done", status: "not_started" }), now.updatedAt.toISOString());
+    }
+  });
+
+  it("the same file recorded twice at the same moment is one document, with one link and one line in the log", async () => {
+    const supplier = await addVendor(kale, form({ company: "Prairie Sign Works, files" }));
+    const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Sign with files" }));
+    for (let round = 0; round < 12; round += 1) {
+      const key = await storeFile(sampleFile.pdf(`twice ${round}`));
+      const press = (by: Actor) => () => recordDocument(by, { key, name: `Twice ${round}.pdf`, attachTo: { kind: "quote", id: quote.id } });
+      const [first, second] = await together(press(kale), press(round % 2 ? casey : kale), round % 3);
+      // Both presses are answered with the same document.
+      expect(first.ok && second.ok).toBe(true);
+      if (!first.ok || !second.ok) continue;
+      expect(second.value.id).toBe(first.value.id);
+      const stored = await asSystem((db) => db.select().from(documents).where(eq(documents.storageKey, key)));
+      expect(stored).toHaveLength(1);
+      expect(await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.documentId, first.value.id)))).toHaveLength(1);
+      expect((await linesOf(first.value.id)).map((line) => line.action)).toEqual(["document.added"]);
+    }
+  });
+
+  it("two people link a document to the same section, and take it off again, at the same moment: one link, one change each time", async () => {
+    const signage = flattenTree(await asSystem((db) => loadTree(db))).find((node) => node.title === "Signage")!.id;
+    const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf("linked at once")), name: "Linked at once.pdf" });
+    const live = async () => (await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.documentId, id)))).filter((link) => link.removedAt === null);
+    for (let round = 0; round < 12; round += 1) {
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => linkDocumentToSection(kale, id, signage),
+        () => linkDocumentToSection(casey, id, signage),
+        round % 3,
+      );
+      // Both presses are taken; the document is linked there once, and it is written down once.
+      expect(byKale.ok && byCasey.ok).toBe(true);
+      const [link, ...more] = await live();
+      expect(more).toEqual([]);
+      expect((await linesOf(id)).length).toBe(before + 1);
+      const [offByKale, offByCasey] = await together(
+        () => takeOffDocument(kale, link.id),
+        () => takeOffDocument(casey, link.id),
+        round % 3,
+      );
+      expect(offByKale.ok && offByCasey.ok).toBe(true);
+      expect(await live()).toEqual([]);
+      expect((await linesOf(id)).slice(before + 1).map((line) => line.action)).toEqual(["document.taken_off"]);
+    }
+  });
+
+  it("two people save the same document from pages opened at the same time: one goes through, the other is told who changed it", async () => {
+    const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf("two at once")), name: "Two at once.pdf" });
+    const document = async () => (await asSystem((db) => loadDocument(db, id)))!;
+    for (let round = 0; round < 12; round += 1) {
+      await sleep(3);
+      const seen = (await document()).updatedAt.toISOString();
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => editDocument(kale, id, { name: `Kale's name ${round}.pdf`, businessTag: "" }, seen),
+        () => editDocument(casey, id, { name: `Casey's name ${round}.pdf`, businessTag: "both" }, seen),
+        round % 3,
+      );
+      // Exactly one of the two was saved.
+      expect([byKale.ok, byCasey.ok].filter(Boolean)).toHaveLength(1);
+      const now = await document();
+      if (byKale.ok) {
+        expect(shown(byCasey)).toBe(
+          "Kale changed this document while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ name: `Kale's name ${round}.pdf`, businessTag: null });
+      } else {
+        expect(shown(byKale)).toBe(
+          "Casey changed this document while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.",
+        );
+        expect(now).toMatchObject({ name: `Casey's name ${round}.pdf`, businessTag: "both" });
+      }
+      expect((await linesOf(id)).length).toBe(before + 1);
+    }
+  });
+
+  it("a rename in the row against Remove, and two renames at once: each is taken or refused in plain words, and nothing is logged twice", async () => {
+    for (let round = 0; round < 12; round += 1) {
+      const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf(`renamed at once ${round}`)), name: `IMG_${round}.pdf` });
+      const [first, second] = await together(
+        () => renameDocument(kale, id, "Shop front.pdf"),
+        () => renameDocument(casey, id, "Shop front.pdf"),
+        round % 3,
+      );
+      // The same name from two people at once is one change.
+      expect(first.ok && second.ok).toBe(true);
+      expect([first, second].map((press) => (press.ok ? press.value.changed : null)).sort()).toEqual([false, true]);
+      expect((await linesOf(id)).map((line) => line.action)).toEqual(["document.added", "document.changed"]);
+      const [renamed, removed] = await together(
+        () => renameDocument(kale, id, `Shop front ${round}.pdf`),
+        () => removeDocument(casey, id),
+        round % 3,
+      );
+      expect(removed.ok).toBe(true);
+      if (!renamed.ok) expect(shown(renamed)).toBe("That document was removed. Restore it first.");
+      const now = (await asSystem((db) => loadDocument(db, id)))!;
+      expect([now.name, now.removedByName]).toEqual([renamed.ok ? `Shop front ${round}.pdf` : "Shop front.pdf", "Casey"]);
+    }
+  });
+
+  it("a file taken off a proposal in the very moment it is approved: it comes off first, or it stays and the person is told why; never the general error", async () => {
+    const wages = flattenTree(await asSystem((db) => loadTree(db))).find((node) => node.title === "Wages")!.id;
+    const text = (words: string) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] });
+    for (let round = 0; round < 16; round += 1) {
+      const proposal = await createProposal(kale, { kind: "decision", sectionId: wages, title: `Wage rule ${round}`, proposedOfficial: text(`Wage rule ${round}.`) });
+      const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf(`paper ${round}`)), name: `Paper ${round}.pdf`, attachTo: { kind: "proposal", id: proposal } });
+      const [link] = await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.documentId, id)));
+      const [approved, takenOff] = await together(
+        () => approveProposal(casey, proposal, { revision: 1 }),
+        () => takeOffDocument(kale, link.id),
+        round % 4,
+      );
+      expect(approved.ok).toBe(true);
+      const [decided] = await asSystem((db) => db.select().from(proposals).where(eq(proposals.id, proposal)));
+      expect(decided.status).toBe("approved");
+      const [after] = await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.id, link.id)));
+      if (takenOff.ok) {
+        expect(after.removedBy).toBe(kale.id);
+        expect((await linesOf(id)).map((line) => line.action)).toEqual(["document.added", "document.taken_off"]);
+      } else {
+        expect(shown(takenOff)).toBe(DECIDED_KEEPS_FILES);
+        expect(after.removedAt).toBeNull();
+        expect((await linesOf(id)).map((line) => line.action)).toEqual(["document.added"]);
+      }
+      // Once it is decided, the file stays, whoever asks.
+      if (!takenOff.ok) await expect(takeOffDocument(casey, link.id)).rejects.toThrow(DECIDED_KEEPS_FILES);
     }
   });
 });
