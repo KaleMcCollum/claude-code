@@ -6,6 +6,8 @@ import {
   approvals,
   comments,
   dailyLogs,
+  documentLinks,
+  documents,
   endorsements,
   milestones,
   noteSections,
@@ -426,6 +428,48 @@ describe("database rules: times are the real time", () => {
     expect(await milestone(OLD)).toMatchObject([{ createdAt: OLD, statusAt: OLD }]);
   });
 
+  it("a document cannot be added, removed or linked at a time in the past or the future", async () => {
+    let n = 0;
+    const key = () => {
+      n += 1;
+      return n.toString(16).padStart(32, "0");
+    };
+    const document = (createdAt?: Date) =>
+      asUser(kale.id, (tx) => tx.insert(documents).values({ name: "Dated file.pdf", kind: "pdf", sizeBytes: 10, storageKey: key(), createdBy: kale.id, createdAt }).returning());
+    const [kept] = await document(new Date());
+    const signage = await section("Signage");
+    /** Each link is to a document of its own, so that no two are live links of one document to one section. */
+    const link = async (createdAt?: Date) => {
+      const [made] = await asSystem((db) => db.insert(documents).values({ name: "Linked file.pdf", kind: "pdf", sizeBytes: 10, storageKey: key(), createdBy: kale.id }).returning());
+      return asUser(kale.id, (tx) => tx.insert(documentLinks).values({ documentId: made.id, sectionId: signage, createdBy: kale.id, createdAt }).returning());
+    };
+    const removeAt = (removedAt: Date | null) =>
+      asUser(kale.id, (tx) => tx.update(documents).set({ removedAt, removedBy: removedAt ? kale.id : null }).where(eq(documents.id, kept.id)).returning());
+    await withRealTimeOnly(async () => {
+      for (const add of [document, link]) {
+        expect(await refusal(add(OLD))).toMatch(NOT_NOW);
+        expect(await refusal(add(FUTURE))).toMatch(NOT_NOW);
+        expect(await refusal(add(new Date(Date.now() - 2 * HOURS)))).toMatch(NOT_NOW);
+        expect(await add(new Date(Date.now() - HOURS / 2))).toHaveLength(1);
+        expect(await add(new Date())).toHaveLength(1);
+        expect(await add()).toHaveLength(1);
+      }
+      expect(await refusal(removeAt(OLD))).toMatch(NOT_NOW);
+      expect(await refusal(removeAt(FUTURE))).toMatch(NOT_NOW);
+      expect(await removeAt(new Date())).toMatchObject([{ removedBy: kale.id }]);
+      // Restoring carries no time; removing again at a made-up time is refused again.
+      expect(await removeAt(null)).toMatchObject([{ removedAt: null, removedBy: null }]);
+      expect(await refusal(removeAt(OLD))).toMatch(NOT_NOW);
+      // The time a link is taken off cannot be sent at all: the database writes its own.
+      const [made] = await link();
+      const [off] = await asUser(kale.id, (tx) => tx.update(documentLinks).set({ removedAt: OLD, removedBy: kale.id }).where(eq(documentLinks.id, made.id)).returning());
+      expect(Math.abs(off.removedAt!.getTime() - Date.now())).toBeLessThan(HOURS);
+    });
+    // With the switch on (as in every other test file) a set time is taken.
+    expect(await document(OLD)).toMatchObject([{ createdAt: OLD, updatedAt: OLD }]);
+    expect(await link(OLD)).toMatchObject([{ createdAt: OLD }]);
+  });
+
   it("only binds the app's role, and only someone with full database access can lift it", async () => {
     await withRealTimeOnly(async () => {
       const allowed = async (userId: string) => {
@@ -465,6 +509,9 @@ describe("database rules: times are the real time", () => {
       "approvals.created_at on insert",
       "comments.created_at on insert",
       "daily_logs.created_at on insert",
+      "document_links.created_at on insert",
+      "documents.created_at on insert",
+      "documents.removed_at on update",
       "endorsements.created_at on insert",
       "milestones.created_at on insert",
       "milestones.removed_at on update",

@@ -438,3 +438,166 @@ export const TIMELINE_WORDS = {
   openingDay: "Opening day",
   noDate: "No date yet",
 } as const;
+
+// ---------------------------------------------------------------- documents
+
+/**
+ * The kinds of file the documents library keeps. Which kind a file is
+ * comes from its first bytes when it is recorded (`src/lib/file-kinds.ts`),
+ * never from what a browser says about it, and never changes afterwards.
+ */
+export const DOC_KINDS = ["pdf", "jpeg", "png", "webp", "heic", "word", "excel", "csv", "text"] as const;
+export type DocKind = (typeof DOC_KINDS)[number];
+
+/** A file's type as a plain word, the way a list shows it. Every kind of picture is a "Photo". */
+export const DOC_KIND_WORDS: Record<DocKind, string> = {
+  pdf: "PDF",
+  jpeg: "Photo",
+  png: "Photo",
+  webp: "Photo",
+  heic: "Photo",
+  word: "Word",
+  excel: "Excel",
+  csv: "CSV",
+  text: "Text",
+};
+
+/**
+ * The four kinds the app shows on a document's own page: a PDF (drawn page
+ * by page) and the three kinds of picture every browser draws. Every other
+ * kind is kept and handed back as a download.
+ */
+export const VIEWABLE_KINDS: readonly DocKind[] = ["pdf", "jpeg", "png", "webp"];
+
+export function isViewableKind(kind: DocKind): boolean {
+  return VIEWABLE_KINDS.includes(kind);
+}
+
+/** The most one file can hold: 25 MB. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+/** The same, in the words a sentence uses. */
+export const MAX_FILE_WORDS = "25 MB";
+
+/**
+ * What a person is told when a file is too big. The piece in the browser
+ * that sends files checks `file.size` against `MAX_FILE_BYTES` and says
+ * this before anything is sent; the app says the same when one arrives.
+ */
+export function fileTooLarge(name?: string | null): string {
+  const what = name ? `"${name}"` : "That file";
+  return `${what} is larger than ${MAX_FILE_WORDS}, which is the most the app keeps in one file. Nothing was saved.`;
+}
+
+/**
+ * The `accept` of the one file input behind "Upload" and "Add file": the
+ * kinds a phone or computer should offer. It names JPEG, PNG, WebP, PDF
+ * and the Word, Excel, CSV and plain text types, and on purpose neither
+ * HEIC nor "image/*" (a phone then hands over a JPEG, which every browser
+ * can show). What the app really keeps is decided from the file's first
+ * bytes after it has arrived, not by this list.
+ */
+export const FILE_INPUT_ACCEPT = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/csv",
+  "text/plain",
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".pdf",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".csv",
+  ".txt",
+].join(",");
+
+/** A file's size the way a list shows it: "1 byte", "812 bytes", "340 KB", "1.2 MB", "25 MB". */
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const tenths = Math.round((bytes / (1024 * 1024)) * 10);
+  return `${tenths % 10 === 0 ? tenths / 10 : (tenths / 10).toFixed(1)} MB`;
+}
+
+/** A document's two fields that a person fills in, as they are labelled on screen. */
+export const DOCUMENT_LABELS = {
+  name: "Name",
+  businessTag: "Business",
+} as const;
+
+/** What the facts about a document are called in a list and on its page (none of these is a box of a form). */
+export const DOCUMENT_FACT_LABELS = {
+  kind: "Type",
+  size: "Size",
+  uploadedBy: "Uploaded by",
+  uploadedOn: "Date added",
+  sections: "Linked sections",
+  records: "Linked records",
+} as const;
+
+/**
+ * The ways the documents library can be ordered; the choice lives in the
+ * address (`?sort=`). The first is the usual one.
+ */
+export const DOCUMENT_SORTS = ["name", "name_desc", "date", "type", "section", "uploader"] as const;
+export type DocumentSort = (typeof DOCUMENT_SORTS)[number];
+
+export const DOCUMENT_SORT_LABELS: Record<DocumentSort, string> = {
+  name: "Name A to Z",
+  name_desc: "Name Z to A",
+  date: "Date added",
+  type: "Type",
+  section: "Section",
+  uploader: "Uploaded by",
+};
+
+export function isDocumentSort(value: unknown): value is DocumentSort {
+  return typeof value === "string" && (DOCUMENT_SORTS as readonly string[]).includes(value);
+}
+
+/** The first line of the box that links a document to a section, which is no choice. A refusal about that box names it. */
+export const CHOOSE_SECTION_CHOICE = "Choose a section";
+
+/**
+ * What a file can be added to, besides the library itself: a Daily Log
+ * note, a quote, a payment or a proposal. "Add file" on its page sends
+ * the kind and the id as `attachTo`. (A manual section is linked from the
+ * document's own page instead.)
+ */
+export const ATTACH_KINDS = ["note", "quote", "payment", "proposal"] as const;
+export type AttachKind = (typeof ATTACH_KINDS)[number];
+
+export function isAttachKind(value: unknown): value is AttachKind {
+  return typeof value === "string" && (ATTACH_KINDS as readonly string[]).includes(value);
+}
+
+/** Where the documents library is. */
+export const DOCUMENTS_PATH = "/documents";
+
+/** Where a document's own page is. */
+export function documentPath(documentId: string): string {
+  return `${DOCUMENTS_PATH}/${documentId}`;
+}
+
+/**
+ * Where a document's bytes are served: the one address a page ever uses
+ * for a file (in an `<img>`, for the PDF viewer). A PDF or a picture is
+ * shown; every other kind comes as a download.
+ */
+export function documentFilePath(documentId: string): string {
+  return `${DOCUMENTS_PATH}/${documentId}/file`;
+}
+
+/** The same file, always as a download ("Download"). */
+export function documentDownloadPath(documentId: string): string {
+  return `${documentFilePath(documentId)}?download=1`;
+}

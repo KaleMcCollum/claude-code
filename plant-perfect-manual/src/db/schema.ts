@@ -782,3 +782,99 @@ export const milestones = pgTable(
     index("milestones_tied_quote_idx").on(t.tiedQuoteId),
   ],
 );
+
+/**
+ * The kinds of file the documents library keeps. PDFs and the three kinds
+ * of picture a browser draws (JPEG, PNG, WebP) are shown in the app; the
+ * other five are kept and handed back as a download. Which kind a file is
+ * comes from its first bytes when it is recorded (see src/lib/file-kinds.ts),
+ * never from what a browser says about it.
+ */
+export const docKind = pgEnum("doc_kind", ["pdf", "jpeg", "png", "webp", "heic", "word", "excel", "csv", "text"]);
+
+/**
+ * A file in the documents library. The bytes themselves live in the file
+ * store (src/lib/files.ts) under `storageKey`, a random name that never
+ * changes; they are written once and kept byte for byte. `kind`,
+ * `sizeBytes` and `storageKey` are set when the document is added and are
+ * not among the columns the app may change. `createdBy` / `createdAt` are
+ * who uploaded it and when. The name is one line and can be changed.
+ */
+export const documents = pgTable(
+  "documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** What the file is called, one line. It starts as the file's own name. */
+    name: text("name").notNull(),
+    kind: docKind("kind").notNull(),
+    /** How many bytes the stored file has. */
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    /** Where the bytes are in the file store: 32 random characters. */
+    storageKey: text("storage_key").notNull(),
+    businessTag: businessTag("business_tag"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    /** Soft delete: hidden everywhere it was attached, kept, and can be restored. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [uniqueIndex("documents_storage_key_unique").on(t.storageKey), index("documents_created_idx").on(t.createdAt)],
+);
+
+/**
+ * Where a document is used: one row links it to exactly one of a manual
+ * section, a Daily Log note, a quote, a payment or a proposal. The same
+ * receipt on a payment and in a section is one document with two rows.
+ *
+ * Each row is one act of linking: who, and when. Taking a file off sets
+ * `removedAt` / `removedBy` on that row, once; linking it there again adds
+ * a new row (as `noteSections` does). A document has at most one live (not
+ * taken off) row per subject.
+ */
+export const documentLinks = pgTable(
+  "document_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id),
+    sectionId: uuid("section_id").references(() => sections.id),
+    noteId: uuid("note_id").references(() => notes.id),
+    quoteId: uuid("quote_id").references(() => quotes.id),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    proposalId: uuid("proposal_id").references(() => proposals.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
+  },
+  (t) => [
+    index("document_links_document_idx").on(t.documentId),
+    uniqueIndex("document_links_live_section_unique")
+      .on(t.documentId, t.sectionId)
+      .where(sql`${t.removedAt} is null`),
+    uniqueIndex("document_links_live_note_unique")
+      .on(t.documentId, t.noteId)
+      .where(sql`${t.removedAt} is null`),
+    uniqueIndex("document_links_live_quote_unique")
+      .on(t.documentId, t.quoteId)
+      .where(sql`${t.removedAt} is null`),
+    uniqueIndex("document_links_live_payment_unique")
+      .on(t.documentId, t.paymentId)
+      .where(sql`${t.removedAt} is null`),
+    uniqueIndex("document_links_live_proposal_unique")
+      .on(t.documentId, t.proposalId)
+      .where(sql`${t.removedAt} is null`),
+    index("document_links_section_idx").on(t.sectionId),
+    index("document_links_note_idx").on(t.noteId),
+    index("document_links_quote_idx").on(t.quoteId),
+    index("document_links_payment_idx").on(t.paymentId),
+    index("document_links_proposal_idx").on(t.proposalId),
+  ],
+);
