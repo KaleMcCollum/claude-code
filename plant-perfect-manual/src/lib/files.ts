@@ -218,3 +218,41 @@ export async function readStart(store: FileStore, key: string, size: number, cou
   }
   return new Uint8Array(Buffer.concat(chunks));
 }
+
+// ----------------------------------------------------- a part of a file
+
+/** What a request for a part of a file comes to. */
+export type RangeAsked =
+  /** No part was asked for (or what was asked cannot be read as one): the whole file. */
+  | { kind: "whole" }
+  /** This part: first and last byte, both included. */
+  | { kind: "part"; range: ByteRange }
+  /** A part that the file does not have (it starts after the file's end). */
+  | { kind: "not_there" };
+
+/**
+ * Read a request's `Range` header for a file of `size` bytes. One part can
+ * be asked for: "bytes=0-99" (the first hundred), "bytes=500-" (from byte
+ * 500 to the end) or "bytes=-200" (the last two hundred). Anything else
+ * (several parts at once, another unit, nonsense) is not an error: the
+ * whole file is sent, as the rules of the web allow.
+ */
+export function readRange(header: string | null, size: number): RangeAsked {
+  if (!header) return { kind: "whole" };
+  const asked = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!asked || (asked[1] === "" && asked[2] === "")) return { kind: "whole" };
+  if (asked[1] === "") {
+    // The last so-many bytes.
+    const last = Number(asked[2]);
+    if (!Number.isSafeInteger(last)) return { kind: "whole" };
+    if (last === 0 || size === 0) return { kind: "not_there" };
+    return { kind: "part", range: { start: Math.max(0, size - last), end: size - 1 } };
+  }
+  const start = Number(asked[1]);
+  const end = asked[2] === "" ? size - 1 : Number(asked[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return { kind: "whole" };
+  // (An end before the start is nonsense, not a part.)
+  if (asked[2] !== "" && end < start) return { kind: "whole" };
+  if (start >= size) return { kind: "not_there" };
+  return { kind: "part", range: { start, end: Math.min(end, size - 1) } };
+}

@@ -1,4 +1,5 @@
 import type { Queryable } from "@/db/client";
+import { type DocumentView, listDocumentsOfSection } from "./documents";
 import { type MilestoneView, listMilestones, listMilestonesAhead } from "./milestones";
 import { type OrderView, listConfirmedOrders, listOrders } from "./orders";
 import { type PaymentView, listPayments } from "./payments";
@@ -103,8 +104,8 @@ export async function loadHomeBlock(q: Queryable, sectionId: string, today: stri
 /**
  * The records linked to one manual section, for "Linked records" on that
  * section's page (between Official and Discussion, like a home block):
- * its to-dos that are not done, and its quotes. (Documents join them in
- * the slice that builds the documents library.)
+ * its to-dos that are not done, its quotes, and the documents of the
+ * library that are linked to it.
  */
 export type LinkedRecords = {
   /** The to-dos linked to this section that are not done, by due date. */
@@ -114,6 +115,9 @@ export type LinkedRecords = {
   /** The quotes linked to this section, newest first, whatever their status. */
   quotes: QuoteView[];
   moreQuotes: boolean;
+  /** The documents linked to this section, A to Z by name. */
+  documents: DocumentView[];
+  moreDocuments: boolean;
 };
 
 /**
@@ -130,6 +134,14 @@ export async function loadLinkedRecords(
 ): Promise<LinkedRecords | null> {
   const todos = await listTodosOfSection(q, sectionId, today, limit);
   const quotes = await listQuotesOfSection(q, sectionId, limit);
-  if (todos.rows.length === 0 && quotes.rows.length === 0) return null;
-  return { todos: todos.rows, moreTodos: todos.more, quotes: quotes.rows, moreQuotes: quotes.more };
+  const documents = await listDocumentsOfSection(q, sectionId, limit);
+  if (todos.rows.length === 0 && quotes.rows.length === 0 && documents.rows.length === 0) return null;
+  return {
+    todos: todos.rows,
+    moreTodos: todos.more,
+    quotes: quotes.rows,
+    moreQuotes: quotes.more,
+    documents: documents.rows,
+    moreDocuments: documents.more,
+  };
 }

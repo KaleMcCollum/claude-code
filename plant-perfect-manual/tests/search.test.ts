@@ -30,7 +30,8 @@ const doc = (text: string): RichDoc => ({
 /**
  * What a search that finds nothing hands back: every group the page draws,
  * empty. (The six groups of operations records have their own tests, in
- * tests/search-records.test.ts.)
+ * tests/search-records.test.ts, and document names in
+ * tests/search-documents.test.ts.)
  */
 const NOTHING_FOUND = {
   sections: [],
@@ -44,6 +45,7 @@ const NOTHING_FOUND = {
   payments: [],
   orders: [],
   milestones: [],
+  documents: [],
   moreNotes: false,
   moreComments: false,
   moreTodos: false,
@@ -52,6 +54,7 @@ const NOTHING_FOUND = {
   morePayments: false,
   moreOrders: false,
   moreMilestones: false,
+  moreDocuments: false,
 };
 
 const tree = () => asSystem((db) => loadTree(db));

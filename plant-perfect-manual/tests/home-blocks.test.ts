@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem, asUser } from "@/db/client";
+import { linkDocumentToSection, loadDocument, recordDocument, removeDocument, restoreDocument, takeOffDocument } from "@/lib/documents";
 import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { addMilestone, removeMilestone, setMilestoneStatus, tieValue } from "@/lib/milestones";
 import { addOrder, setOrderStatus } from "@/lib/orders";
@@ -11,8 +12,10 @@ import { archiveSection, flattenTree, loadTree, renameSection, restoreSection } 
 import { addTodo, removeTodo, tickTodo } from "@/lib/todos";
 import { addVendor, removeVendor } from "@/lib/vendors";
 import { actorFor, insertUser, withTestDatabase } from "./helpers/db";
+import { sampleFile, storeFile, withTestFiles } from "./helpers/files";
 
 withTestDatabase();
+withTestFiles();
 
 /**
  * A home section's page shows the first rows of its list between Official
@@ -22,8 +25,8 @@ withTestDatabase();
  * also while the list is empty, so the first record can be added from it.
  *
  * Any section also shows the records linked to it ("Linked records"): its
- * to-dos that are not done and its quotes, and nothing at all when
- * nothing is linked.
+ * to-dos that are not done, its quotes and the documents linked to it,
+ * and nothing at all when nothing is linked.
  */
 
 const TODAY = "2026-11-30";
@@ -270,6 +273,45 @@ describe("the records linked to a section", () => {
     const seen = await asUser(karen.id, (tx) => loadLinkedRecords(tx, signage, TODAY));
     expect(seen!.todos).toHaveLength(3);
     expect(seen!.quotes).toHaveLength(2);
+  });
+
+  it("shows the documents linked to it, A to Z; a document alone is enough for the block to be there", async () => {
+    const upload = async (name: string, bytes: Uint8Array) => (await recordDocument(kale, { key: await storeFile(bytes), name })).id;
+    const offices = flattenTree(await asSystem((db) => loadTree(db))).find((node) => node.title === "Offices and Finishing")!.id;
+    expect(await linked(offices)).toBeNull();
+    const plan = await upload("Office floor plan.pdf", sampleFile.pdf("plan"));
+    const paint = await upload("paint colours.jpg", sampleFile.jpeg("paint"));
+    const lights = await upload("Lighting quote.pdf", sampleFile.pdf("lights"));
+    // In the library but linked to no section, or to another one: not this section's.
+    await upload("Unfiled.pdf", sampleFile.pdf("unfiled"));
+    for (const id of [plan, paint, lights]) await linkDocumentToSection(kale, id, offices);
+    await linkDocumentToSection(kale, lights, construction);
+    expect(await linked(offices)).toEqual({ todos: [], moreTodos: false, quotes: [], moreQuotes: false, documents: expect.any(Array), moreDocuments: false });
+    const names = async (sectionId: string, limit?: number) => (await linked(sectionId, limit))?.documents.map((document) => document.name);
+    expect(await names(offices)).toEqual(["Lighting quote.pdf", "Office floor plan.pdf", "paint colours.jpg"]);
+    expect((await linked(offices))!.documents[0]).toMatchObject({ id: lights, kindWords: "PDF", viewable: true, uploadedByName: "Kale", path: `/documents/${lights}`, filePath: `/documents/${lights}/file` });
+    expect(await names(construction)).toEqual(["Lighting quote.pdf"]);
+    // Only what is linked to this very section, not to the ones under it.
+    expect(await names(facility)).toEqual([]);
+    // Beside the to-dos and quotes of a section that has them.
+    await linkDocumentToSection(kale, plan, signage);
+    expect(await linked(signage)).toMatchObject({ todos: { length: 3 }, quotes: { length: 2 }, documents: [{ name: "Office floor plan.pdf" }], moreDocuments: false });
+    // Stops at the limit and says there are more.
+    expect(await linked(offices, 2)).toMatchObject({ documents: [{ name: "Lighting quote.pdf" }, { name: "Office floor plan.pdf" }], moreDocuments: true });
+    expect(await linked(offices, 3)).toMatchObject({ documents: { length: 3 }, moreDocuments: false });
+    // A removed document leaves, and comes back restored; one that is taken off is gone, and with the last one the block.
+    await removeDocument(kale, paint);
+    expect(await names(offices)).toEqual(["Lighting quote.pdf", "Office floor plan.pdf"]);
+    await restoreDocument(kale, paint);
+    expect(await names(offices)).toEqual(["Lighting quote.pdf", "Office floor plan.pdf", "paint colours.jpg"]);
+    for (const id of [plan, paint, lights]) {
+      const view = (await asSystem((db) => loadDocument(db, id)))!;
+      await takeOffDocument(kale, view.sections.find((section) => section.id === offices)!.linkId);
+    }
+    expect(await linked(offices)).toBeNull();
+    // An Advisor sees a section's documents.
+    const karen = await asSystem(async (db) => (await db.query.users.findMany()).find((user) => user.name === "Karen")!);
+    expect((await asUser(karen.id, (tx) => loadLinkedRecords(tx, signage, TODAY)))!.documents).toHaveLength(1);
   });
 
   it("a section that was archived keeps its records linked, and shows them again when it is restored", async () => {

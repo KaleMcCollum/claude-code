@@ -3,6 +3,8 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Queryable } from "@/db/client";
 import {
   comments,
+  documentLinks,
+  documents,
   noteSections,
   notes,
   officialVersions,
@@ -21,6 +23,8 @@ import { type NoteSectionLink, businessFilterTags, loadNoteSectionLinks } from "
 import { paymentTitle } from "./payments";
 import { type ProposalTitleFields, sectionAndBelow, titleFieldsFor } from "./proposals";
 import {
+  DOC_KIND_WORDS,
+  type DocKind,
   type OrderStatus,
   PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -28,6 +32,8 @@ import {
   type QuoteStatus,
   RECORDS_KIND_PATHS,
   type TodoStatus,
+  documentPath,
+  formatFileSize,
   milestoneOnTimelinePath,
   todoPath,
 } from "./record-fields";
@@ -40,8 +46,9 @@ import { vendorLabel, vendorLabelFor } from "./vendors";
  * Global search. It covers section names, current official text, notes
  * (which are also the Discussion), comments (on notes and on proposals),
  * proposals, and the operations records: to-dos, quotes, vendors,
- * payments, order deadlines and the milestones of the timeline. Document
- * names join when the documents library is built.
+ * payments, order deadlines, the milestones of the timeline, and the
+ * documents of the library (by their names; what is inside a file is not
+ * searched).
  *
  * What is searched in each kind of record, and what its filters look at:
  *
@@ -58,8 +65,10 @@ import { vendorLabel, vendorLabelFor } from "./vendors";
  *                  order-by date. No section.
  *   Milestone      name. Date: the date it shows (its own, or its tied
  *                  record's). No section, no business.
+ *   Document       its name only. Date: the day it was added. Section:
+ *                  the sections it is linked to.
  *
- * "Written by" is who added the record. Removed records are never found,
+ * "Written by" is who added the record (for a document: who uploaded it). Removed records are never found,
  * and amounts are not searched. A kind that lacks what a filter asks
  * about is left out while that filter is in use, as section names are.
  */
@@ -184,6 +193,16 @@ export type MilestoneHit = RecordHit & {
   statusWords: string | null;
 };
 
+export type DocumentHit = RecordHit & {
+  name: string;
+  kind: DocKind;
+  /** The type as a plain word: "PDF", "Photo", "Word". */
+  kindWords: string;
+  /** "340 KB". */
+  sizeWords: string;
+  businessTag: BusinessTag | null;
+};
+
 export type SearchFilters = {
   /** First and last day to include, as "YYYY-MM-DD" in US Central time. */
   from?: string | null;
@@ -210,6 +229,8 @@ export type SearchResults = {
   payments: PaymentHit[];
   orders: OrderHit[];
   milestones: MilestoneHit[];
+  /** Documents of the library whose name matches, the newest added first, at most MAX_PER_TYPE. */
+  documents: DocumentHit[];
   /** True when there were more matches than the list shows. */
   moreNotes: boolean;
   moreComments: boolean;
@@ -219,6 +240,7 @@ export type SearchResults = {
   morePayments: boolean;
   moreOrders: boolean;
   moreMilestones: boolean;
+  moreDocuments: boolean;
 };
 
 export const MAX_PER_TYPE = 50;
@@ -232,12 +254,14 @@ type RecordResults = Pick<
   | "payments"
   | "orders"
   | "milestones"
+  | "documents"
   | "moreTodos"
   | "moreQuotes"
   | "moreVendors"
   | "morePayments"
   | "moreOrders"
   | "moreMilestones"
+  | "moreDocuments"
 >;
 
 const NO_RECORDS: RecordResults = {
@@ -247,12 +271,14 @@ const NO_RECORDS: RecordResults = {
   payments: [],
   orders: [],
   milestones: [],
+  documents: [],
   moreTodos: false,
   moreQuotes: false,
   moreVendors: false,
   morePayments: false,
   moreOrders: false,
   moreMilestones: false,
+  moreDocuments: false,
 };
 const EMPTY: SearchResults = {
   sections: [],
@@ -775,6 +801,42 @@ async function searchRecords(
             .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.view.id.localeCompare(a.view.id)),
         );
 
+  // Documents: found by their name alone. The date is the day the file was
+  // added, "written by" is who uploaded it, and the section filter looks at
+  // the sections the document is linked to right now.
+  const linkedUnder = (ids: string[]) =>
+    exists(
+      q
+        .select({ one: sql`1` })
+        .from(documentLinks)
+        .where(and(eq(documentLinks.documentId, documents.id), isNull(documentLinks.removedAt), inArray(documentLinks.sectionId, ids))),
+    );
+  const documentRows = await q
+    .select({
+      id: documents.id,
+      name: documents.name,
+      kind: documents.kind,
+      sizeBytes: documents.sizeBytes,
+      businessTag: documents.businessTag,
+      createdAt: documents.createdAt,
+      addedByName: users.name,
+    })
+    .from(documents)
+    .innerJoin(users, eq(users.id, documents.createdBy))
+    .where(
+      and(
+        isNull(documents.removedAt),
+        containsAll(documents.name, words),
+        inDates(centralDay(documents.createdAt)),
+        filters.authorId ? eq(documents.createdBy, filters.authorId) : undefined,
+        sectionIds ? linkedUnder(sectionIds) : undefined,
+        businessTags ? inArray(documents.businessTag, businessTags) : undefined,
+      ),
+    )
+    .orderBy(desc(documents.createdAt), desc(documents.id))
+    .limit(MAX_PER_TYPE + 1);
+  const foundDocuments = cutHits(documentRows);
+
   return {
     todos: foundTodos.hits.map((row) => ({
       id: row.id,
@@ -857,11 +919,25 @@ async function searchRecords(
       createdAt: found.createdAt,
       addedByName: found.createdByName,
     })),
+    documents: foundDocuments.hits.map((row) => ({
+      id: row.id,
+      href: documentPath(row.id),
+      name: row.name,
+      kind: row.kind,
+      kindWords: DOC_KIND_WORDS[row.kind],
+      sizeWords: formatFileSize(row.sizeBytes),
+      // (A document has no long text: what is inside a file is not searched.)
+      excerpt: null,
+      businessTag: row.businessTag,
+      createdAt: row.createdAt,
+      addedByName: row.addedByName,
+    })),
     moreTodos: foundTodos.more,
     moreQuotes: foundQuotes.more,
     moreVendors: foundVendors.more,
     morePayments: foundPayments.more,
     moreOrders: foundOrders.more,
     moreMilestones: foundMilestones.more,
+    moreDocuments: foundDocuments.more,
   };
 }

@@ -6,6 +6,17 @@ import { afterAll, describe, expect, it } from "vitest";
 import { type Db, sqlErrorText } from "@/db/client";
 import * as schema from "@/db/schema";
 import { SEED_RECORDS_HOMES, SEED_SECTIONS } from "@/db/seed";
+import {
+  DECIDED_KEEPS_FILES,
+  linkDocumentToSection,
+  listAttachments,
+  listDocuments,
+  loadDocument,
+  recordDocument,
+  removeDocument,
+  startUpload,
+  takeOffDocument,
+} from "@/lib/documents";
 import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { addMilestone, listMilestones, loadTimeline, tieValue } from "@/lib/milestones";
 import { approvalLine, listVersions, loadOfficial, saveOfficial } from "@/lib/official";
@@ -35,6 +46,10 @@ import { loadComingUp, loadTodayTodos } from "@/lib/today";
 import { addTodo, listTodos, tickTodo, todoStartFromNote, todosForNotes } from "@/lib/todos";
 import { addUser, listAssignable, removeUser } from "@/lib/users";
 import { NEW_VENDOR, addVendor, listRemovedVendors, listVendors } from "@/lib/vendors";
+import { sampleFile, storeFile, streamOf, testStore, withTestFiles } from "./helpers/files";
+
+// (The last test uploads files: they go into a folder of this test file's own.)
+withTestFiles();
 
 /**
  * Official text saved before proposals existed (Phases 1 and 2) must come
@@ -60,6 +75,10 @@ import { NEW_VENDOR, addVendor, listRemovedVendors, listVendors } from "@/lib/ve
  * 0015), with vendors, order deadlines, quotes and payments in every state,
  * and applies the steps for to-dos and the milestones of the timeline.
  *
+ * The seventh starts from the database as the third slice left it (step
+ * 0017), with every kind of record, notes and proposals, and applies the
+ * steps for the documents library.
+ *
  * All write their starting data with full database access, which the rule
  * against back-dating does not bind, so they need no `allow_set_time` switch.
  */
@@ -77,6 +96,8 @@ const LAST_PHASE_3_REVIEW_STEP = "0011_decisions_review_security";
 const LAST_RECORDS_SLICE_1_STEP = "0013_records_security";
 /** The last database step of Phase 4's second slice (quotes and payments). */
 const LAST_RECORDS_SLICE_2_STEP = "0015_quotes_payments_security";
+/** The last database step of Phase 4's third slice (to-dos and milestones). */
+const LAST_RECORDS_SLICE_3_STEP = "0017_todos_milestones_security";
 
 type Handle = {
   db: Db;
@@ -1376,5 +1397,277 @@ describe("a database with quotes and payments that gets the steps for to-dos and
     expect(found.payments.map((hit) => hit.title)).toEqual(["$85.50 to County permit office", "$2,100.00 to Sam, Prairie Sign Works"]);
     expect(found.milestones.map((hit) => hit.name)).toEqual(["Front sign up"]);
     expect((await listTodos(db, today)).rows.map((todo) => todo.id)).toEqual([call.id]);
+  });
+});
+
+describe("a database with every kind of record that gets the steps for the documents library", () => {
+  const actor = async (db: Db, email: string): Promise<Actor> => {
+    const [row] = await db
+      .select({
+        id: schema.users.id,
+        name: schema.users.name,
+        email: schema.users.email,
+        roleKey: schema.users.roleKey,
+        roleName: schema.roles.name,
+        permissions: schema.roles.permissions,
+      })
+      .from(schema.users)
+      .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+      .where(eq(schema.users.email, email));
+    return row;
+  };
+
+  it("keeps every record exactly as it was, adds the library empty, and files can be added to what was there before", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_RECORDS_SLICE_3_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    const casey = await person("Casey", "casey@example.com", "owner");
+    await person("Karen", "karen@example.com", "advisor");
+    // The starting sections as first-time setup made them, the five home sections marked.
+    const homeOf = (top: string, child: string | null) =>
+      Object.entries(SEED_RECORDS_HOMES).find(([, place]) => place.top === top && place.child === child)?.[0] ?? null;
+    for (const [i, top] of SEED_SECTIONS.entries()) {
+      const parent = await one<{ id: string }>(
+        sql`insert into sections (title, position, records_home) values (${top.title}, ${i + 1}, ${homeOf(top.title, null)}::records_kind) returning id`,
+      );
+      for (const [j, title] of top.children.entries()) {
+        await db.execute(
+          sql`insert into sections (title, position, parent_id, records_home) values (${title}, ${j + 1}, ${parent.id}, ${homeOf(top.title, title)}::records_kind)`,
+        );
+      }
+    }
+    const sectionId = async (title: string) => (await one<{ id: string }>(sql`select id from sections where title = ${title}`)).id;
+    const signage = await sectionId("Signage");
+    const wages = await sectionId("Wages");
+    const hiring = await sectionId("Hiring");
+
+    // What the owners recorded with the first three slices: a vendor, an order deadline ...
+    const signs = (
+      await one<{ id: string }>(sql`
+        insert into vendors (name, company, business_tag, created_by, updated_by, created_at, updated_at)
+        values ('Sam', 'Prairie Sign Works', 'garden_center', ${kale}, ${kale}, now() - interval '9 days', now() - interval '9 days')
+        returning id`)
+    ).id;
+    const posts = (
+      await one<{ id: string }>(sql`
+        insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at)
+        values (${signs}, 'Sign posts', '2026-12-03', 'not_started', now() - interval '7 days', ${kale}, ${kale}, ${kale}, now() - interval '7 days', now() - interval '7 days')
+        returning id`)
+    ).id;
+    // ... quotes (one of them removed) ...
+    const frontSign = (
+      await one<{ id: string }>(sql`
+        insert into quotes (project, vendor_id, amount_cents, work_date, status, status_at, status_by, business_tag, section_id, created_by, updated_by, created_at, updated_at)
+        values ('Front sign', ${signs}, 420050, '2027-01-12', 'approved', now() - interval '2 days', ${casey}, 'garden_center', ${signage}, ${kale}, ${casey}, now() - interval '6 days', now() - interval '2 days')
+        returning id`)
+    ).id;
+    const oldQuote = (
+      await one<{ id: string }>(sql`
+        insert into quotes (project, vendor_id, status, status_at, status_by, business_tag, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Patio pots', ${signs}, 'received', now() - interval '4 days', ${casey}, 'both', ${casey}, ${kale}, now() - interval '4 days', now() - interval '1 day', now() - interval '1 day', ${kale})
+        returning id`)
+    ).id;
+    // ... payments, to a vendor and to a typed name ...
+    const deposit = (
+      await one<{ id: string }>(sql`
+        insert into payments (paid_on, vendor_id, amount_cents, method, purpose, business_tag, quote_id, created_by, updated_by, created_at, updated_at)
+        values ('2026-11-28', ${signs}, 210000, 'check', 'Half up front', 'garden_center', ${frontSign}, ${casey}, ${casey}, now() - interval '2 days', now() - interval '2 days')
+        returning id`)
+    ).id;
+    await db.execute(sql`
+      insert into payments (paid_on, paid_to, amount_cents, method, purpose, business_tag, created_by, updated_by, created_at, updated_at)
+      values ('2026-11-29', 'County permit office', 8550, 'card', 'Sign permit', 'both', ${kale}, ${kale}, now() - interval '1 day', now() - interval '1 day')`);
+    // ... a note filed under a section, with a to-do made from it, another to-do that is done, one removed ...
+    await db.execute(sql`insert into daily_logs (log_date, created_by) values ('2026-11-20', ${kale})`);
+    const note = (
+      await one<{ id: string }>(sql`
+        insert into notes (body, body_text, log_date, business_tag, sorted_at, sorted_by, created_by, updated_by, created_at)
+        values (${doc("The sign shop sent its permit")}::jsonb, 'The sign shop sent its permit', '2026-11-20', 'garden_center', '2026-11-20T19:00:00Z', ${kale}, ${kale}, ${kale}, '2026-11-20T18:00:00Z')
+        returning id`)
+    ).id;
+    await db.execute(sql`insert into note_sections (note_id, section_id, created_by, created_at) values (${note}, ${signage}, ${kale}, '2026-11-20T19:00:00Z')`);
+    const todo = (
+      await one<{ id: string }>(sql`
+        insert into todos (title, description, description_text, assigned_to, due_date, status, status_at, status_by, priority, business_tag, section_id, source_note_id, created_by, updated_by, created_at, updated_at)
+        values ('File the sign permit', ${doc("In the blue folder.")}::jsonb, 'In the blue folder.', ${casey}, '2026-12-01', 'in_progress', now() - interval '1 day', ${casey}, 'high', 'garden_center', ${signage}, ${note},
+                ${kale}, ${casey}, now() - interval '3 days', now() - interval '1 day')
+        returning id`)
+    ).id;
+    await db.execute(sql`
+      insert into todos (title, status, status_at, status_by, created_by, updated_by, created_at, updated_at)
+      values ('Measure the sign post', 'done', now() - interval '2 days', ${kale}, ${kale}, ${kale}, now() - interval '5 days', now() - interval '2 days')`);
+    await db.execute(sql`
+      insert into todos (title, status, status_at, status_by, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+      values ('Neon sign idea', 'open', now() - interval '5 days', ${casey}, ${casey}, ${casey}, now() - interval '5 days', now() - interval '4 days', now() - interval '4 days', ${casey})`);
+    // ... milestones: one with its own date, one tied to each kind of record ...
+    await db.execute(sql`
+      insert into milestones (name, target_date, status, status_at, status_by, assigned_to, created_by, updated_by, created_at, updated_at)
+      values ('Doors open', '2027-03-01', 'not_started', now() - interval '3 days', ${kale}, ${casey}, ${kale}, ${kale}, now() - interval '3 days', now() - interval '3 days')`);
+    await db.execute(sql`insert into milestones (name, tied_quote_id, created_by, updated_by, created_at, updated_at) values ('Front sign up', ${frontSign}, ${kale}, ${kale}, now() - interval '3 days', now() - interval '3 days')`);
+    await db.execute(sql`insert into milestones (name, tied_order_id, created_by, updated_by, created_at, updated_at) values ('Posts ordered', ${posts}, ${casey}, ${casey}, now() - interval '3 days', now() - interval '3 days')`);
+    await db.execute(sql`insert into milestones (name, tied_todo_id, created_by, updated_by, created_at, updated_at) values ('Permit filed', ${todo}, ${kale}, ${kale}, now() - interval '3 days', now() - interval '3 days')`);
+    // ... and proposals: one approved with its official version, one declined, one still open.
+    const approved = await db.transaction(async (tx) => {
+      const [{ id }] = rowsOf<{ id: string }>(
+        await tx.execute(sql`
+          insert into proposals (type, title, section_id, proposed_official, proposed_official_text, proposed_by, status, decided_at, decided_by, decided_alone, created_at)
+          values ('decision', 'Starting wage', ${wages}, ${doc("$15.00/hr")}::jsonb, '$15.00/hr', ${kale}, 'approved', now() - interval '3 days', ${casey}, false, now() - interval '4 days')
+          returning id`),
+      );
+      await tx.execute(sql`insert into approvals (proposal_id, user_id, revision, created_at) values (${id}, ${kale}, 1, now() - interval '4 days')`);
+      await tx.execute(sql`insert into approvals (proposal_id, user_id, revision, created_at) values (${id}, ${casey}, 1, now() - interval '3 days')`);
+      await tx.execute(sql`
+        insert into official_versions (section_id, version, content, content_text, created_by, created_at, proposal_id)
+        values (${wages}, 1, ${doc("$15.00/hr")}::jsonb, '$15.00/hr', ${casey}, now() - interval '3 days', ${id})`);
+      return id;
+    });
+    // (Written straight into the table as declined. Its proposer's approval is left out: the database takes no
+    // approval on a declined proposal, from anyone.)
+    const declined = (
+      await one<{ id: string }>(sql`
+        insert into proposals (type, title, section_id, proposed_official, proposed_official_text, proposed_by, status, decided_at, decided_by, created_at)
+        values ('decision', 'Hire in June', ${hiring}, ${doc("We hire in June.")}::jsonb, 'We hire in June.', ${kale}, 'declined', now() - interval '2 days', ${casey}, now() - interval '3 days')
+        returning id`)
+    ).id;
+    const open = (
+      await one<{ id: string }>(sql`
+        insert into proposals (type, title, section_id, business_tag, proposed_official, proposed_official_text, proposed_by, created_at)
+        values ('decision', 'Hire in March', ${hiring}, 'coffee_shop', ${doc("We hire in March.")}::jsonb, 'We hire in March.', ${casey}, now() - interval '1 day')
+        returning id`)
+    ).id;
+    await db.execute(sql`insert into approvals (proposal_id, user_id, revision, created_at) values (${open}, ${casey}, 1, now() - interval '1 day')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'quote.added', 'quote', ${frontSign}, 'Added the quote "Front sign" (Sam, Prairie Sign Works)')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${casey}, 'todo.status_set', 'todo', ${todo}, 'Set the to-do "File the sign permit" to In progress')`);
+
+    const whole = async (table: ReturnType<typeof sql>) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    const everything = async () => ({
+      vendors: await whole(sql`vendors`),
+      orders: await whole(sql`order_deadlines`),
+      quotes: await whole(sql`quotes`),
+      payments: await whole(sql`payments`),
+      todos: await whole(sql`todos`),
+      milestones: await whole(sql`milestones`),
+      sections: await whole(sql`sections`),
+      proposals: await whole(sql`proposals`),
+      approvals: await whole(sql`approvals`),
+      versions: await whole(sql`official_versions`),
+      notes: await whole(sql`notes`),
+      filings: await whole(sql`note_sections`),
+      users: await whole(sql`users`),
+      log: await whole(sql`activity_log`),
+      roles: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(r) as row from roles r order by r.key`)).map((r) => r.row),
+    });
+    const before = await everything();
+    expect([before.vendors.length, before.orders.length, before.quotes.length, before.payments.length, before.todos.length, before.milestones.length]).toEqual([1, 1, 2, 2, 3, 4]);
+    expect([before.sections.length, before.proposals.length, before.approvals.length, before.notes.length, before.log.length]).toEqual([39, 3, 3, 1, 2]);
+    const tables = async () =>
+      rowsOf<{ name: string }>(await db.execute(sql`select tablename as name from pg_tables where schemaname = 'public' and tablename in ('documents', 'document_links') order by 1`)).map((t) => t.name);
+    expect(await tables()).toEqual([]);
+
+    // Now the steps for the documents library.
+    await handle.migrate(REAL_FOLDER);
+
+    // Not one existing row changed: no record of any kind, no section, no proposal with its approvals and
+    // versions, no note, person or role, and no line was written into the activity log.
+    expect(await everything()).toEqual(before);
+    // The two new tables are there, empty, and protected like the others.
+    expect(await tables()).toEqual(["document_links", "documents"]);
+    expect(await db.select().from(schema.documents)).toEqual([]);
+    expect(await db.select().from(schema.documentLinks)).toEqual([]);
+    const guarded = rowsOf<{ name: string; protected: boolean; deletes: boolean }>(
+      await db.execute(sql`
+        select c.relname as name, c.relrowsecurity as protected, has_table_privilege('ppf_app', c.oid, 'DELETE') as deletes
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname in ('documents', 'document_links') order by 1`),
+    );
+    expect(guarded).toEqual([
+      { name: "document_links", protected: true, deletes: false },
+      { name: "documents", protected: true, deletes: false },
+    ]);
+
+    // And people carry on: files are added to the records that were there long before.
+    useAsTheAppDatabase(handle);
+    const [kaleNow, caseyNow, karenNow] = [await actor(db, "kale@example.com"), await actor(db, "casey@example.com"), await actor(db, "karen@example.com")];
+    const today = "2026-11-30";
+    expect(await listDocuments(db)).toEqual({ rows: [], more: false });
+    expect(await loadLinkedRecords(db, signage, today)).toMatchObject({ todos: [{ title: "File the sign permit" }], quotes: [{ project: "Front sign" }], documents: [] });
+    expect((await search(db, await loadTree(db), "sign")).documents).toEqual([]);
+    const upload = async (by: Actor, name: string, bytes: Uint8Array, attachTo?: { kind: string; id: string }) => {
+      // The two steps of an upload, with the bytes put into the store in between.
+      const start = await startUpload(by);
+      await testStore().receive(start.key, streamOf(bytes), bytes.length);
+      return (await recordDocument(by, { key: start.key, name, attachTo })).id;
+    };
+    await expect(startUpload(karenNow)).rejects.toThrow("You don't have permission to do that.");
+    await expect(recordDocument(karenNow, { key: await storeFile(sampleFile.pdf("sneaky")), name: "Sneaky.pdf" })).rejects.toThrow("You don't have permission to do that.");
+
+    const quoteScan = await upload(kaleNow, "Front sign quote.pdf", sampleFile.pdf("quote"), { kind: "quote", id: frontSign });
+    const receipt = await upload(caseyNow, "Deposit receipt.jpg", sampleFile.jpeg("receipt"), { kind: "payment", id: deposit });
+    const permit = await upload(kaleNow, "Sign permit.png", sampleFile.png("permit"), { kind: "note", id: note });
+    const survey = await upload(kaleNow, "Wage survey.xlsx", sampleFile.zip("survey"), { kind: "proposal", id: approved });
+    const refusedPaper = await upload(kaleNow, "June plan.docx", sampleFile.zip("june"), { kind: "proposal", id: declined });
+    const draft = await upload(caseyNow, "March plan.txt", sampleFile.text("Hire two people in March."), { kind: "proposal", id: open });
+    const loose = await upload(caseyNow, "Shop floor plan.pdf", sampleFile.pdf("floor plan"));
+    await expect(upload(kaleNow, "Pots.pdf", sampleFile.pdf("pots"), { kind: "quote", id: oldQuote })).rejects.toThrow("That quote was removed. Restore it first.");
+
+    // A file added on a record starts with that record's business.
+    const view = async (id: string) => (await loadDocument(db, id))!;
+    expect([(await view(quoteScan)).businessTag, (await view(receipt)).businessTag, (await view(permit)).businessTag, (await view(survey)).businessTag, (await view(draft)).businessTag, (await view(loose)).businessTag]).toEqual([
+      "garden_center",
+      "garden_center",
+      "garden_center",
+      null,
+      "coffee_shop",
+      null,
+    ]);
+    expect((await view(quoteScan)).records.map((use) => [use.kindWords, use.label])).toEqual([["Quote", "Front sign (Sam, Prairie Sign Works)"]]);
+    expect((await view(receipt)).records.map((use) => [use.kindWords, use.label])).toEqual([["Payment", "$2,100.00 to Sam, Prairie Sign Works"]]);
+    expect((await view(permit)).records.map((use) => [use.kindWords, use.label])).toEqual([["Note", "Note by Kale, Nov 20, 2026"]]);
+    expect((await view(survey)).records.map((use) => [use.kindWords, use.label, use.canTakeOff])).toEqual([["Proposal", "Starting wage", false]]);
+    expect((await view(refusedPaper)).records.map((use) => [use.label, use.canTakeOff])).toEqual([["Hire in June", false]]);
+    expect((await view(draft)).records.map((use) => [use.label, use.canTakeOff])).toEqual([["Hire in March", true]]);
+    expect((await listAttachments(db, "quote", frontSign)).map((file) => [file.document.name, file.addedByName])).toEqual([["Front sign quote.pdf", "Kale"]]);
+    expect((await listAttachments(db, "payment", deposit)).map((file) => file.document.name)).toEqual(["Deposit receipt.jpg"]);
+    expect((await listAttachments(db, "note", note)).map((file) => file.document.name)).toEqual(["Sign permit.png"]);
+    // The proposals decided before the library existed keep their files; the open one can still lose its.
+    await expect(takeOffDocument(caseyNow, (await view(survey)).records[0].linkId)).rejects.toThrow(DECIDED_KEEPS_FILES);
+    await expect(takeOffDocument(caseyNow, (await view(refusedPaper)).records[0].linkId)).rejects.toThrow(DECIDED_KEEPS_FILES);
+    await takeOffDocument(kaleNow, (await view(draft)).records[0].linkId);
+    expect(await listAttachments(db, "proposal", open)).toEqual([]);
+
+    // Linked to sections that were there before; the library, a section's page and search show them.
+    await linkDocumentToSection(kaleNow, loose, signage);
+    await linkDocumentToSection(caseyNow, quoteScan, signage);
+    await expect(linkDocumentToSection(karenNow, receipt, signage)).rejects.toThrow("You don't have permission to do that.");
+    expect((await listDocuments(db)).rows.map((document) => document.name)).toEqual([
+      "Deposit receipt.jpg",
+      "Front sign quote.pdf",
+      "June plan.docx",
+      "March plan.txt",
+      "Shop floor plan.pdf",
+      "Sign permit.png",
+      "Wage survey.xlsx",
+    ]);
+    expect((await listDocuments(db, { sectionId: signage })).rows.map((document) => document.name)).toEqual(["Front sign quote.pdf", "Shop floor plan.pdf"]);
+    expect((await listDocuments(db, { business: "coffee_shop" })).rows.map((document) => document.name)).toEqual(["March plan.txt"]);
+    expect((await loadLinkedRecords(db, signage, today))!.documents.map((document) => document.name)).toEqual(["Front sign quote.pdf", "Shop floor plan.pdf"]);
+    const found = await search(db, await loadTree(db), "sign");
+    expect(found.documents.map((hit) => hit.name).sort()).toEqual(["Front sign quote.pdf", "Sign permit.png"]);
+    expect(found.quotes.map((hit) => hit.project)).toEqual(["Front sign"]);
+    expect(found.todos.map((hit) => hit.title)).toEqual(["File the sign permit", "Measure the sign post"]);
+    // Removing a document hides it where it was attached; the old records are as they were.
+    await removeDocument(caseyNow, quoteScan);
+    expect(await listAttachments(db, "quote", frontSign)).toEqual([]);
+    expect((await loadLinkedRecords(db, signage, today))!.documents.map((document) => document.name)).toEqual(["Shop floor plan.pdf"]);
+    const after = await everything();
+    for (const kind of ["vendors", "orders", "quotes", "payments", "todos", "milestones", "sections", "proposals", "approvals", "versions", "notes", "filings", "users", "roles"] as const) {
+      expect(after[kind], kind).toEqual(before[kind]);
+    }
   });
 });

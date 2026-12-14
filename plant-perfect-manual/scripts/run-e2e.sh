@@ -63,6 +63,8 @@ for name in "${TESTS[@]}"; do
   export SEED_OWNERS="Kale <kale@example.com>, Casey <casey@example.com>"
   export PGLITE_DIR="$DATA/db"
   export EMAIL_OUTBOX_DIR="$DATA/outbox"
+  # Uploaded files go into a folder of the test's own, thrown away with its database.
+  export FILES_DIR="$DATA/files"
   export APP_URL="http://localhost:$PORT"
   export NEXT_TELEMETRY_DISABLED=1
   # The activity log shows 50 rows a page. A smaller page lets the test turn

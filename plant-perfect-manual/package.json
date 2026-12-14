@@ -22,6 +22,7 @@
     "@tiptap/starter-kit": "^3.33.1",
     "drizzle-orm": "^0.45.4",
     "next": "16.4.6",
+    "pdfjs-dist": "^6.5.438",
     "postgres": "^4.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
