@@ -449,6 +449,10 @@
   min-width: 0;
 }
 
+.todo-quick-boxes .input {
+  height: 42px;
+}
+
 .todo-quick-boxes .input.short {
   width: 170px;
 }
@@ -746,6 +750,7 @@
 
   .todo-quick-boxes .input,
   .todo-quick-boxes .btn {
+    height: 44px;
     min-height: 44px;
   }
 

@@ -2680,7 +2680,8 @@ async function main() {
   await shot(mobile, "p3-phone-10-version-history", { fullPage: true });
   await fits("Version history with a version open");
 
-  // The note actions: Sort, Add comment, Propose, Edit, Remove on one row.
+  // The note actions of its author: Sort, Add comment, Propose, To-do, Edit, Remove. Each
+  // is easy to tap, and together they take at most two rows.
   await mobile.getByRole("link", { name: "New note" }).tap();
   const mobileBox = mobile.getByRole("textbox", { name: "New note" });
   await mobileBox.waitFor();
@@ -2690,12 +2691,14 @@ async function main() {
   const phoneNote = mobile.getByRole("article", { name: /^Note by Casey/ }).filter({ hasText: "awning" });
   await phoneNote.waitFor();
   await mobile.getByRole("button", { name: "Cancel" }).tap();
-  const actionTops = await phoneNote.locator(".note-actions > *").evaluateAll((items) => items.map((el) => Math.round(el.getBoundingClientRect().top)));
-  check("on a phone the five note actions fit on one row", actionTops.length === 5 && new Set(actionTops).size === 1, JSON.stringify(actionTops));
+  const noteActions = await phoneNote.locator(".note-actions > *").evaluateAll((items) =>
+    items.map((el) => ({ name: el.textContent.trim(), top: Math.round(el.getBoundingClientRect().top), height: el.getBoundingClientRect().height })),
+  );
+  check("on a phone a note's author has six actions, each at least 44 pixels tall, on at most two rows", noteActions.map((action) => action.name).join("|") === "Sort|Add comment|Propose|To-do|Edit|Remove" && noteActions.every((action) => action.height >= 44) && new Set(noteActions.map((action) => action.top)).size <= 2, JSON.stringify(noteActions));
   check("on a phone Propose on a note is easy to tap", (await height(phoneNote.getByRole("link", { name: /^Propose from note/ }))) >= 44);
   await mobile.evaluate(() => window.scrollTo(0, 0));
   await shot(mobile, "p3-phone-11-day", { fullPage: true });
-  await fits("A Daily Log day with Propose on the notes");
+  await fits("A Daily Log day with Propose and To-do on the notes");
 
   // Settings on a phone: the message about a name with a character in it that cannot be
   // seen (here one that came along with a paste, between "Sam" and "my").

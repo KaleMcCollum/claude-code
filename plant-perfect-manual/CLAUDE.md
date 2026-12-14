@@ -392,6 +392,22 @@ of the slice before.
   one server to the next. `sameProject` on a quote counts them,
   `compareQuotes` hands them over together, and the address of that page
   comes from `quoteComparePath`.
+- Quotes have two orders, read from the address with `isQuoteOrder`
+  (`?order=`): by date (the newest date received first; a quote with no
+  date received stands at the day it was added, `QuoteView.addedOn`) and
+  by price (the lowest amount first, no amount last, the same amount in
+  date order). One pair of comparators in `quotes.ts` serves both readers:
+  `listQuotes(q, { business, status, order })` starts on date
+  (`QUOTE_LIST_ORDER`; so the home section's block is in date order too)
+  and `compareQuotes(q, project, { order, limit })` on price
+  (`QUOTE_COMPARE_ORDER`), so the cheapest quote is the first column. The
+  project keeps the name its first quote gave it, whatever the order. The
+  words come from there as well: `quoteListWords(order)` for the line under
+  the list's heading, `compareWords(count, order)` for the side-by-side
+  page, `quoteDateWords(quote, today)` for the line of a row that says
+  which day it stands at, and `quoteCompareOrderPath` for the address of
+  the other order. (A vendor's quotes and a section's linked quotes are
+  still newest added first.)
 - "New vendor" in another record's form: the picker sends `NEW_VENDOR` in
   place of an id, with what was typed in "Company or name".
   `vendorForRecord` then adds the vendor inside the record's own
@@ -432,7 +448,9 @@ of the slice before.
   `listTodos(q, today, { order, show })`, read from the address with
   `isTodoOrder` and `isTodoShow`; the ordering is done in TypeScript
   (`byDueDate`: no date last, then High, Normal, Low, then as added), so
-  it is the same on both databases. The checkbox is `tickTodo` (a tick is
+  it is the same on both databases. What a row says about the due date is
+  `todoDueWords` ("Overdue, was due Nov 3", "Due today", "Due Dec 3").
+  The checkbox is `tickTodo` (a tick is
   Done, an untick Open), the status on the to-do's own page
   `setTodoStatus`. Both hold the row (`requireTodo(..., { lock: true })`),
   so two people ticking the same box in the same moment is one change,
@@ -535,9 +553,18 @@ onto them.
 - The status of a record is changed with `StatusSelect`, in a list row or
   on the record's page: choosing saves (two taps on a phone). Someone who
   cannot change it is shown the word instead, by the page. An order
-  deadline's status can be changed in its list row; a quote's only on the
-  quote's own page (in every list it is a word: "Approved" is too easy to
-  set by a slip, and it is never drawn like the approval of official text).
+  deadline's and a quote's status can be changed in the row of their own
+  list (the owner asked for that on quotes; `QuoteRow` takes the box as
+  `statusBox` and then leaves the word out), a milestone's on the timeline
+  when it has a status of its own. Everywhere else (a home section's
+  block, a vendor's page, "Linked records", Today) a status is a word. A
+  quote's "Approved" is one of four plain choices and is never drawn like
+  the approval of official text.
+- Choices that live in the address (how a list is ordered, what it shows,
+  which view of the timeline) are drawn with `AddressChoices`: plain words
+  in a row, the current one bold and not a link, as the Discussion's are.
+  Never tabs. The usual choice is left out of the address. A choice stays
+  whole on its line with the dot after it (`TIED_DOT` in `words.ts`).
 - Quotes for one project: a row and the quote's page offer `CompareLink`
   ("Compare (n)") when `quote.sameProject` is 2 or more; it leads to
   `/quotes/compare`, which asks `compareQuotes` with whatever the address
@@ -553,11 +580,40 @@ onto them.
   opens `/payments/new?quote=<id>`: the form then starts with that quote,
   its vendor (unless removed) and its business; "Paid on" starts at today.
 - A home section's page draws `HomeBlock` from what `loadHomeBlock` hands
-  back; a later slice adds its kind's rows there (`rowsOf` in
-  `HomeBlock.tsx`) and its add link's words to `words.ts`. (The rules
-  already hand over the timeline's block. Until the screens of that slice
-  draw its rows, `HomeBlock` answers nothing for it: the one line at its
-  top is theirs to take away.)
+  back, for all five lists (`rowsOf` in `HomeBlock.tsx`; the add link's
+  words are in `words.ts`). Any section's page draws `LinkedRecords` from
+  what `loadLinkedRecords` hands back, and nothing at all when that is
+  null. Neither takes an address parameter.
+- To-dos: `TodoRow` (with `TodoTick`, the checkbox that marks one done in
+  one tap; only someone who may manage records gets it, `canTick`) is
+  used by the To-do page, Today and "Linked records". The To-do page opens
+  on `QuickAddTodo` (a title and a date; Ctrl/Cmd+Enter or Save; Return on
+  its own only puts the keyboard away; after a save it is empty again,
+  with the cursor in the title box and Due back at what the address said)
+  and draws the rows under plain headings when they are ordered by person
+  or by section (the rows come in order from `listTodos`; the page only
+  finds where a heading changes). `TodoForm` is the form with every field
+  (`/todo/new`, `/todo/new?note=<id>`, `/todo/<id>/edit`).
+- A note block gets "To-do" beside "Propose" (`canAddTodo`: whoever may
+  manage records, not in a Discussion) and lists the to-dos made from the
+  note wherever the note shows: the four pages that load
+  `proposalsForNotes` also load `todosForNotes` and hand both to
+  `toNoteBlockData`. A note's author then has six actions; on a phone they
+  take up to two rows (`decisions.css`, and the check in `e2e/phase3.cjs`).
+- The timeline: `MilestoneRow` draws a milestone from what the rules say
+  about it (`state`, `lateWords`, `tie`): `milestoneLook` gives the gray
+  of what is done or past, and teal is for `timeline.nextId` alone, which
+  is why a milestone's name is near-black on the timeline page and not
+  the teal of other list titles. The page has two views (`?view=line`),
+  both drawn from `loadTimeline`; each row of "By week" carries the id
+  `milestone-<id>` that search leads to. `MilestoneForm` shows no date
+  and no status box while "Tied to" names a record. The page of a to-do,
+  an order deadline and a quote names the milestones tied to it
+  (`OnTimeline`, drawn only when there are any).
+- Today draws the two blocks `loadToday` hands over (`todos`, `comingUp`)
+  directly under the countdown, always, and the line of five list links
+  at its foot. The search page draws the six groups of records with one
+  piece, `RecordHits`.
 - Pages decide who sees what with `can(user, "manage_records")` and
   `canEditRecord`, and send anyone else away from a form's address
   (`redirect`). They never work out a rule or write a refusal.
@@ -566,21 +622,28 @@ The browser test is `e2e/phase4.cjs`, with `e2e/phase4.seed.ts` (which
 leaves the day and the moment it ran in `phase4-seed.json` beside the test
 database, so the test can say which dates to expect). Each slice adds its
 numbered parts before "Phone", its phone checks to "Phone", and its lists
-to the last part ("Lists with nothing in them"). Every new control that
+to the last part ("Lists with nothing in them"). Slice 3 is parts 21 to
+29; its seed also sets the opening date to 60 days from today, so the
+timeline reads the same whenever the test runs. Every new control that
 only an Owner may have goes into `OWNER_CONTROLS` there, and the Advisor's
 pages are also checked whole with `controlsOf`, so a control nobody thought
 of cannot slip through. `rowsOf`, `factsOf` and `historyOf` read a list or
 a record's page as one line of text (`factsOf` also takes a part of a
 page); `totalsOf` reads the four totals of the payments page and
 `compareOf` the side-by-side table of a project's quotes;
-`heldByQuoteForm` and `heldByPaymentForm` read everything a form holds.
+`heldByQuoteForm`, `heldByPaymentForm`, `heldByTodoForm` and
+`heldByMilestoneForm` read everything a form holds; `weeksOf` reads the
+"By week" view of the timeline (`weeksFor` says what it should read),
+`lineOf` the "Timeline" view, and `hitsOf` one group of search results.
 One thing to know: what sits in a fold that is closed has no `innerText`;
 read it with `textContent` (as `namesOf` does) or open the fold first.
 Another: the parts build on one another. A part that adds a vendor, a
 quote or a payment changes what later parts count ("Removed (14)" at the
 end, the first five rows of a home section's block), so give a new vendor
 a name that sorts after "Northside Electric", and bring the counts of the
-last part in line. The slice 1 parts were left as they were when slice 2
+last part in line. The parts of slice 3 add no vendor, order deadline,
+quote or payment for that reason; what they pin of Today's "Coming up"
+and of the Quotes list is the state the earlier parts leave behind. The slice 1 parts were left as they were when slice 2
 added its seed data: quotes and payments in the seed hang on the vendors
 that were already there.
 

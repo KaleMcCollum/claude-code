@@ -3,11 +3,15 @@
  * adds its parts here. Slice 1 (parts 1 to 10): the lists on their home
  * sections' pages, vendors, order deadlines. Slice 2 (parts 11 to 20):
  * quotes with the side-by-side page, payments with their totals, and a
- * vendor's page listing its quotes, order deadlines and payments. Both
- * slices share "Phone" and "Lists with nothing in them" at the end.
+ * vendor's page listing its quotes, order deadlines and payments. Slice 3
+ * (parts 21 to 29): the two orders of quotes and a status changed from the
+ * list, to-dos, a to-do made from a note, the timeline, Today, linked
+ * records and search. All slices share "Phone" and "Lists with nothing in
+ * them" at the end.
  * Run with scripts/run-e2e.sh (see e2e/helpers.cjs). The vendors, order
- * deadlines, quotes and payments that are already there when the test
- * starts come from e2e/phase4.seed.ts. Everything in both files is made up.
+ * deadlines, quotes, payments, to-dos, milestones and notes that are
+ * already there when the test starts come from e2e/phase4.seed.ts.
+ * Everything in both files is made up.
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -81,6 +85,25 @@ const TOTALS_NOTE = "A payment marked Both is counted under Both, not under eith
 const RANGE_RUNS_BACKWARDS = 'The "From" date is later than the "To" date, so no payment can be in these dates. Change one of the two dates.';
 const REMOVE_QUOTE = "Remove this quote? It is hidden, not deleted, and can be restored from the list of quotes. Payments made for it still name it, with (removed) after the name.";
 const REMOVE_PAYMENT = "Remove this payment? It is hidden, not deleted, and no longer counted in the totals. It can be restored from the list of payments.";
+
+// ---- To-dos, the timeline, Today and search (slice 3): what the test types, and what the
+// app answers with (src/lib/todos.ts, milestones.ts, today.ts).
+const BRACKETS_NOW = "Order sign brackets, 12 inch";
+const BRACKETS_NOTES = "Two brackets, black.  Ask for the 12 inch ones.";
+const PRICE_SIGNS = "Print the price signs";
+const PRICE_SIGNS_NOTES = "Use the   big font -- *not* the script one.";
+const FROM_SIGN_NOTE = "Send the bracket size to the sign company";
+const FROM_SNOW_NOTE = "Mark where the snow goes";
+const WIRING_QUOTE = "Patio wiring (Sam Ortega, Northside Electric)";
+const CUPS_ORDER = "Paper cups, first order (Lena Brandt, Brandt Paper Goods)";
+const REMOVE_TODO = "Remove this to-do? It is hidden, not deleted, and can be restored from the To-do page.";
+const REMOVE_MILESTONE = "Remove this milestone? It is hidden, not deleted, and can be restored from the timeline. The record it is tied to, if any, is not touched.";
+const TIED_HINT = "A milestone that is tied takes its date and its status from that record.";
+const NOT_TIED = "Nothing (it has its own date and status)";
+// The app's three colours for words: near-black, gray, and the one teal.
+const INK = "rgb(17, 17, 17)";
+const GRAY = "rgb(92, 97, 102)";
+const TEAL = "rgb(15, 92, 92)";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const central = (date, options, locale = "en-US") =>
@@ -158,13 +181,15 @@ async function openList(page, address, heading) {
  * anywhere. Every new one is added here.
  */
 const OWNER_CONTROLS =
-  /^(Add vendor|Add order deadline|Add quote|Add payment|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*)$/;
+  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*)$/;
 async function ownerControls(page) {
   const main = mainOf(page);
   return (
     (await main.getByRole("button", { name: OWNER_CONTROLS }).count()) +
     (await main.getByRole("link", { name: OWNER_CONTROLS }).count()) +
-    (await main.getByRole("combobox", { name: OWNER_CONTROLS }).count())
+    (await main.getByRole("combobox", { name: OWNER_CONTROLS }).count()) +
+    // The checkbox that marks a to-do done.
+    (await main.getByRole("checkbox", { name: /^Done: / }).count())
   );
 }
 
@@ -363,6 +388,81 @@ function compareOf(page) {
   });
 }
 
+/** Everything a person can type or choose in the full to-do form, as it is right now. */
+async function heldByTodoForm(form) {
+  return JSON.stringify({
+    title: await form.getByLabel("Title", { exact: true }).inputValue(),
+    dueDate: await form.getByLabel("Due date").inputValue(),
+    assignedTo: await shownIn(form.getByLabel("Assigned to")),
+    status: await chosenIn(form.getByRole("group", { name: "Status" })),
+    priority: await chosenIn(form.getByRole("group", { name: "Priority" })),
+    business: await chosenIn(form.getByRole("group", { name: "Business" })),
+    section: await shownIn(form.getByLabel("Linked section")),
+    description: (await form.getByRole("textbox", { name: "Description" }).innerText()).trim(),
+  });
+}
+
+/** The same for the milestone form. The date and status boxes are there only while it is tied to nothing. */
+async function heldByMilestoneForm(form) {
+  const date = form.getByLabel("Target date");
+  const status = form.getByRole("group", { name: "Status" });
+  return JSON.stringify({
+    name: await form.getByLabel("Name", { exact: true }).inputValue(),
+    tiedTo: await shownIn(form.getByLabel("Tied to")),
+    targetDate: (await date.count()) > 0 ? await date.inputValue() : null,
+    status: (await status.count()) > 0 ? await chosenIn(status) : null,
+    assignedTo: await shownIn(form.getByLabel("Assigned to")),
+  });
+}
+
+/** The Monday of the week a day is in (weeks run from Monday, as on the timeline). */
+const mondayKey = (key) => addDays(key, -((keyAtNoon(key).getUTCDay() + 6) % 7));
+
+/**
+ * The "By week" view of the timeline as one line: each week's heading, a
+ * colon, and its rows; weeks joined with " ## ". The milestones with no
+ * date come last, under their own heading.
+ */
+async function weeksOf(page) {
+  const weeks = page.locator("section.timeline-week");
+  const read = [];
+  for (let at = 0; at < (await weeks.count()); at += 1) {
+    const week = weeks.nth(at);
+    read.push(`${(await week.getByRole("heading", { level: 2 }).innerText()).trim()}: ${(await rowsOf(week)).join(" || ")}`);
+  }
+  return read.join(" ## ");
+}
+/** What the "By week" view should read for these entries (`{ date, row }`), given in the order they were added. */
+function weeksFor(entries, undated = []) {
+  const weeks = [];
+  // (A sort that keeps entries of the same day in the order given.)
+  for (const entry of [...entries].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1))) {
+    const monday = mondayKey(entry.date);
+    let week = weeks.find((one) => one.monday === monday);
+    if (!week) weeks.push((week = { monday, rows: [] }));
+    week.rows.push(entry.row);
+  }
+  const thisWeek = mondayKey(dateKey(new Date()));
+  const said = weeks.map((week) => `Week of ${nearDay(week.monday)}${week.monday === thisWeek ? " (this week)" : ""}: ${week.rows.join(" || ")}`);
+  if (undated.length > 0) said.push(`No date yet: ${undated.join(" || ")}`);
+  return said.join(" ## ");
+}
+/** The "Timeline" view as one line: each mark on the line with its words, top to bottom. */
+async function lineOf(page) {
+  const marks = await page.locator("ol.timeline-line > li").allInnerTexts();
+  return marks.map((mark) => plainSpaces(mark).split(/\n+/).map((line) => line.trim()).filter(Boolean).join(" / ")).join(" || ");
+}
+/** The colour and weight of a milestone's name on the timeline, by its name. */
+const nameLook = (page, name) =>
+  page.locator(".timeline-week .title, .timeline-line .title").filter({ hasText: name }).first().evaluate((el) => getComputedStyle(el).color);
+
+/** The names found by search in one group ("To-dos", "Quotes", ...), joined with "|"; "no group" when the group is not drawn. */
+async function hitsOf(page, group) {
+  const part = page.getByRole("region", { name: group, exact: true });
+  if ((await part.count()) === 0) return "no group";
+  return (await part.locator("ul.results > li > a").allInnerTexts()).map((name) => name.trim()).join("|");
+}
+
 /** "Remove" on a record's page: it asks in place, and this answers yes. Ends with the page saying it was removed. */
 async function removeHere(page, yes) {
   await mainOf(page).getByRole("button", { name: "Remove", exact: true }).click();
@@ -398,14 +498,19 @@ async function main() {
   const WORD_POTS = () => `Clay pots for the patio / Order by ${nearDay(day(5))} · Old Mill Pottery (removed) · Not started`;
   const WORD_ANNUALS = () => `Spring annuals / Order by ${nearDay(day(12))} · Valley Greenhouse Supply · Not started · Garden Center`;
 
-  // The quotes of the seed, as each reads in a list (the same for an Owner and an Advisor:
-  // in a list a quote's status is a word) ...
-  const Q_CUPS = "Paper cups, 10 cases / Lena Brandt, Brandt Paper Goods · $486.00 · Declined · Coffee Shop";
-  const Q_BASKETS = "Spring hanging baskets, 60 / Valley Greenhouse Supply · No amount yet · Requested · Garden Center";
-  const Q_SIGN_NORTHSIDE = () => `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Received · Coffee Shop / Valid until ${nearDay(day(-1))}`;
-  const Q_SIGN_PRAIRIE = () => `Lighted sign for the coffee window / ${PRAIRIE} · $1,850.00 · Received · Coffee Shop / Valid until ${nearDay(day(9))}`;
-  const Q_WIRING = () => `Patio wiring / Sam Ortega, Northside Electric · $4,200.50 · Approved · Garden Center / Valid until ${nearDay(day(20))}`;
-  const Q_PLANTERS = "Clay planters for the entrance / Old Mill Pottery (removed) · $640.00 · Received · Garden Center";
+  // The quotes of the seed, as each reads where its status is a word (a home section's
+  // page, a vendor's page, an Advisor's list) ...
+  // Each row ends with the day the quote stands at when the list is in date order: the date
+  // received, or, for a quote that has none, the day it was added.
+  const addedDay = (daysAgo) => nearDay(dateKey(new Date(seed.at - daysAgo * DAY_MS)));
+  const Q_CUPS = () => `Paper cups, 10 cases / Lena Brandt, Brandt Paper Goods · $486.00 · Declined · Coffee Shop / Date received ${nearDay(day(-8))}`;
+  const Q_BASKETS = () => `Spring hanging baskets, 60 / Valley Greenhouse Supply · No amount yet · Requested · Garden Center / No date received, added ${addedDay(10)}`;
+  const Q_SIGN_NORTHSIDE = () => `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Received · Coffee Shop / Date received ${nearDay(day(-9))} · Valid until ${nearDay(day(-1))}`;
+  const Q_SIGN_PRAIRIE = () => `Lighted sign for the coffee window / ${PRAIRIE} · $1,850.00 · Received · Coffee Shop / Date received ${nearDay(day(-11))} · Valid until ${nearDay(day(9))}`;
+  const Q_WIRING = () => `Patio wiring / Sam Ortega, Northside Electric · $4,200.50 · Approved · Garden Center / Date received ${nearDay(day(-13))} · Valid until ${nearDay(day(20))}`;
+  const Q_PLANTERS = () => `Clay planters for the entrance / Old Mill Pottery (removed) · $640.00 · Received · Garden Center / Date received ${nearDay(day(-24))}`;
+  // On an Owner's Quotes list the status is in a box beside the row, not among its words.
+  const asOwner = (row) => row.replace(/ · (Requested|Received|Approved|Declined)(?= · )/, "");
   // ... and its payments: on the quote's own page a row does not repeat the quote.
   const P_SECOND_HERE = () => `$900.00 to Sam Ortega, Northside Electric / Paid on ${nearDay(day(-3))} · Card · Garden Center / Second payment`;
   const P_DEPOSIT_HERE = () => `$1,200.00 to Sam Ortega, Northside Electric / Paid on ${nearDay(day(-12))} · Check · Garden Center / Deposit, half up front`;
@@ -989,7 +1094,7 @@ async function main() {
   check("8.2 Quotes shows the quotes between Official and Discussion", (await headings(kale)) === "Official|Quotes|Discussion", await headings(kale));
   const quoteBlock = kale.getByRole("region", { name: "Quotes", exact: true });
   rows = await rowsOf(quoteBlock.getByRole("list", { name: "Quotes" }));
-  check("the block lists the five newest quotes, each with its vendor, amount, status as a word and business", rows.join(" || ") === [Q_CUPS, Q_BASKETS, Q_SIGN_NORTHSIDE(), Q_SIGN_PRAIRIE(), Q_WIRING()].join(" || "), rows.join(" || "));
+  check("the block lists the first five quotes by date received, the newest first, each with its vendor, amount, status as a word and business", rows.join(" || ") === [Q_CUPS(), Q_SIGN_NORTHSIDE(), Q_BASKETS(), Q_SIGN_PRAIRIE(), Q_WIRING()].join(" || "), rows.join(" || "));
   check("it says that there are more, and an Owner gets Open the full list and Add quote", (await quoteBlock.locator(".record-list-note").innerText().catch(() => "missing")) === "These are the first 5. The rest are in the full list." && (await linksOf(quoteBlock.locator(".block-head"))) === "Open the full list|Add quote", await linksOf(quoteBlock.locator(".block-head")));
   check("two quotes for one project each offer Compare (2), and the block has no button or box of its own", (await quoteBlock.getByRole("link", { name: "Compare (2)", exact: true }).count()) === 2 && (await quoteBlock.getByRole("button").count()) + (await quoteBlock.getByRole("combobox").count()) === 0 && (await kale.getByRole("button", { name: "Edit official" }).count()) === 1);
   await shot(kale, "p4-desktop-14-home-section-quotes", { fullPage: true });
@@ -1009,12 +1114,14 @@ async function main() {
   section("12. Quotes: the list, the filters, what was removed");
   await openList(kale, "/quotes", "Quotes");
   rows = await rowsOf(quoteList(kale));
-  check("quotes are listed newest first; a quote with no amount says so, and one from a removed vendor still names it", rows.join(" || ") === [Q_CUPS, Q_BASKETS, Q_SIGN_NORTHSIDE(), Q_SIGN_PRAIRIE(), Q_WIRING(), Q_PLANTERS].join(" || "), rows.join(" || "));
+  check("quotes are listed by date received, the newest first, a quote with no date received at the day it was added; a quote with no amount says so, and one from a removed vendor still names it", rows.join(" || ") === [Q_CUPS(), Q_SIGN_NORTHSIDE(), Q_BASKETS(), Q_SIGN_PRAIRIE(), Q_WIRING(), Q_PLANTERS()].map(asOwner).join(" || "), rows.join(" || "));
   const compareLinks = async (page) => (await quoteList(page).getByRole("link", { name: /^Compare/ }).evaluateAll((links) => links.map((link) => `${link.closest("li").querySelector(".title").textContent}: ${link.textContent} ${new URL(link.href).searchParams.get("project")}`))).join(" | ");
   check("the two quotes for one project (typed with different capitals) offer Compare (2); no other quote offers it", (await compareLinks(kale)) === "Lighted Sign for the Coffee Window: Compare (2) Lighted Sign for the Coffee Window | Lighted sign for the coffee window: Compare (2) Lighted sign for the coffee window", await compareLinks(kale));
-  check("in the list a status is a word: nothing in a row can be changed", (await quoteList(kale).locator("select, button, input").count()) === 0 && (await controlsOf(kale)) === "select:business|select:status|button:Apply|button:Restore Snow removal, whole season (Mike)", await controlsOf(kale));
+  const quoteStatusBoxes = async (page) => (await quoteList(page).getByRole("combobox").evaluateAll((boxes) => boxes.map((box) => `${box.getAttribute("aria-label")}: ${box.selectedOptions[0].textContent}`))).join("|");
+  check("an Owner has each quote's status in a box in its row, named after the project and the vendor", (await quoteStatusBoxes(kale)) === `Status of Paper cups, 10 cases (Lena Brandt, Brandt Paper Goods): Declined|Status of Lighted Sign for the Coffee Window (Sam Ortega, Northside Electric): Received|Status of Spring hanging baskets, 60 (Valley Greenhouse Supply): Requested|Status of Lighted sign for the coffee window (${PRAIRIE}): Received|Status of Patio wiring (Sam Ortega, Northside Electric): Approved|Status of Clay planters for the entrance (Old Mill Pottery (removed)): Received`, await quoteStatusBoxes(kale));
+  check("the status boxes are the only thing in a row that can be changed, and Approved is a plain choice among four", (await quoteList(kale).locator("button, input").count()) === 0 && (await quoteList(kale).locator("select").count()) === 6 && (await optionsOf(quoteList(kale).getByRole("combobox").first())) === "Requested|Received|Approved|Declined" && (await quoteList(kale).locator(".approval, .approved").count()) === 0, await controlsOf(kale));
   check("the vendor in a row leads to the vendor", /^\/vendors\/[0-9a-f-]{36}$/.test(await leadsTo(quoteList(kale).getByRole("link", { name: "Old Mill Pottery (removed)" }))));
-  check("the page says how the list is ordered", (await kale.locator(".page-head .meta").innerText()) === "Newest first. Where a project has more than one quote, Compare shows them side by side.", await kale.locator(".page-head .meta").innerText());
+  check("the page says how the list is ordered", (await kale.locator(".page-head .meta").innerText()) === "Newest date received first. Where a project has more than one quote, Compare shows them side by side. Choosing another status in a row saves it right away.", await kale.locator(".page-head .meta").innerText());
   await fold(kale, "Removed").locator("summary").click();
   rows = await rowsOf(fold(kale, "Removed").getByRole("list", { name: "Removed quotes" }));
   check("an Owner has the removed quotes folded away at the foot, with who removed each and Restore", (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && rows.join(" || ") === `Snow removal, whole season / Mike · Removed by Kale, ${addedOn(0)}` && (await fold(kale, "Removed").locator("p").first().innerText()) === REMOVED_NOTE("quotes") && (await fold(kale, "Removed").getByRole("button", { name: "Restore Snow removal, whole season (Mike)" }).isVisible()), rows.join(" || "));
@@ -1112,7 +1219,7 @@ async function main() {
   check("a quote can be saved with a project, a vendor and a business only; what was left empty says so", (await factsOf(kale)) === "Vendor: Valley Line Painting | Amount: $3,600.00 | Date received: Not filled in | Valid until: Not filled in | Work date: Not filled in | Status: [Requested] | Business: Both | Linked section: No section | Notes: Not filled in" && (await kale.locator(".record-compare").count()) === 0, await factsOf(kale));
   await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Quotes" }).click();
   await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
-  check("the new quotes are at the top of the list, and the project with three quotes offers Compare (3) on each", (await namesOf(quoteList(kale))) === `Parking lot striping|${NEON_PROJECT}|Paper cups, 10 cases|Spring hanging baskets, 60|Lighted Sign for the Coffee Window|Lighted sign for the coffee window|Patio wiring|Clay planters for the entrance` && (await quoteList(kale).getByRole("link", { name: "Compare (3)", exact: true }).count()) === 3 && (await quoteList(kale).getByRole("link", { name: /^Compare/ }).count()) === 3, `${await namesOf(quoteList(kale))} / ${await compareLinks(kale)}`);
+  check("the new quotes are at the top of the list (one received yesterday, one with no date received and added today), and the project with three quotes offers Compare (3) on each", (await namesOf(quoteList(kale))) === `Parking lot striping|${NEON_PROJECT}|Paper cups, 10 cases|Lighted Sign for the Coffee Window|Spring hanging baskets, 60|Lighted sign for the coffee window|Patio wiring|Clay planters for the entrance` && (await quoteList(kale).getByRole("link", { name: "Compare (3)", exact: true }).count()) === 3 && (await quoteList(kale).getByRole("link", { name: /^Compare/ }).count()) === 3, `${await namesOf(quoteList(kale))} / ${await compareLinks(kale)}`);
   await kale.goto(`${BASE_URL}/quotes?business=garden_center`);
   await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
   const gardenQuotes = await namesOf(quoteList(kale));
@@ -1127,21 +1234,35 @@ async function main() {
   await openList(kale, "/quotes", "Quotes");
   await quoteList(kale).getByRole("link", { name: "Compare (3)", exact: true }).first().click();
   await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
-  check("Compare (3) opens the project's quotes, named as its first quote spelled it", new URL(kale.url()).pathname === "/quotes/compare" && new URL(kale.url()).searchParams.get("project") === NEON_PROJECT && (await kale.locator(".page-head .meta").innerText()) === "3 quotes for this project, side by side, in the order they were added.", `${kale.url()} / ${await kale.locator(".page-head .meta").innerText()}`);
+  check("Compare (3) opens the project's quotes, named as its first quote spelled it", new URL(kale.url()).pathname === "/quotes/compare" && new URL(kale.url()).searchParams.get("project") === NEON_PROJECT && (await kale.locator(".page-head .meta").innerText()) === "3 quotes for this project, side by side, lowest amount first.", `${kale.url()} / ${await kale.locator(".page-head .meta").innerText()}`);
   const SIDE_BY_SIDE = () => [
-    `Vendor: ${PRAIRIE} | Sam Ortega, Northside Electric | Red Valley Neon`,
-    "Amount: $1,850.00 | $2,140.00 | $1,975.50",
-    `Date received: ${fullDay(day(-11))} | ${fullDay(day(-9))} | ${fullDay(day(-1))}`,
-    `Valid until: ${fullDay(day(9))} | ${fullDay(day(-1))} | ${fullDay(day(30))}`,
-    `Work date: Not filled in | ${fullDay(day(16))} | ${fullDay(day(21))}`,
+    `Vendor: ${PRAIRIE} | Red Valley Neon | Sam Ortega, Northside Electric`,
+    "Amount: $1,850.00 | $1,975.50 | $2,140.00",
+    `Date received: ${fullDay(day(-11))} | ${fullDay(day(-1))} | ${fullDay(day(-9))}`,
+    `Valid until: ${fullDay(day(9))} | ${fullDay(day(30))} | ${fullDay(day(-1))}`,
+    `Work date: Not filled in | ${fullDay(day(21))} | ${fullDay(day(16))}`,
     "Status: Received | Received | Received",
   ].join(" || ");
-  check("one column per quote and one row per short fact, with the fact's name on a line above its row", (await compareOf(kale)) === SIDE_BY_SIDE(), await compareOf(kale));
+  check("one column per quote, the cheapest first, and one row per short fact, with the fact's name on a line above its row", (await compareOf(kale)) === SIDE_BY_SIDE(), await compareOf(kale));
+  const orderChoices = async (page) => plainSpaces(await saysOf(page.getByRole("navigation", { name: "Order of the quotes" }))).replace(/\s+/g, " ").trim();
+  const currentOrder = (page) => page.getByRole("navigation", { name: "Order of the quotes" }).locator("[aria-current]").innerText();
+  check("plain choices above the table say it is ordered by Price, and offer Date", (await orderChoices(kale)) === "Order by: Date · Price" && (await currentOrder(kale)) === "Price" && (await linksOf(kale.getByRole("navigation", { name: "Order of the quotes" }))) === "Date" && (await kale.getByRole("tab").count()) === 0, `${await orderChoices(kale)} / ${await currentOrder(kale)}`);
   const comparedQuotes = kale.locator("section.block");
-  check("the long parts follow below, quote by quote, each under its vendor and amount", plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|")) === `${PRAIRIE} · $1,850.00|Sam Ortega, Northside Electric · $2,140.00|Red Valley Neon · $1,975.50` && (await factsOf(comparedQuotes.nth(0))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${SIGN_NOTES}` && (await factsOf(comparedQuotes.nth(1))) === "Business: Coffee Shop | Linked section: No section | Notes: Not filled in" && (await factsOf(comparedQuotes.nth(2))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}`, `${plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|"))} / ${await factsOf(comparedQuotes.nth(0))} / ${await factsOf(comparedQuotes.nth(1))} / ${await factsOf(comparedQuotes.nth(2))}`);
+  check("the long parts follow below, quote by quote, each under its vendor and amount", plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|")) === `${PRAIRIE} · $1,850.00|Red Valley Neon · $1,975.50|Sam Ortega, Northside Electric · $2,140.00` && (await factsOf(comparedQuotes.nth(0))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${SIGN_NOTES}` && (await factsOf(comparedQuotes.nth(1))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}` && (await factsOf(comparedQuotes.nth(2))) === "Business: Coffee Shop | Linked section: No section | Notes: Not filled in", `${plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|"))} / ${await factsOf(comparedQuotes.nth(0))} / ${await factsOf(comparedQuotes.nth(1))} / ${await factsOf(comparedQuotes.nth(2))}`);
   const compareBox = kale.getByRole("region", { name: "Quotes side by side" });
-  check("nothing can be changed there, each quote can be opened, and on a computer the table needs no scrolling", (await controlsOf(kale)) === "" && (await leadsTo(comparedQuotes.nth(2).getByRole("link", { name: "Open this quote from Red Valley Neon" }))) === new URL(neonUrl).pathname && (await compareBox.evaluate((box) => box.scrollWidth <= box.clientWidth)));
+  check("nothing can be changed there, each quote can be opened, and on a computer the table needs no scrolling", (await controlsOf(kale)) === "" && (await leadsTo(comparedQuotes.nth(1).getByRole("link", { name: "Open this quote from Red Valley Neon" }))) === new URL(neonUrl).pathname && (await compareBox.evaluate((box) => box.scrollWidth <= box.clientWidth)));
   await shot(kale, "p4-desktop-18-compare", { fullPage: true });
+  // The other order: by date received, the newest first.
+  await kale.getByRole("navigation", { name: "Order of the quotes" }).getByRole("link", { name: "Date", exact: true }).click();
+  await kale.waitForURL(/[?&]order=date$/);
+  check("Date puts the newest date received first, keeps the choice in the address, and says so", (await eventually(async () => (await compareOf(kale)).startsWith(`Vendor: Red Valley Neon | Sam Ortega, Northside Electric | ${PRAIRIE} || Amount: $1,975.50 | $2,140.00 | $1,850.00 || Date received: ${fullDay(day(-1))} | ${fullDay(day(-9))} | ${fullDay(day(-11))} || `))) && new URL(kale.url()).searchParams.get("project") === "Lighted sign for the coffee window" && (await kale.locator(".page-head .meta").innerText()) === "3 quotes for this project, side by side, newest date received first." && (await currentOrder(kale)) === "Date", `${await compareOf(kale)} / ${kale.url()}`);
+  check("in that order the long parts below follow the columns", plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|")) === `Red Valley Neon · $1,975.50|Sam Ortega, Northside Electric · $2,140.00|${PRAIRIE} · $1,850.00`);
+  await kale.getByRole("navigation", { name: "Order of the quotes" }).getByRole("link", { name: "Price", exact: true }).click();
+  await kale.waitForURL(/\/quotes\/compare\?project=[^&]+$/);
+  check("Price is the page's usual order: the address then names the project only, and the cheapest quote is the first column again", (await eventually(async () => (await compareOf(kale)) === SIDE_BY_SIDE())) && (await currentOrder(kale)) === "Price", await compareOf(kale));
+  await kale.goto(`${kale.url()}&order=cheapest`);
+  await kale.getByRole("heading", { level: 1 }).waitFor();
+  check("an order in the address that is not one of the two is ignored", (await compareOf(kale)) === SIDE_BY_SIDE() && (await currentOrder(kale)) === "Price", await compareOf(kale));
   await kale.goto(`${BASE_URL}/quotes/compare?project=patio%20WIRING`);
   await kale.getByRole("heading", { level: 1 }).waitFor();
   check("a project with one quote says there is nothing to compare it with yet", (await kale.getByRole("heading", { level: 1 }).innerText()) === "Patio wiring" && (await kale.locator(".page-head .meta").innerText()) === "This project has one quote, so there is nothing to compare it with yet." && (await compareOf(kale)).startsWith("Vendor: Sam Ortega, Northside Electric || Amount: $4,200.50 || "), `${await kale.getByRole("heading", { level: 1 }).innerText()} / ${await compareOf(kale).catch(() => "no table")}`);
@@ -1205,7 +1326,7 @@ async function main() {
   await eventually(async () => (await factsOf(kale)).includes("Status: [Approved]"));
   await kale.locator(".record-compare").getByRole("link", { name: "Compare (3)" }).click();
   await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
-  check("the side-by-side page follows: the new amount, and each quote's status as a word", (await compareOf(kale)).includes("Amount: $1,800.00 | $2,140.00 | $1,975.50") && (await compareOf(kale)).endsWith("Status: Approved | Declined | Received"), await compareOf(kale));
+  check("the side-by-side page follows: the new amount, and each quote's status as a word", (await compareOf(kale)).includes("Amount: $1,800.00 | $1,975.50 | $2,140.00") && (await compareOf(kale)).endsWith("Status: Approved | Received | Declined"), await compareOf(kale));
 
   // A quote whose vendor was removed and whose section was archived since: both stay.
   await openList(kale, "/quotes", "Quotes");
@@ -1247,7 +1368,7 @@ async function main() {
   await fold(kale, "Removed").locator("summary").click();
   check("the removed quote has left the list and is under Removed (2), the latest removal first", !(await namesOf(quoteList(kale))).includes("Paper cups") && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (2)" && (await namesOf(fold(kale, "Removed"))) === "Paper cups, 10 cases|Snow removal, whole season", await namesOf(fold(kale, "Removed")));
   await fold(kale, "Removed").getByRole("button", { name: "Restore Paper cups, 10 cases (Lena Brandt, Brandt Paper Goods)" }).click();
-  check("Restore puts it back in the list where it was, as it was saved", (await eventually(async () => (await rowsOf(quoteList(kale))).includes(Q_CUPS))) && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)", (await rowsOf(quoteList(kale))).join(" || "));
+  check("Restore puts it back in the list where it was, as it was saved", (await eventually(async () => (await rowsOf(quoteList(kale))).includes(asOwner(Q_CUPS())))) && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)", (await rowsOf(quoteList(kale))).join(" || "));
   // The quote the seed removed: its page still opens, for the payment that names it.
   if (!(await fold(kale, "Removed").evaluate((el) => el.open))) await fold(kale, "Removed").locator("summary").click();
   await fold(kale, "Removed").getByRole("link", { name: "Snow removal, whole season" }).click();
@@ -1495,7 +1616,7 @@ async function main() {
   const northsideUrl = kale.url();
   check("a vendor's page has a part for each: its quotes, its order deadlines, the payments made to it", (await headings(kale)) === "Quotes (2)|Order deadlines (1)|Payments (3)", await headings(kale));
   rows = await rowsOf(kale.getByRole("region", { name: "Quotes (2)" }));
-  check("its quotes, the newest first, without repeating the vendor", rows.join(" || ") === `Lighted Sign for the Coffee Window / $2,140.00 · Declined · Coffee Shop / Valid until ${nearDay(day(-1))} || Patio wiring / $4,200.50 · Approved · Garden Center / Valid until ${nearDay(day(20))}`, rows.join(" || "));
+  check("its quotes, the newest first, without repeating the vendor", rows.join(" || ") === `Lighted Sign for the Coffee Window / $2,140.00 · Declined · Coffee Shop / Date received ${nearDay(day(-9))} · Valid until ${nearDay(day(-1))} || Patio wiring / $4,200.50 · Approved · Garden Center / Date received ${nearDay(day(-13))} · Valid until ${nearDay(day(20))}`, rows.join(" || "));
   rows = await rowsOf(kale.getByRole("region", { name: "Payments (3)" }));
   check("the payments made to it, the newest payment date first", rows.join(" || ") === [`$2,100.50 to Sam Ortega, Northside Electric / Paid on ${nearDay(paidOnStart)} · Check · Garden Center / Final payment / For the quote Patio wiring (Sam Ortega, Northside Electric)`, P_SECOND(), P_DEPOSIT()].join(" || "), rows.join(" || "));
   check("nothing in those parts can be changed there", (await controlsOf(kale)) === "button:Remove", await controlsOf(kale));
@@ -1512,11 +1633,11 @@ async function main() {
   await karenQuotes.getByRole("link", { name: "Open the full list" }).click();
   await karen.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
   rows = await rowsOf(quoteList(karen));
-  check("she reads the whole list, amounts and statuses included", rows.join(" || ") === ["Parking lot striping / Valley Line Painting · $3,600.00 · Requested · Both", `${NEON_PROJECT} / Red Valley Neon · $1,975.50 · Received · Coffee Shop / Valid until ${nearDay(day(30))}`, Q_BASKETS, `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Declined · Coffee Shop / Valid until ${nearDay(day(-1))}`, `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Approved · Coffee Shop / Valid until ${nearDay(day(9))}`, Q_WIRING(), "Clay planters for the entrance / Old Mill Pottery (removed) · $615.00 · Received · Garden Center"].join(" || "), rows.join(" || "));
+  check("she reads the whole list in date order, amounts and statuses included, each status as a word", rows.join(" || ") === [`Parking lot striping / Valley Line Painting · $3,600.00 · Requested · Both / No date received, added ${addedDay(0)}`, `${NEON_PROJECT} / Red Valley Neon · $1,975.50 · Received · Coffee Shop / Date received ${nearDay(day(-1))} · Valid until ${nearDay(day(30))}`, `Lighted Sign for the Coffee Window / Sam Ortega, Northside Electric · $2,140.00 · Declined · Coffee Shop / Date received ${nearDay(day(-9))} · Valid until ${nearDay(day(-1))}`, Q_BASKETS(), `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Approved · Coffee Shop / Date received ${nearDay(day(-11))} · Valid until ${nearDay(day(9))}`, Q_WIRING(), `Clay planters for the entrance / Old Mill Pottery (removed) · $615.00 · Received · Garden Center / Date received ${nearDay(day(-24))}`].join(" || "), rows.join(" || "));
   check("the only controls on her list of quotes are the filters', and she has no Removed fold", (await controlsOf(karen)) === "select:business|select:status|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).getByRole("link", { name: /Add/ }).count()) === 0 && (await fold(karen, "Removed").count()) === 0 && (await karen.getByText("Snow removal").count()) === 0, await controlsOf(karen));
   await quoteList(karen).getByRole("link", { name: "Compare (3)", exact: true }).first().click();
   await karen.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
-  check("she can compare the quotes for a project", (await compareOf(karen)).startsWith(`Vendor: ${PRAIRIE} | Sam Ortega, Northside Electric | Red Valley Neon || Amount: $1,800.00 | $2,140.00 | $1,975.50 || `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await compareOf(karen));
+  check("she can compare the quotes for a project", (await compareOf(karen)).startsWith(`Vendor: ${PRAIRIE} | Red Valley Neon | Sam Ortega, Northside Electric || Amount: $1,800.00 | $1,975.50 | $2,140.00 || `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await compareOf(karen));
   await karen.goto(wiringUrl);
   await karen.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
   check("a quote's page shows her every field, the status as a word, the payments and their sum, and no control at all", (await factsOf(karen)).includes("| Amount: $4,200.50 |") && (await factsOf(karen)).includes("| Status: Approved |") && (await namesOf(karen.getByRole("region", { name: "Payments (3)" }))).startsWith("$2,100.50 to ") && (await saysOf(karen.locator(".record-sum"))) === "Total paid for this quote: $4,200.50" && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await karen.getByRole("link", { name: "Add payment" }).count()) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
@@ -1600,7 +1721,671 @@ async function main() {
   await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
 
   // ------------------------------------------------------------------
-  section("21. Phone");
+  section("21. Quotes: ordered by date or by price, and a status changed from the list");
+  await openList(kale, "/quotes", "Quotes");
+  const orderNav = (page) => page.getByRole("navigation", { name: "Order of the quotes" });
+  check("plain choices above the list say it is ordered by Date, and offer Price", (await orderChoices(kale)) === "Order by: Date · Price" && (await currentOrder(kale)) === "Date" && (await linksOf(orderNav(kale))) === "Price" && (await kale.getByRole("tab").count()) + (await kale.getByRole("tablist").count()) === 0, `${await orderChoices(kale)} / ${await currentOrder(kale)}`);
+  const byDate = await namesOf(quoteList(kale));
+  check("by Date the newest date received is first, and a quote with no date received stands at the day it was added", byDate === `Parking lot striping|${NEON_PROJECT}|Lighted Sign for the Coffee Window|Spring hanging baskets, 60|Lighted sign for the coffee window|Patio wiring|Clay planters for the entrance`, byDate);
+  await orderNav(kale).getByRole("link", { name: "Price", exact: true }).click();
+  await kale.waitForURL(`${BASE_URL}/quotes?order=price`);
+  const amountsOf = async (page) => (await rowsOf(quoteList(page))).map((row) => (row.match(/\$[\d,]+\.\d\d|No amount yet/) || ["?"])[0]).join("|");
+  check("Price puts the lowest amount first and the quote with no amount yet last, and keeps the choice in the address", (await eventually(async () => (await amountsOf(kale)) === "$615.00|$1,800.00|$1,975.50|$2,140.00|$3,600.00|$4,200.50|No amount yet")) && (await namesOf(quoteList(kale))) === `Clay planters for the entrance|Lighted sign for the coffee window|${NEON_PROJECT}|Lighted Sign for the Coffee Window|Parking lot striping|Patio wiring|Spring hanging baskets, 60` && (await currentOrder(kale)) === "Price", `${await amountsOf(kale)} / ${await namesOf(quoteList(kale))}`);
+  check("the line under the heading says which order is shown", (await kale.locator(".page-head .meta").innerText()) === "Lowest amount first; quotes with no amount yet are last. Where a project has more than one quote, Compare shows them side by side. Choosing another status in a row saves it right away.", await kale.locator(".page-head .meta").innerText());
+  await shot(kale, "p4-desktop-29-quotes-by-price", { fullPage: true });
+  // The filters keep the order, and the order keeps the filters.
+  await kale.locator("details.filters-plain summary").click();
+  await kale.locator("details.filters-plain").getByLabel("Status").selectOption({ label: "Received" });
+  await kale.locator("details.filters-plain").getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/\/quotes\?.*status=received/);
+  check("a filter applied while the list is by Price keeps it by Price", (await eventually(async () => (await namesOf(quoteList(kale))) === `Clay planters for the entrance|${NEON_PROJECT}`)) && new URL(kale.url()).searchParams.get("order") === "price" && (await currentOrder(kale)) === "Price", `${await namesOf(quoteList(kale))} / ${kale.url()}`);
+  await orderNav(kale).getByRole("link", { name: "Date", exact: true }).click();
+  await kale.waitForURL(`${BASE_URL}/quotes?status=received`);
+  check("and Date keeps the filter", await eventually(async () => (await namesOf(quoteList(kale))) === `${NEON_PROJECT}|Clay planters for the entrance`), await namesOf(quoteList(kale)));
+  await kale.goto(`${BASE_URL}/quotes?order=price&status=received`);
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  await kale.locator("details.filters-plain").getByRole("link", { name: "Clear" }).click();
+  await kale.waitForURL(`${BASE_URL}/quotes?order=price`);
+  check("Clear takes the filters away and leaves the order", (await eventually(async () => (await rowsOf(quoteList(kale))).length === 7)) && (await currentOrder(kale)) === "Price");
+  await kale.goto(`${BASE_URL}/quotes?order=cheapest%27--`);
+  await kale.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  check("an order in the address that is not one of the two is ignored", (await namesOf(quoteList(kale))) === byDate && (await currentOrder(kale)) === "Date", await namesOf(quoteList(kale)));
+
+  // The status, changed right in the row: choose, and it is saved.
+  const signPrairieBox = kale.getByRole("combobox", { name: `Status of Lighted sign for the coffee window (${PRAIRIE})` });
+  const sentByListStatus = await sentWhile(kale, () => signPrairieBox.selectOption({ label: "Received" }));
+  check("choosing another status in a quote's row saves it, with nothing else to press", sentByListStatus === 1 && (await eventually(async () => (await signPrairieBox.inputValue()) === "received")) && (await kale.getByRole("button", { name: /^Save/ }).count()) === 0, `${sentByListStatus} sent`);
+  await kale.getByRole("combobox", { name: "Status of Lighted Sign for the Coffee Window (Sam Ortega, Northside Electric)" }).selectOption({ label: "Received" });
+  await eventually(async () => (await quoteStatusBoxes(kale)).includes("Status of Lighted Sign for the Coffee Window (Sam Ortega, Northside Electric): Received"));
+  check("the row keeps its place and its words: the status is in the box, not among them", (await rowsOf(quoteList(kale)))[4] === `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Coffee Shop / Date received ${nearDay(day(-11))} · Valid until ${nearDay(day(9))}`, (await rowsOf(quoteList(kale)))[4]);
+  await quoteList(kale).getByRole("link", { name: "Lighted sign for the coffee window", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  check("the quote's page shows the status set from the list, and who set it and when, as when it is set there", (await factsOf(kale)).includes("| Status: [Received] |") && (await historyOf(kale)) === `Added by Casey, ${addedOn(12)} · Last changed by Kale, ${today()} | Status set by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  await openList(karen, "/quotes", "Quotes");
+  check("an Advisor has no status box in any row: each status is a word, and her list does not speak of choosing one", (await quoteList(karen).getByRole("combobox").count()) === 0 && (await rowsOf(quoteList(karen)))[4] === `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Received · Coffee Shop / Date received ${nearDay(day(-11))} · Valid until ${nearDay(day(9))}` && (await controlsOf(karen)) === "select:business|select:status|button:Apply" && (await ownerControls(karen)) === 0 && (await karen.locator(".page-head .meta").innerText()) === "Newest date received first. Where a project has more than one quote, Compare shows them side by side.", `${(await rowsOf(quoteList(karen)))[4]} / ${await controlsOf(karen)} / ${await karen.locator(".page-head .meta").innerText()}`);
+  await orderNav(karen).getByRole("link", { name: "Price", exact: true }).click();
+  await karen.waitForURL(`${BASE_URL}/quotes?order=price`);
+  check("she can order the list by Price too", await eventually(async () => (await amountsOf(karen)) === "$615.00|$1,800.00|$1,975.50|$2,140.00|$3,600.00|$4,200.50|No amount yet"), await amountsOf(karen));
+  await goToSection(kale, "Finance", "8.2 Quotes");
+  check("the home section's block shows its first five in the usual order, by date, each status as a word", (await namesOf(kale.getByRole("region", { name: "Quotes", exact: true }))) === `Parking lot striping|${NEON_PROJECT}|Lighted Sign for the Coffee Window|Spring hanging baskets, 60|Lighted sign for the coffee window` && (await kale.getByRole("region", { name: "Quotes", exact: true }).getByRole("combobox").count()) === 0, await namesOf(kale.getByRole("region", { name: "Quotes", exact: true })));
+
+  // ------------------------------------------------------------------
+  section("22. To-dos: the quick-add line, the list, ticks");
+  await navOf(kale).getByRole("link", { name: "To-do", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "To-do", exact: true }).waitFor();
+  const todoList = (page, group = "") => page.getByRole("list", { name: group ? `To-dos: ${group}` : "To-dos", exact: true });
+  const T_ELECTRICIAN = () => `Call the electrician about the patio / Overdue, was due ${nearDay(day(-3))} / Kale · High priority · Garden Center · 5.1 Construction`;
+  const T_LICENSE = () => `Renew the seed license / Overdue, was due ${nearDay(day(-1))}`;
+  const T_ESPRESSO = "Confirm the espresso machine delivery / Due today · Casey · High priority";
+  const T_BRACKETS = "Order sign brackets / Due today · Casey · Coffee Shop · 5.2 Signage";
+  const T_HOURS = "Hang the hours sign / Due today · Kale";
+  const T_PAINT = () => `Pick paint colors for the coffee bar / Due ${nearDay(day(4))} · Casey · In progress · Low priority · Coffee Shop`;
+  const T_BAND = () => `Book the opening band / Due ${nearDay(day(10))} · Kale · Both`;
+  const T_WALK = "Walk the lot with the plow driver";
+  rows = await rowsOf(todoList(kale));
+  check("the To-do page lists what is not done by due date: overdue first and named so, High before Normal on the same day, no date last", rows.join(" || ") === [T_ELECTRICIAN(), T_LICENSE(), T_ESPRESSO, T_BRACKETS, T_HOURS, T_PAINT(), T_BAND(), T_WALK].join(" || "), rows.join(" || "));
+  check("a priority is said only when it is not Normal, a status only when it is not Open, and the linked section is a link", !rows.join(" ").includes("Normal") && !rows.join(" ").includes("Open") && /^\/sections\/[0-9a-f-]{36}$/.test(await leadsTo(todoList(kale).getByRole("link", { name: "5.2 Signage" }))));
+  const todoFlags = todoList(kale).locator(".record-flag");
+  check("overdue stands out without colour", (await todoFlags.allInnerTexts()).join("|") === `Overdue, was due ${nearDay(day(-3))}|Overdue, was due ${nearDay(day(-1))}` && (await todoFlags.first().evaluate((el) => `${getComputedStyle(el).color} ${getComputedStyle(el).fontWeight}`)) === "rgb(0, 0, 0) 700");
+  check("the page says how the list is ordered, and that a tick marks a to-do done", (await kale.locator(".page-head .meta").innerText()) === "By due date, the soonest first; to-dos with no due date are last. Tick a box to mark a to-do done.", await kale.locator(".page-head .meta").innerText());
+  const todoChoices = async (page) => (await page.getByRole("navigation", { name: "Order and filter of the to-dos" }).locator("p").allInnerTexts()).map((line) => plainSpaces(line).replace(/\s+/g, " ").trim()).join(" / ");
+  const currentChoices = async (page) => (await page.getByRole("navigation", { name: "Order and filter of the to-dos" }).locator("[aria-current]").allInnerTexts()).join("|");
+  check("the order and what is shown are plain choices, not tabs", (await todoChoices(kale)) === "Order by: Due date · Assigned to · Section / Show: Not done · Open · In progress · Done · All" && (await currentChoices(kale)) === "Due date|Not done" && (await kale.getByRole("tab").count()) === 0, `${await todoChoices(kale)} / ${await currentChoices(kale)}`);
+  const ticks = async (page) => (await mainOf(page).getByRole("checkbox", { name: /^Done: / }).evaluateAll((boxes) => boxes.map((box) => `${box.getAttribute("aria-label")}${box.checked ? " (ticked)" : ""}`))).join("|");
+  check("an Owner has a checkbox in front of each to-do, named after it", (await ticks(kale)) === "Done: Call the electrician about the patio|Done: Renew the seed license|Done: Confirm the espresso machine delivery|Done: Order sign brackets|Done: Hang the hours sign|Done: Pick paint colors for the coffee bar|Done: Book the opening band|Done: Walk the lot with the plow driver", await ticks(kale));
+  await shot(kale, "p4-desktop-30-todo", { fullPage: true });
+
+  // The quick-add line: a title and, if wanted, a date.
+  const quickAdd = kale.getByRole("form", { name: "Add a to-do" });
+  const quickTitle = quickAdd.getByLabel("New to-do");
+  const quickDue = quickAdd.getByLabel("Due", { exact: true });
+  const quickSave = quickAdd.getByRole("button", { name: "Save", exact: true });
+  check("the page opens on a quick-add line: a title box, the browser's own date box labelled Due, and Save", (await controlsOf(kale)).startsWith("input:|input:|button:Save|") && (await quickDue.getAttribute("type")) === "date" && (await quickDue.inputValue()) === "" && (await leadsTo(mainOf(kale).getByRole("link", { name: "Add a to-do with every field" }))) === "/todo/new", await controlsOf(kale));
+  await quickSave.click();
+  check("a to-do needs a title, said in place", await eventually(async () => (await alertText(quickAdd)) === fillIn("Title")), await alertText(quickAdd));
+  await quickTitle.fill("x".repeat(161));
+  await eventually(() => quickSave.isEnabled());
+  await quickSave.click();
+  check("a title that is too long is refused, and stays in the box", (await eventually(async () => (await alertText(quickAdd)) === '"Title" can be up to 160 characters. This is 161.')) && (await quickTitle.inputValue()) === "x".repeat(161), await alertText(quickAdd));
+  // Typed the way people type: spaces at the ends and doubled in the middle.
+  await quickTitle.fill("  Buy   stamps ");
+  const sentByReturnTodo = await sentWhile(kale, () => quickTitle.press("Enter"));
+  check("Return on its own does not send the line", sentByReturnTodo === 0 && (await todoList(kale).getByRole("link", { name: "Buy stamps" }).count()) === 0, `${sentByReturnTodo} sent`);
+  await quickTitle.focus();
+  await quickTitle.press("Control+Enter");
+  check("Ctrl+Enter saves: the new to-do is in the list, last because it has no due date, its title single-spaced", await eventually(async () => (await rowsOf(todoList(kale))).at(-1) === "Buy stamps" && (await rowsOf(todoList(kale))).length === 9), (await rowsOf(todoList(kale))).join(" || "));
+  check("the line is ready for the next one: empty, with the cursor in the title box and no refusal left", (await quickTitle.inputValue()) === "" && (await quickDue.inputValue()) === "" && (await quickTitle.evaluate((box) => box === document.activeElement)) && (await quickAdd.getByRole("alert").count()) === 0);
+  await quickTitle.fill("Water the display plants");
+  await quickDue.fill(day(1));
+  await quickSave.click();
+  check("with a date, the new to-do stands at its date in the list", await eventually(async () => (await rowsOf(todoList(kale)))[5] === `Water the display plants / Due ${nearDay(day(1))}`), (await rowsOf(todoList(kale))).join(" || "));
+  await kale.goto(`${BASE_URL}/todo?new=1`);
+  await quickTitle.waitFor();
+  check("?new=1 puts the cursor in the title box", await eventually(() => quickTitle.evaluate((box) => box === document.activeElement)));
+  await kale.goto(`${BASE_URL}/todo?new=1&due=today`);
+  await quickTitle.waitFor();
+  check("coming from Today's Add to-do, the Due box starts at today", (await quickDue.inputValue()) === dateKey(new Date()) && (await eventually(() => quickTitle.evaluate((box) => box === document.activeElement))), await quickDue.inputValue());
+  await kale.goto(`${BASE_URL}/todo?due=2026-13-45`);
+  await quickTitle.waitFor();
+  check("anything else in the address leaves the Due box empty", (await quickDue.inputValue()) === "");
+
+  // A tick marks a to-do done; unticking sets it back to Open.
+  const sentByTick = await sentWhile(kale, () => kale.getByRole("checkbox", { name: "Done: Buy stamps" }).click());
+  check("one press on a to-do's checkbox marks it done: it leaves the list of what is not done", sentByTick === 1 && (await eventually(async () => (await todoList(kale).getByRole("link", { name: "Buy stamps" }).count()) === 0)) && (await rowsOf(todoList(kale))).length === 9, `${sentByTick} sent / ${(await rowsOf(todoList(kale))).length} rows`);
+  await kale.getByRole("navigation", { name: "Order and filter of the to-dos" }).getByRole("link", { name: "Done", exact: true }).click();
+  await kale.waitForURL(`${BASE_URL}/todo?show=done`);
+  check("Show: Done lists what is done, ticked, with the word Done; a done to-do whose day has passed is not called overdue", (await eventually(async () => (await rowsOf(todoList(kale))).join(" || ") === `Send the menu to the printer / Due ${nearDay(day(-5))} · Casey · Done || Buy stamps / Done`)) && (await ticks(kale)) === "Done: Send the menu to the printer (ticked)|Done: Buy stamps (ticked)" && (await todoList(kale).locator(".record-flag").count()) === 0 && (await currentChoices(kale)) === "Due date|Done", `${(await rowsOf(todoList(kale))).join(" || ")} / ${await ticks(kale)}`);
+  await kale.getByRole("checkbox", { name: "Done: Buy stamps" }).click();
+  check("unticking sets it back to Open: it leaves the list of what is done", await eventually(async () => (await namesOf(todoList(kale))) === "Send the menu to the printer"), await namesOf(todoList(kale)));
+  const showLink = (page, name) => page.getByRole("navigation", { name: "Order and filter of the to-dos" }).getByRole("link", { name, exact: true });
+  await showLink(kale, "In progress").click();
+  await kale.waitForURL(`${BASE_URL}/todo?show=in_progress`);
+  check("Show: In progress keeps the to-dos with that status", await eventually(async () => (await rowsOf(todoList(kale))).join(" || ") === T_PAINT()), (await rowsOf(todoList(kale))).join(" || "));
+  await showLink(kale, "Open").click();
+  await kale.waitForURL(`${BASE_URL}/todo?show=open`);
+  check("Show: Open leaves out what is in progress and what is done", await eventually(async () => (await namesOf(todoList(kale))) === "Call the electrician about the patio|Renew the seed license|Confirm the espresso machine delivery|Order sign brackets|Hang the hours sign|Water the display plants|Book the opening band|Walk the lot with the plow driver|Buy stamps"), await namesOf(todoList(kale)));
+  await showLink(kale, "All").click();
+  await kale.waitForURL(`${BASE_URL}/todo?show=all`);
+  check("Show: All has every to-do that is not removed, the done ones at their dates", await eventually(async () => (await namesOf(todoList(kale))) === "Send the menu to the printer|Call the electrician about the patio|Renew the seed license|Confirm the espresso machine delivery|Order sign brackets|Hang the hours sign|Water the display plants|Pick paint colors for the coffee bar|Book the opening band|Walk the lot with the plow driver|Buy stamps"), await namesOf(todoList(kale)));
+
+  // The removed one, restored: it is back at its date.
+  await fold(kale, "Removed").locator("summary").click();
+  rows = await rowsOf(fold(kale, "Removed").getByRole("list", { name: "Removed to-dos" }));
+  check("an Owner has the removed to-dos folded away at the foot, with who removed each and Restore", (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && rows.join(" || ") === `Buy a second cash drawer / Removed by Kale, ${addedOn(0)}` && (await fold(kale, "Removed").locator("p").first().innerText()) === REMOVED_NOTE("to-dos"), rows.join(" || "));
+  await fold(kale, "Removed").getByRole("button", { name: "Restore Buy a second cash drawer" }).click();
+  await eventually(async () => (await fold(kale, "Removed").count()) === 0);
+
+  // The other two orderings, each under plain headings.
+  await showLink(kale, "Not done").click();
+  await kale.waitForURL(`${BASE_URL}/todo`);
+  await showLink(kale, "Assigned to").click();
+  await kale.waitForURL(`${BASE_URL}/todo?order=assigned`);
+  const groupNames = async (page) => (await mainOf(page).locator("section.todo-group > h2").allInnerTexts()).join("|");
+  check("Order by: Assigned to puts the to-dos under each person's name, A to Z, then Unassigned; within a person by due date", (await eventually(async () => (await groupNames(kale)) === "Casey|Kale|Unassigned")) && (await rowsOf(todoList(kale, "Casey"))).join(" || ") === ["Confirm the espresso machine delivery / Due today · High priority", "Order sign brackets / Due today · Coffee Shop · 5.2 Signage", `Pick paint colors for the coffee bar / Due ${nearDay(day(4))} · In progress · Low priority · Coffee Shop`].join(" || ") && (await namesOf(todoList(kale, "Kale"))) === "Call the electrician about the patio|Hang the hours sign|Book the opening band" && (await namesOf(todoList(kale, "Unassigned"))) === "Renew the seed license|Water the display plants|Buy a second cash drawer|Walk the lot with the plow driver|Buy stamps", `${await groupNames(kale)} / ${(await rowsOf(todoList(kale, "Casey"))).join(" || ")} / ${await namesOf(todoList(kale, "Kale"))} / ${await namesOf(todoList(kale, "Unassigned"))}`);
+  check("that page says how it is ordered", (await kale.locator(".page-head .meta").innerText()).startsWith("By the person each is assigned to; within a person, by due date."));
+  await shot(kale, "p4-desktop-31-todo-by-person", { fullPage: true });
+  await showLink(kale, "Section").click();
+  await kale.waitForURL(`${BASE_URL}/todo?order=section`);
+  check("Order by: Section puts them under their linked sections, in the order of the manual, then No section", (await eventually(async () => (await groupNames(kale)) === "5.1 Construction|5.2 Signage|No section")) && (await rowsOf(todoList(kale, "5.1 Construction"))).join(" || ") === `Call the electrician about the patio / Overdue, was due ${nearDay(day(-3))} / Kale · High priority · Garden Center` && (await rowsOf(todoList(kale, "5.2 Signage"))).join(" || ") === "Order sign brackets / Due today · Casey · Coffee Shop" && (await namesOf(todoList(kale, "No section"))) === "Renew the seed license|Confirm the espresso machine delivery|Hang the hours sign|Water the display plants|Buy a second cash drawer|Pick paint colors for the coffee bar|Book the opening band|Walk the lot with the plow driver|Buy stamps", `${await groupNames(kale)} / ${(await rowsOf(todoList(kale, "5.1 Construction"))).join(" || ")} / ${await namesOf(todoList(kale, "No section"))}`);
+  await showLink(kale, "Done").click();
+  await kale.waitForURL(`${BASE_URL}/todo?order=section&show=done`);
+  check("both choices live in the address together", (await eventually(async () => (await namesOf(todoList(kale, "No section"))) === "Send the menu to the printer")) && (await currentChoices(kale)) === "Section|Done", await currentChoices(kale));
+  await kale.goto(`${BASE_URL}/todo?order=priority&show=late%27--`);
+  await quickTitle.waitFor();
+  check("choices in the address that are not among the ones offered are ignored", (await currentChoices(kale)) === "Due date|Not done" && (await rowsOf(todoList(kale))).length === 11, await currentChoices(kale));
+
+  // ------------------------------------------------------------------
+  section("23. A to-do's own page, the full form, two people");
+  await todoList(kale).getByRole("link", { name: "Order sign brackets", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Order sign brackets", exact: true }).waitFor();
+  const bracketsUrl = kale.url();
+  check("a to-do's page shows every field: the status in a box, who it is assigned to, the due date, the priority, the business, the linked section and the description as typed", new RegExp(`/todo/${ID}$`).test(bracketsUrl) && (await factsOf(kale)) === `Status: [Open] | Assigned to: Casey | Due date: ${fullDay(day(0))} | Priority: Normal | Business: Coffee Shop | Linked section: 5.2 Signage | Description: ${BRACKETS_NOTES}`, await factsOf(kale));
+  check("a quiet line says who added it, and an Owner has Edit and Remove", (await historyOf(kale)) === `Added by Casey, ${addedOn(2)}` && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await controlsOf(kale)) === "select:Status|button:Remove", `${await historyOf(kale)} / ${await controlsOf(kale)}`);
+  check("the status box is where In progress is chosen", (await optionsOf(kale.getByRole("combobox", { name: "Status" }))) === "Open|In progress|Done");
+  const sentByTodoStatus = await sentWhile(kale, () => kale.getByRole("combobox", { name: "Status" }).selectOption({ label: "In progress" }));
+  check("choosing it saves it, and the quiet line then says who set the status", sentByTodoStatus === 1 && (await eventually(async () => (await historyOf(kale)) === `Added by Casey, ${addedOn(2)} · Last changed by Kale, ${today()} | Status set by Kale, ${today()}`)) && (await factsOf(kale)).startsWith("Status: [In progress] | "), `${sentByTodoStatus} sent / ${await historyOf(kale)}`);
+  await shot(kale, "p4-desktop-32-todo-page", { fullPage: true });
+
+  // Two people: Casey ticks the to-do in her list while Kale has its edit form open.
+  await editLink(kale).click();
+  await kale.getByRole("heading", { level: 1, name: "Edit to-do" }).waitFor();
+  const editTodo = kale.getByRole("form", { name: "Edit to-do" });
+  await editTodo.getByRole("textbox", { name: "Description" }).waitFor();
+  const saveTodo = editTodo.getByRole("button", { name: "Save changes" });
+  check("the edit form starts from what is saved", (await heldByTodoForm(editTodo)) === JSON.stringify({ title: "Order sign brackets", dueDate: day(0), assignedTo: "Casey", status: "In progress", priority: "Normal", business: "Coffee Shop", section: "5.2 Signage", description: BRACKETS_NOTES }), await heldByTodoForm(editTodo));
+  check("Assigned to offers Unassigned and the Owners, and the date box is the browser's own", (await optionsOf(editTodo.getByLabel("Assigned to"))) === "Unassigned|Casey|Kale" && (await editTodo.getByLabel("Due date").getAttribute("type")) === "date", await optionsOf(editTodo.getByLabel("Assigned to")));
+  await editTodo.getByLabel("Title", { exact: true }).fill(`  ${BRACKETS_NOW} `);
+  await editTodo.getByLabel("Due date").fill(day(1));
+  await editTodo.getByRole("textbox", { name: "Description" }).click();
+  await kale.keyboard.press("Control+End");
+  await kale.keyboard.type(" Kale added this.");
+  check("what is typed in the description is kept on this device until it is saved", await eventually(async () => (await draftKeys(kale, "todo:")).length === 1), (await draftKeys(kale)).join(", "));
+  const todoTyped = await heldByTodoForm(editTodo);
+  await casey.goto(`${BASE_URL}/todo`);
+  await casey.getByRole("checkbox", { name: "Done: Order sign brackets" }).click();
+  await eventually(async () => (await casey.getByRole("checkbox", { name: "Done: Order sign brackets" }).count()) === 0);
+  await saveTodo.click();
+  check("a tick by someone else meanwhile counts as a change: Save is refused once, with her name", await eventually(async () => (await alertText(editTodo)) === changedBy("Casey", "to-do")), await alertText(editTodo));
+  check("nothing he typed is lost, and he is still on the form", (await heldByTodoForm(editTodo)) === todoTyped && kale.url() === `${bracketsUrl}/edit`, await heldByTodoForm(editTodo));
+  await eventually(() => saveTodo.isEnabled());
+  await saveTodo.click();
+  await kale.waitForURL(bracketsUrl);
+  check("Save again replaces her tick with what is in the form: the title single-spaced, the new date, the status the form showed", (await eventually(async () => (await factsOf(kale)) === `Status: [In progress] | Assigned to: Casey | Due date: ${fullDay(day(1))} | Priority: Normal | Business: Coffee Shop | Linked section: 5.2 Signage | Description: ${BRACKETS_NOTES} Kale added this.`)) && (await kale.getByRole("heading", { level: 1 }).innerText()) === BRACKETS_NOW && (await draftKeys(kale, "todo:")).length === 0, await factsOf(kale));
+
+  // The form with every field, for a new to-do.
+  await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "To-do" }).click();
+  await quickTitle.waitFor();
+  await mainOf(kale).getByRole("link", { name: "Add a to-do with every field" }).click();
+  await kale.getByRole("heading", { level: 1, name: "New to-do" }).waitFor();
+  const newTodo = kale.getByRole("form", { name: "New to-do" });
+  await newTodo.getByRole("textbox", { name: "Description" }).waitFor();
+  const addTodo = newTodo.getByRole("button", { name: "Add to-do" });
+  check("the full form starts Open, of Normal priority, unassigned, with no business and no section", (await heldByTodoForm(newTodo)) === JSON.stringify({ title: "", dueDate: "", assignedTo: "Unassigned", status: "Open", priority: "Normal", business: "None", section: "No section", description: "" }) && (await newTodo.getByRole("group", { name: "Priority" }).locator("label").allInnerTexts()).join("|") === "High|Normal|Low", await heldByTodoForm(newTodo));
+  await newTodo.getByLabel("Due date").fill(day(-1));
+  await newTodo.getByLabel("Assigned to").selectOption({ label: "Casey" });
+  await newTodo.getByRole("radio", { name: "High", exact: true }).check();
+  await newTodo.getByRole("radio", { name: "Garden Center", exact: true }).check();
+  await newTodo.getByLabel("Linked section").selectOption({ label: "5.2 Signage" });
+  await newTodo.getByRole("textbox", { name: "Description" }).click();
+  await kale.keyboard.type(PRICE_SIGNS_NOTES);
+  const fullTyped = await heldByTodoForm(newTodo);
+  await addTodo.click();
+  check("the full form needs a title too, and a refused press keeps everything typed", (await eventually(async () => (await alertText(newTodo)) === fillIn("Title"))) && (await heldByTodoForm(newTodo)) === fullTyped && kale.url() === `${BASE_URL}/todo/new`, await alertText(newTodo));
+  await newTodo.getByLabel("Title", { exact: true }).fill(PRICE_SIGNS);
+  await eventually(() => addTodo.isEnabled());
+  await shot(kale, "p4-desktop-33-new-todo", { fullPage: true });
+  await addTodo.click();
+  await kale.waitForURL(new RegExp(`/todo/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: PRICE_SIGNS }).waitFor();
+  const priceSignsUrl = kale.url();
+  check("saving opens the to-do's page: it is overdue, which is said above its facts, and the description is as typed", (await saysOf(kale.locator(".record-head-flag"))) === `Overdue, was due ${nearDay(day(-1))}` && (await factsOf(kale)) === `Status: [Open] | Assigned to: Casey | Due date: ${fullDay(day(-1))} | Priority: High | Business: Garden Center | Linked section: 5.2 Signage | Description: ${PRICE_SIGNS_NOTES}` && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await saysOf(kale.locator(".record-head-flag"))} / ${await factsOf(kale)}`);
+
+  // Removing asks first; a removed to-do can be restored from its own page.
+  await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+  check("removing a to-do asks first, in place, and says that nothing is deleted", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_TODO && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove to-do|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
+  await kale.getByRole("button", { name: "Remove to-do" }).click();
+  await removedNotice(kale).waitFor();
+  check("its page then says who removed it, and has Restore in place of every other control", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This to-do is hidden from the list and from Today. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore" && (await factsOf(kale)).startsWith("Status: Open | "), `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  await kale.goto(`${priceSignsUrl}/edit`);
+  await kale.getByRole("heading", { level: 1 }).waitFor();
+  check("the edit form of a removed to-do cannot be opened: its address leads to the to-do's page", kale.url() === priceSignsUrl && (await mainOf(kale).locator("form").count()) === 0, kale.url());
+  await removedNotice(kale).getByRole("button", { name: "Restore" }).click();
+  check("Restore on its page brings it back as it was", (await eventually(async () => (await removedNotice(kale).count()) === 0)) && (await factsOf(kale)).startsWith("Status: [Open] | Assigned to: Casey | "), await factsOf(kale));
+
+  // ------------------------------------------------------------------
+  section("24. A to-do made from a Daily Log note");
+  const signNoteDay = dateKey(new Date(seed.at - 2 * DAY_MS));
+  await kale.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
+  const signNote = (page) => page.getByRole("article", { name: /^Note by Casey/ }).filter({ hasText: "bracket size" });
+  await signNote(kale).waitFor();
+  const noteActionsOf = async (note) => (await note.locator(".note-actions > *").allInnerTexts()).join("|");
+  check("a note has To-do beside Propose (its author also has Edit)", (await noteActionsOf(signNote(kale))) === "Sort|Add comment|Propose|To-do|Remove", await noteActionsOf(signNote(kale)));
+  await signNote(kale).getByRole("link", { name: /^To-do from note by Casey/ }).click();
+  await kale.waitForURL(new RegExp(`/todo/new\\?note=${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "New to-do" }).waitFor();
+  await newTodo.getByRole("textbox", { name: "Description" }).waitFor();
+  const madeFrom = `Note by Casey, ${fullDay(signNoteDay)}`;
+  check("To-do opens the form with the note as its source, and with the note's business and its one section as starting values", (await saysOf(newTodo.locator(".todo-source"))) === `Made from: ${madeFrom}` && (await leadsTo(newTodo.locator(".todo-source").getByRole("link"))).startsWith(`/daily-log/${signNoteDay}#note-`) && (await heldByTodoForm(newTodo)) === JSON.stringify({ title: "", dueDate: "", assignedTo: "Unassigned", status: "Open", priority: "Normal", business: "Coffee Shop", section: "5.2 Signage", description: "" }), `${await saysOf(newTodo.locator(".todo-source"))} / ${await heldByTodoForm(newTodo)}`);
+  await newTodo.getByLabel("Title", { exact: true }).fill(FROM_SIGN_NOTE);
+  await shot(kale, "p4-desktop-34-todo-from-note", { fullPage: true });
+  await addTodo.click();
+  await kale.waitForURL(new RegExp(`/todo/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: FROM_SIGN_NOTE }).waitFor();
+  const fromNoteUrl = kale.url();
+  check("the to-do keeps the note it was made from, as a link to the note", (await factsOf(kale)) === `Status: [Open] | Assigned to: Unassigned | Due date: No due date | Priority: Normal | Business: Coffee Shop | Linked section: 5.2 Signage | Made from: ${madeFrom} | Description: Not filled in` && (await leadsTo(kale.locator(".record-facts").getByRole("link", { name: madeFrom }))).startsWith(`/daily-log/${signNoteDay}#note-`), await factsOf(kale));
+  await kale.locator(".record-facts").getByRole("link", { name: madeFrom }).click();
+  await signNote(kale).waitFor();
+  const todoLine = async (note) => plainSpaces((await note.locator(".note-proposal").allInnerTexts()).join(" | "));
+  check("the note lists the to-do made from it, with its status, on its Daily Log day", (await todoLine(signNote(kale))) === `Proposal: Bracket size goes on every sign order (waiting for approval) | To-do: ${FROM_SIGN_NOTE} (open)` && (await leadsTo(signNote(kale).getByRole("link", { name: FROM_SIGN_NOTE }))) === new URL(fromNoteUrl).pathname, await todoLine(signNote(kale)));
+  await goToSection(kale, "Facility and Buildout", "5.2 Signage");
+  check("and in the Discussion of the section the note is filed under", (await todoLine(kale.locator(".discussion-box").getByRole("article", { name: /^Note by Casey/ }))) === `Proposal: Bracket size goes on every sign order (waiting for approval) | To-do: ${FROM_SIGN_NOTE} (open)`, await todoLine(kale.locator(".discussion-box").getByRole("article", { name: /^Note by Casey/ })));
+  await kale.getByRole("link", { name: "Bracket size goes on every sign order" }).first().click();
+  await kale.getByRole("heading", { level: 1, name: "Bracket size goes on every sign order" }).waitFor();
+  check("and on the page of a proposal made from the same note", (await todoLine(kale.getByRole("article", { name: /^Note by Casey/ }))) === `To-do: ${FROM_SIGN_NOTE} (open)`, await todoLine(kale.getByRole("article", { name: /^Note by Casey/ })));
+  // From a note that is not sorted yet, on Today: no business, no section to start from.
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  const snowNote = (page) => page.getByRole("article", { name: /^Note by Kale/ }).filter({ hasText: "plow driver" });
+  check("on Today its author has six actions under a note", (await noteActionsOf(snowNote(kale))) === "Sort|Add comment|Propose|To-do|Edit|Remove", await noteActionsOf(snowNote(kale)));
+  await snowNote(kale).getByRole("link", { name: /^To-do from note by Kale/ }).click();
+  await kale.getByRole("heading", { level: 1, name: "New to-do" }).waitFor();
+  await newTodo.getByRole("textbox", { name: "Description" }).waitFor();
+  check("a note with no business and no section starts the form with neither", (await heldByTodoForm(newTodo)) === JSON.stringify({ title: "", dueDate: "", assignedTo: "Unassigned", status: "Open", priority: "Normal", business: "None", section: "No section", description: "" }), await heldByTodoForm(newTodo));
+  await newTodo.getByLabel("Title", { exact: true }).fill(FROM_SNOW_NOTE);
+  await addTodo.click();
+  await kale.waitForURL(new RegExp(`/todo/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: FROM_SNOW_NOTE }).waitFor();
+  await kale.getByRole("combobox", { name: "Status" }).selectOption({ label: "Done" });
+  await eventually(async () => (await historyOf(kale)).endsWith(`Status set by Kale, ${today()}`));
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  check("on Today the note lists its to-do too, with the status it has now", (await todoLine(snowNote(kale))) === `To-do: ${FROM_SNOW_NOTE} (done)`, await todoLine(snowNote(kale)));
+  for (const address of ["/todo/new?note=no-such-note", "/todo/new?note=00000000-0000-4000-8000-000000000000", "/todo/new?note="]) {
+    await kale.goto(`${BASE_URL}${address}`);
+    await kale.getByRole("heading", { level: 1, name: "New to-do" }).waitFor();
+    check(`an address that names no note says so, and shows no form (${address.replace("/todo/new", "")})`, (await mainOf(kale).locator("form").count()) === 0 && (await saysOf(mainOf(kale).locator(".notice"))) === "The note this to-do was to be made from can no longer be found (it may have been removed). A to-do can still be added from the To-do page.", await mainOf(kale).innerText());
+  }
+
+  // ------------------------------------------------------------------
+  section("25. The timeline: both views, milestones tied to records");
+  await navOf(kale).getByRole("link", { name: "10 Opening Timeline" }).click();
+  await kale.getByRole("heading", { level: 1, name: "10 Opening Timeline" }).waitFor();
+  check("10 Opening Timeline shows the timeline between Official and Discussion", (await headings(kale)) === "Official|Timeline|Discussion", await headings(kale));
+  const timelineBlock = (page) => page.getByRole("region", { name: "Timeline", exact: true });
+  const TIED_ELECTRICIAN = "Tied to the to-do Call the electrician about the patio";
+  rows = await rowsOf(timelineBlock(kale));
+  check("the block lists the first five milestones still to come, overdue first, each with its date, its status as a word and who it is given to", rows.join(" || ") === [`Fire inspection / Overdue, was due ${nearDay(day(-4))} / Not started · Casey`, `Electrician booked / Overdue, was due ${nearDay(day(-3))} / Not started / ${TIED_ELECTRICIAN}`, `Staff hired / ${nearDay(day(8))} · In progress · Casey`, `Soft opening for friends / ${nearDay(day(54))} · Not started`, `First week review / ${nearDay(day(67))} · Not started · Kale`].join(" || "), rows.join(" || "));
+  check("it says that there are more, and an Owner gets Open the full list and Add milestone, with no button or box", (await saysOf(timelineBlock(kale).locator(".record-list-note"))) === "These are the first 5. The rest are in the full list." && (await linksOf(timelineBlock(kale).locator(".block-head"))) === "Open the full list|Add milestone" && (await timelineBlock(kale).getByRole("button").count()) + (await timelineBlock(kale).getByRole("combobox").count()) === 0, await linksOf(timelineBlock(kale).locator(".block-head")));
+  await shot(kale, "p4-desktop-35-home-section-timeline", { fullPage: true });
+  await timelineBlock(kale).getByRole("link", { name: "Open the full list" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
+  check("Open the full list leads to the timeline, which names its home section", kale.url() === `${BASE_URL}/timeline` && (await linksOf(kale.getByRole("navigation", { name: "Manual section" }))) === "10 Opening Timeline");
+  check("the page counts down to opening day in the same sentence as Today", (await saysOf(kale.locator(".timeline-opening"))) === `60 days until opening (${fullDay(day(60))})`, await saysOf(kale.locator(".timeline-opening")));
+  const viewNav = (page) => page.getByRole("navigation", { name: "View of the timeline" });
+  check("the two views are plain choices, By week first, and not tabs", plainSpaces(await saysOf(viewNav(kale))).replace(/\s+/g, " ").trim() === "View: By week · Timeline" && (await viewNav(kale).locator("[aria-current]").innerText()) === "By week" && (await kale.getByRole("tab").count()) === 0, await saysOf(viewNav(kale)));
+  // The seed's milestones as an Owner reads them By week: one that has a status of its own
+  // has it in a box beside the row, a tied one says its record's status in words.
+  const M_PERMIT = () => ({ date: day(-20), row: `Building permit signed / ${nearDay(day(-20))} · Kale` });
+  const M_FIRE = () => ({ date: day(-4), row: `Fire inspection / Overdue, was due ${nearDay(day(-4))} / Casey` });
+  const M_ELECTRICIAN = () => ({ date: day(-3), row: `Electrician booked / Overdue, was due ${nearDay(day(-3))} / Not started / ${TIED_ELECTRICIAN}` });
+  const M_STAFF = (next = true) => ({ date: day(8), row: `Staff hired / ${next ? "Next · " : ""}${nearDay(day(8))} · Casey` });
+  const M_SOFT = () => ({ date: day(54), row: `Soft opening for friends / ${nearDay(day(54))}` });
+  const OPENING = () => ({ date: day(60), row: `Opening day / ${nearDay(day(60))}` });
+  const M_REVIEW = () => ({ date: day(67), row: `First week review / ${nearDay(day(67))} · Kale` });
+  const M_SNOW = "Snow plan agreed / No date yet · Not started / Tied to the to-do Walk the lot with the plow driver";
+  let weeks = weeksFor([M_PERMIT(), M_FIRE(), M_ELECTRICIAN(), M_STAFF(), M_SOFT(), OPENING(), M_REVIEW()], [M_SNOW]);
+  check("By week: a plain heading per week from Monday, empty weeks left out, past weeks included, opening day in its week and milestones after it too, no date last", (await weeksOf(kale)) === weeks, `${await weeksOf(kale)} // expected ${weeks}`);
+  const milestoneBoxes = async (page) => (await mainOf(page).getByRole("combobox").evaluateAll((boxes) => boxes.map((box) => `${box.getAttribute("aria-label")}: ${box.selectedOptions[0].textContent}`))).join("|");
+  check("an Owner has the status of each milestone that has one of its own in a box; a tied milestone has none", (await milestoneBoxes(kale)) === "Status of Building permit signed: Done|Status of Fire inspection: Not started|Status of Staff hired: In progress|Status of Soft opening for friends: Not started|Status of First week review: Not started", await milestoneBoxes(kale));
+  const looks = async (page, names) => (await Promise.all(names.map((name) => nameLook(page, name)))).join(" | ");
+  check("what is done is gray, what is overdue is not gray and says so in words, and only the next milestone is teal", (await looks(kale, ["Building permit signed", "Fire inspection", "Electrician booked", "Staff hired", "Soft opening for friends", "Snow plan agreed"])) === [GRAY, INK, INK, TEAL, INK, INK].join(" | ") && (await mainOf(kale).locator(".record-flag").allInnerTexts()).join("|") === `Overdue, was due ${nearDay(day(-4))}|Overdue, was due ${nearDay(day(-3))}`, await looks(kale, ["Building permit signed", "Fire inspection", "Electrician booked", "Staff hired", "Soft opening for friends", "Snow plan agreed"]));
+  check("a tied milestone names its record, as a link to it", /^\/todo\/[0-9a-f-]{36}$/.test(await leadsTo(mainOf(kale).getByRole("link", { name: "Call the electrician about the patio" }))));
+  await shot(kale, "p4-desktop-36-timeline-by-week", { fullPage: true });
+  const sentByMilestoneStatus = await sentWhile(kale, () => kale.getByRole("combobox", { name: "Status of Fire inspection" }).selectOption({ label: "Done" }));
+  weeks = weeksFor([M_PERMIT(), { date: day(-4), row: `Fire inspection / ${nearDay(day(-4))} · Casey` }, M_ELECTRICIAN(), M_STAFF(), M_SOFT(), OPENING(), M_REVIEW()], [M_SNOW]);
+  check("choosing Done in a milestone's row saves it: it is no longer overdue, and turns gray", sentByMilestoneStatus === 1 && (await eventually(async () => (await weeksOf(kale)) === weeks)) && (await nameLook(kale, "Fire inspection")) === GRAY, `${sentByMilestoneStatus} sent / ${await weeksOf(kale)}`);
+
+  // The other view: one line down the page.
+  await viewNav(kale).getByRole("link", { name: "Timeline", exact: true }).click();
+  await kale.waitForURL(`${BASE_URL}/timeline?view=line`);
+  const LINE_STAFF = () => `Staff hired / Next · ${nearDay(day(8))} · In progress · Casey`;
+  const LINE_SOFT = () => `Soft opening for friends / ${nearDay(day(54))} · Not started`;
+  const LINE_OPENING = () => `Opening day / ${nearDay(day(60))}`;
+  const LINE_REVIEW = () => `First week review / ${nearDay(day(67))} · Not started · Kale`;
+  const LINE_TODAY = () => `Today / ${nearDay(dateKey(new Date()))}`;
+  let line = [`Electrician booked / Overdue, was due ${nearDay(day(-3))} / Not started / ${TIED_ELECTRICIAN}`, LINE_TODAY(), LINE_STAFF(), LINE_SOFT(), LINE_OPENING(), LINE_REVIEW()].join(" || ");
+  check("Timeline: one line from the earliest overdue milestone down past opening day, with Today and Opening day named at their dates", (await eventually(async () => (await lineOf(kale)) === line)) && (await viewNav(kale).locator("[aria-current]").innerText()) === "Timeline", `${await lineOf(kale)} // expected ${line}`);
+  const lineLook = await kale.locator("ol.timeline-line").evaluate((list) => `${getComputedStyle(list).borderLeftColor} ${getComputedStyle(list).borderLeftStyle} / ${list.querySelectorAll("li.milestone-next").length} next / ${document.querySelectorAll("main svg, main canvas, main img").length} drawings`);
+  check("the line is one light gray rule with a small mark per milestone: no bars, no chart, and one teal mark", lineLook === "rgb(201, 201, 201) solid / 1 next / 0 drawings" && (await nameLook(kale, "Staff hired")) === TEAL && (await nameLook(kale, "Electrician booked")) === INK, lineLook);
+  check("milestones that are done and stand before the line are counted, with a way to see them, and those with no date follow the line", plainSpaces(await saysOf(mainOf(kale).locator(".record-list-note"))) === "2 earlier milestones are not on this line. They are in By week." && (await rowsOf(kale.getByRole("region", { name: "No date yet" }))).join(" || ") === M_SNOW && (await mainOf(kale).getByRole("combobox").count()) === 0, await saysOf(mainOf(kale).locator(".record-list-note")));
+  await shot(kale, "p4-desktop-37-timeline-line", { fullPage: true });
+
+  // A new milestone, tied to a quote: it takes the quote's work date and status.
+  await kale.getByRole("link", { name: "Add milestone" }).click();
+  await kale.getByRole("heading", { level: 1, name: "New milestone" }).waitFor();
+  const newMilestone = kale.getByRole("form", { name: "New milestone" });
+  const addMilestone = newMilestone.getByRole("button", { name: "Add milestone" });
+  const tiedBox = newMilestone.getByLabel("Tied to");
+  check("the form starts tied to nothing, with a date box and the three statuses of its own", (await heldByMilestoneForm(newMilestone)) === JSON.stringify({ name: "", tiedTo: NOT_TIED, targetDate: "", status: "Not started", assignedTo: "Unassigned" }) && (await newMilestone.getByRole("group", { name: "Status" }).locator("label").allInnerTexts()).join("|") === "Not started|In progress|Done" && (await saysOf(newMilestone.locator(".hint").filter({ hasText: "tied" }))) === TIED_HINT, await heldByMilestoneForm(newMilestone));
+  const tieGroups = await tiedBox.evaluate((box) => [...box.querySelectorAll("optgroup")].map((group) => `${group.label} (${group.querySelectorAll("option").length})`).join("|"));
+  const tieOptions = await optionsOf(tiedBox);
+  check("Tied to offers the to-dos that are not done, the order deadlines that are not confirmed and the quotes that are not declined, each under its heading", /^To-dos \(\d+\)\|Order deadlines \(\d+\)\|Quotes \(\d+\)$/.test(tieGroups) && tieOptions.startsWith(`${NOT_TIED}|`) && tieOptions.includes(`|${BRACKETS_NOW}|`) && tieOptions.includes(`|${CUPS_ORDER}|`) && tieOptions.includes(`|${WIRING_QUOTE}|`) && !tieOptions.includes("Send the menu to the printer") && !tieOptions.includes("Opening banner"), `${tieGroups} / ${tieOptions}`);
+  await addMilestone.click();
+  check("a milestone needs a name", await eventually(async () => (await alertText(newMilestone)) === fillIn("Name")), await alertText(newMilestone));
+  await newMilestone.getByLabel("Name", { exact: true }).fill("  Wiring   finished ");
+  await eventually(() => addMilestone.isEnabled());
+  await addMilestone.click();
+  check("tied to nothing, it needs a date of its own", await eventually(async () => (await alertText(newMilestone)) === 'Choose a date for "Target date".'), await alertText(newMilestone));
+  await tiedBox.selectOption({ label: WIRING_QUOTE });
+  check("once it is tied to a record the form offers neither a date nor a status, and says where they will come from", (await heldByMilestoneForm(newMilestone)) === JSON.stringify({ name: "  Wiring   finished ", tiedTo: WIRING_QUOTE, targetDate: null, status: null, assignedTo: "Unassigned" }) && (await saysOf(newMilestone.locator(".milestone-tied-note"))) === "The date and status will come from the record chosen above. Change them there.", `${await heldByMilestoneForm(newMilestone)} / ${await saysOf(newMilestone.locator(".milestone-tied-note"))}`);
+  await eventually(() => addMilestone.isEnabled());
+  await shot(kale, "p4-desktop-38-new-milestone-tied", { fullPage: true });
+  await addMilestone.click();
+  await kale.waitForURL(new RegExp(`/timeline/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "Wiring finished", exact: true }).waitFor();
+  const wiringMilestoneUrl = kale.url();
+  const TIE_WIRING = 'The date and status come from the quote "Patio wiring" (Sam Ortega, Northside Electric). Change them there.';
+  check("its page shows the quote's work date and the quote's status, says where they come from, and links to the quote", (await factsOf(kale)) === `Target date: ${fullDay(day(25))} | Status: Approved | Tied to: ${WIRING_QUOTE} / ${TIE_WIRING} | Assigned to: Unassigned` && (await leadsTo(kale.locator(".record-facts").getByRole("link", { name: WIRING_QUOTE }))) === new URL(wiringUrl).pathname, await factsOf(kale));
+  check("a tied milestone has no status box: its only controls are Edit and Remove", (await controlsOf(kale)) === "button:Remove" && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await controlsOf(kale)} / ${await historyOf(kale)}`);
+  await shot(kale, "p4-desktop-39-milestone-tied-to-a-quote", { fullPage: true });
+  await kale.locator(".record-facts").getByRole("link", { name: WIRING_QUOTE }).click();
+  await kale.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
+  const onTimeline = (page) => page.locator(".record-facts > div").filter({ hasText: "On the timeline" });
+  check("the quote's page names the milestone that is tied to it, as a link to the milestone", (await saysOf(onTimeline(kale).locator("dd"))) === "Wiring finished" && (await leadsTo(onTimeline(kale).getByRole("link"))) === new URL(wiringMilestoneUrl).pathname, await saysOf(onTimeline(kale)));
+  /** The heading of the week a milestone stands under in By week. */
+  const weekHolding = async (page, name) => {
+    await page.goto(`${BASE_URL}/timeline`);
+    await page.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
+    return saysOf(page.locator("section.timeline-week").filter({ has: page.locator(".title", { hasText: name }) }).getByRole("heading", { level: 2 }));
+  };
+  const milestoneRow = async (page, name) => (await rowsOf(mainOf(page))).find((row) => row.startsWith(`${name} / `)) ?? "missing";
+  const weekBefore = await weekHolding(kale, "Wiring finished");
+  check("on the timeline it stands in the week of the quote's work date", weekBefore === `Week of ${nearDay(mondayKey(day(25)))}` && (await milestoneRow(kale, "Wiring finished")) === `Wiring finished / ${nearDay(day(25))} · Approved / Tied to the quote ${WIRING_QUOTE}`, `${weekBefore} / ${await milestoneRow(kale, "Wiring finished")}`);
+  // The acceptance check: changing the quote's work date moves the milestone tied to it.
+  await kale.goto(`${wiringUrl}/edit`);
+  await kale.getByRole("heading", { level: 1, name: "Edit quote" }).waitFor();
+  await editQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  await editQuote.getByLabel("Work date").fill(day(11));
+  await saveQuote.click();
+  await kale.waitForURL(wiringUrl);
+  const weekAfter = await weekHolding(kale, "Wiring finished");
+  check("changing the quote's work date moves the milestone tied to it: it now stands in the week of the new date", weekAfter === `Week of ${nearDay(mondayKey(day(11)))}` && weekAfter !== weekBefore && (await milestoneRow(kale, "Wiring finished")) === `Wiring finished / ${nearDay(day(11))} · Approved / Tied to the quote ${WIRING_QUOTE}`, `${weekBefore} -> ${weekAfter} / ${await milestoneRow(kale, "Wiring finished")}`);
+  await kale.goto(`${BASE_URL}/timeline?view=line`);
+  await kale.locator("ol.timeline-line").waitFor();
+  check("on the line it has moved too, between the milestones of the days around it", (await lineOf(kale)).includes(`${LINE_STAFF()} || Wiring finished / ${nearDay(day(11))} · Approved / Tied to the quote ${WIRING_QUOTE} || ${LINE_SOFT()}`), await lineOf(kale));
+  await kale.goto(wiringMilestoneUrl);
+  await kale.getByRole("heading", { level: 1, name: "Wiring finished", exact: true }).waitFor();
+  check("and the milestone's own page shows the new date, though nobody changed the milestone", (await factsOf(kale)).startsWith(`Target date: ${fullDay(day(11))} | Status: Approved | `) && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  const comingUp = (page) => page.getByRole("list", { name: "Coming up" });
+  check("Today lists it under Coming up at the new date, as a milestone", (await rowsOf(comingUp(kale))).includes(`Wiring finished / Milestone · ${nearDay(day(11))}`), (await rowsOf(comingUp(kale))).join(" || "));
+  // A work date that has passed: a quote's milestone is then past, never overdue.
+  await kale.goto(`${wiringUrl}/edit`);
+  await editQuote.getByRole("textbox", { name: "Notes" }).waitFor();
+  await editQuote.getByLabel("Work date").fill(day(-2));
+  await saveQuote.click();
+  await kale.waitForURL(wiringUrl);
+  check("once the quote's work date has passed its milestone is gray and is not called overdue", (await weekHolding(kale, "Wiring finished")) === `Week of ${nearDay(mondayKey(day(-2)))}${mondayKey(day(-2)) === mondayKey(dateKey(new Date())) ? " (this week)" : ""}` && (await milestoneRow(kale, "Wiring finished")) === `Wiring finished / ${nearDay(day(-2))} · Approved / Tied to the quote ${WIRING_QUOTE}` && (await nameLook(kale, "Wiring finished")) === GRAY, `${await milestoneRow(kale, "Wiring finished")} / ${await nameLook(kale, "Wiring finished")}`);
+
+  // Tied to an order deadline, then untied again.
+  await kale.getByRole("link", { name: "Add milestone" }).click();
+  await kale.getByRole("heading", { level: 1, name: "New milestone" }).waitFor();
+  await newMilestone.getByLabel("Name", { exact: true }).fill("Cups ordered");
+  await tiedBox.selectOption({ label: CUPS_ORDER });
+  await newMilestone.getByLabel("Assigned to").selectOption({ label: "Casey" });
+  await addMilestone.click();
+  await kale.waitForURL(new RegExp(`/timeline/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "Cups ordered", exact: true }).waitFor();
+  const cupsMilestoneUrl = kale.url();
+  check("tied to an order deadline it shows the order-by date and the order's status", (await factsOf(kale)) === `Target date: ${fullDay(day(3))} | Status: Not started | Tied to: ${CUPS_ORDER} / The date and status come from the order deadline "Paper cups, first order" (Lena Brandt, Brandt Paper Goods). Change them there. | Assigned to: Casey`, await factsOf(kale));
+  await kale.locator(".record-facts").getByRole("link", { name: CUPS_ORDER }).click();
+  await kale.getByRole("heading", { level: 1, name: "Paper cups, first order" }).waitFor();
+  check("the order deadline's page names the milestone tied to it", (await saysOf(onTimeline(kale).locator("dd"))) === "Cups ordered");
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  rows = await rowsOf(comingUp(kale));
+  check("on Today a milestone tied to an order deadline that is in the list is not shown twice: the order's row names it", rows.includes(`Paper cups, first order / Order by ${nearDay(day(3))} · Lena Brandt, Brandt Paper Goods (milestone: Cups ordered)`) && !rows.some((row) => row.startsWith("Cups ordered")) && !rows.some((row) => row.startsWith("Wiring finished")), rows.join(" || "));
+  await kale.goto(`${cupsMilestoneUrl}/edit`);
+  await kale.getByRole("heading", { level: 1, name: "Edit milestone" }).waitFor();
+  const editMilestone = kale.getByRole("form", { name: "Edit milestone" });
+  const saveMilestone = editMilestone.getByRole("button", { name: "Save changes" });
+  check("the edit form of a tied milestone shows its record as chosen and says where the date and status come from, with neither box", (await heldByMilestoneForm(editMilestone)) === JSON.stringify({ name: "Cups ordered", tiedTo: CUPS_ORDER, targetDate: null, status: null, assignedTo: "Casey" }) && (await saysOf(editMilestone.locator(".milestone-tied-note"))) === 'The date and status come from the order deadline "Paper cups, first order" (Lena Brandt, Brandt Paper Goods). Change them there.', `${await heldByMilestoneForm(editMilestone)} / ${await saysOf(editMilestone.locator(".milestone-tied-note"))}`);
+  await editMilestone.getByLabel("Tied to").selectOption({ label: NOT_TIED });
+  check("untying asks for a date and a status again, starting from the record's", (await heldByMilestoneForm(editMilestone)) === JSON.stringify({ name: "Cups ordered", tiedTo: NOT_TIED, targetDate: day(3), status: "Not started", assignedTo: "Casey" }) && (await editMilestone.locator(".milestone-tied-note").count()) === 0, await heldByMilestoneForm(editMilestone));
+  await shot(kale, "p4-desktop-40-milestone-untied", { fullPage: true });
+  await saveMilestone.click();
+  await kale.waitForURL(cupsMilestoneUrl);
+  check("untied, it has a date and a status of its own, with the status in a box", (await eventually(async () => (await factsOf(kale)) === `Target date: ${fullDay(day(3))} | Status: [Not started] | Tied to: Nothing | Assigned to: Casey`)) && (await controlsOf(kale)) === "select:Status|button:Remove" && (await historyOf(kale)) === `Added by Kale, ${today()} · Last changed by Kale, ${today()} | Status set by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  // Tied again, to a to-do this time, and with a new name.
+  await editLink(kale).click();
+  await kale.getByRole("heading", { level: 1, name: "Edit milestone" }).waitFor();
+  await editMilestone.getByLabel("Tied to").selectOption({ label: "Book the opening band" });
+  await editMilestone.getByLabel("Name", { exact: true }).fill("Band booked");
+  await saveMilestone.click();
+  await kale.waitForURL(cupsMilestoneUrl);
+  check("tying an existing milestone to a to-do gives it the to-do's due date and status, in a milestone's words", (await eventually(async () => (await factsOf(kale)) === `Target date: ${fullDay(day(10))} | Status: Not started | Tied to: Book the opening band / The date and status come from the to-do "Book the opening band". Change them there. | Assigned to: Casey`)) && (await kale.getByRole("heading", { level: 1 }).innerText()) === "Band booked" && (await controlsOf(kale)) === "button:Remove", await factsOf(kale));
+
+  // A to-do that is ticked done marks the milestone tied to it done.
+  await kale.goto(`${BASE_URL}/todo`);
+  await kale.getByRole("checkbox", { name: "Done: Call the electrician about the patio" }).click();
+  await eventually(async () => (await kale.getByRole("checkbox", { name: "Done: Call the electrician about the patio" }).count()) === 0);
+  await kale.goto(`${BASE_URL}/timeline`);
+  await kale.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
+  check("ticking a to-do done turns the milestone tied to it done: gray, and no longer overdue", (await milestoneRow(kale, "Electrician booked")) === `Electrician booked / ${nearDay(day(-3))} · Done / ${TIED_ELECTRICIAN}` && (await nameLook(kale, "Electrician booked")) === GRAY && (await mainOf(kale).locator(".record-flag").count()) === 0, `${await milestoneRow(kale, "Electrician booked")} / ${await nameLook(kale, "Electrician booked")}`);
+  await kale.goto(`${BASE_URL}/timeline?view=line`);
+  await kale.locator("ol.timeline-line").waitFor();
+  line = [LINE_TODAY(), LINE_STAFF(), `Band booked / ${nearDay(day(10))} · Not started · Casey / Tied to the to-do Book the opening band`, LINE_SOFT(), LINE_OPENING(), LINE_REVIEW()].join(" || ");
+  check("with nothing overdue the line starts at today, and says how many milestones are behind it", (await lineOf(kale)) === line && plainSpaces(await saysOf(mainOf(kale).locator(".record-list-note"))) === "4 earlier milestones are not on this line. They are in By week.", `${await lineOf(kale)} / ${await saysOf(mainOf(kale).locator(".record-list-note"))}`);
+
+  // Removing and restoring a milestone.
+  await kale.getByRole("link", { name: "First week review" }).click();
+  await kale.getByRole("heading", { level: 1, name: "First week review" }).waitFor();
+  check("a milestone tied to nothing shows its own date and its status in a box", (await factsOf(kale)) === `Target date: ${fullDay(day(67))} | Status: [Not started] | Tied to: Nothing | Assigned to: Kale` && (await historyOf(kale)) === `Added by Kale, ${addedOn(25)}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+  check("removing a milestone asks first, in place", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_MILESTONE && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove milestone|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
+  await kale.getByRole("button", { name: "Remove milestone" }).click();
+  await removedNotice(kale).waitFor();
+  check("its page then says who removed it, with Restore only", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This milestone is hidden from the timeline and from Today. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Timeline" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
+  await fold(kale, "Removed").locator("summary").click();
+  check("it has left the timeline and is under Removed (2), the latest removal first", (await mainOf(kale).locator("section.timeline-week").getByRole("link", { name: "First week review" }).count()) === 0 && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (2)" && (await namesOf(fold(kale, "Removed"))) === "First week review|Tent sale weekend" && (await fold(kale, "Removed").locator("p").first().innerText()) === REMOVED_NOTE("milestones"), await namesOf(fold(kale, "Removed")));
+  await fold(kale, "Removed").getByRole("button", { name: "Restore First week review" }).click();
+  check("Restore puts it back at its date", (await eventually(async () => (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)")) && (await milestoneRow(kale, "First week review")) === M_REVIEW().row, await milestoneRow(kale, "First week review"));
+
+  // ------------------------------------------------------------------
+  section("26. Today: to-dos by person, the tick in one press, what is coming up, the lists");
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  const todayHeads = async (page) => (await headings(page)).replace(/ \(\d+\)/g, "");
+  check("To-dos and Coming up stand directly under the countdown, above Awaiting approval", (await todayHeads(kale)) === "To-dos|Coming up|Awaiting approval|Decided by one person|Unsorted notes|Stale sections" && (await mainOf(kale).locator(".today-opening + section h2").innerText()).startsWith("To-dos"), await headings(kale));
+  check("the countdown is the sentence the timeline page shows", (await saysOf(mainOf(kale).locator(".today-opening"))).startsWith(`60 days until opening (${fullDay(day(60))})`), await saysOf(mainOf(kale).locator(".today-opening")));
+  const todayTodos = (page) => page.getByRole("region", { name: /^To-dos \(\d+\)$/ });
+  const todayGroups = async (page) => {
+    const groups = todayTodos(page).getByRole("group");
+    const read = [];
+    for (let at = 0; at < (await groups.count()); at += 1) {
+      read.push(`${await groups.nth(at).getByRole("heading", { level: 3 }).innerText()}: ${(await rowsOf(groups.nth(at))).join(" || ")}`);
+    }
+    return read.join(" ## ");
+  };
+  const T_PRICE_SIGNS = () => `${PRICE_SIGNS} / Overdue, was due ${nearDay(day(-1))} / High priority · Garden Center · 5.2 Signage`;
+  let groups = [`Casey: ${T_PRICE_SIGNS()} || Confirm the espresso machine delivery / Due today · High priority`, "Kale: Hang the hours sign / Due today", `Unassigned: ${T_LICENSE()}`].join(" ## ");
+  check("To-dos: what is not done and due today or earlier, overdue first and named so, in one group per person, then Unassigned", (await todayGroups(kale)) === groups && (await todayTodos(kale).getByRole("heading", { level: 2 }).innerText()) === "To-dos (4)", `${await todayGroups(kale)} // expected ${groups}`);
+  check("a to-do with no due date, one due later and one that is done are not on Today", !(await todayGroups(kale)).includes("Buy stamps") && !(await todayGroups(kale)).includes("Water the display plants") && !(await todayGroups(kale)).includes("Call the electrician"));
+  check("the block's head links to To-do and has Add to-do", (await linksOf(todayTodos(kale).locator(".block-head"))) === "To-do|Add to-do" && (await leadsTo(todayTodos(kale).getByRole("link", { name: "To-do", exact: true }))) === "/todo" && (await leadsTo(todayTodos(kale).getByRole("link", { name: "Add to-do" }))) === "/todo?new=1&due=today");
+  rows = await rowsOf(comingUp(kale));
+  const C_BEANS = () => `Coffee beans for opening week / Overdue, was due ${nearDay(day(-8))} / Order by ${nearDay(day(-8))} · Red River Roasters`;
+  const C_SIGN_NORTHSIDE = () => `Lighted Sign for the Coffee Window / No longer valid, was valid until ${nearDay(day(-1))} / Quote valid until ${nearDay(day(-1))} · Sam Ortega, Northside Electric`;
+  const C_CUPS = () => `Paper cups, first order / Order by ${nearDay(day(3))} · Lena Brandt, Brandt Paper Goods`;
+  const C_POTS = () => `Clay pots for the patio / Order by ${nearDay(day(6))} · Old Mill Pottery (removed)`;
+  const C_STAFF = () => `Staff hired / Milestone · ${nearDay(day(8))}`;
+  const C_SIGN_PRAIRIE = () => `Lighted sign for the coffee window / Quote valid until ${nearDay(day(9))} · ${PRAIRIE}`;
+  const C_BAND = () => `Band booked / Milestone · ${nearDay(day(10))}`;
+  const C_ANNUALS = () => `${ANNUALS_NOW} / Order by ${nearDay(day(12))} · Valley Greenhouse Supply`;
+  const coming = [C_BEANS(), C_SIGN_NORTHSIDE(), C_CUPS(), C_POTS(), C_STAFF(), C_SIGN_PRAIRIE(), C_BAND(), C_ANNUALS()];
+  check("Coming up: one list in date order of what is overdue and the next 14 days, each row saying its kind in words: order deadlines that are not started, quotes to follow up, milestones that are not done", rows.join(" || ") === coming.join(" || ") && (await saysOf(kale.getByRole("region", { name: /^Coming up/ }).locator(".list-note"))) === "What is overdue, and the next 14 days.", `${rows.join(" || ")} // expected ${coming.join(" || ")}`);
+  check("an order deadline that was submitted, a quote that was approved, a milestone that is done and one dated later than 14 days are not there", !rows.some((row) => /^(Seed potatoes|Hanging baskets|Patio wiring|Fire inspection|Electrician booked|Soft opening)/.test(row)));
+  const comingBlock = kale.getByRole("region", { name: /^Coming up/ });
+  check("each row leads to its record, and the block's head links to the lists it shows", /^\/orders\//.test(await leadsTo(comingUp(kale).getByRole("link", { name: "Coffee beans for opening week" }))) && /^\/quotes\//.test(await leadsTo(comingUp(kale).getByRole("link", { name: "Lighted sign for the coffee window", exact: true }))) && /^\/timeline\/[0-9a-f-]{36}$/.test(await leadsTo(comingUp(kale).getByRole("link", { name: "Staff hired" }))) && (await linksOf(comingBlock.locator(".block-head"))) === "Order deadlines|Quotes|Timeline", await linksOf(comingBlock.locator(".block-head")));
+  const footLinks = await kale.getByRole("navigation", { name: "Lists" }).getByRole("link").evaluateAll((links) => links.map((link) => `${link.textContent} ${link.getAttribute("href")}`).join("|"));
+  check("one plain line at the foot links to all five lists, in place of the sentence about phase 4", plainSpaces(await kale.getByRole("navigation", { name: "Lists" }).innerText()).replace(/\s+/g, " ").trim() === "Lists: Order deadlines · Quotes · Payments · Vendors · Timeline" && footLinks === "Order deadlines /orders|Quotes /quotes|Payments /payments|Vendors /vendors|Timeline /timeline" && !(await mainOf(kale).innerText()).includes("phase 4"), footLinks);
+  await shot(kale, "p4-desktop-41-today", { fullPage: true });
+  // One press on the checkbox marks a to-do done, right there.
+  const sentByTodayTick = await sentWhile(kale, () => kale.getByRole("checkbox", { name: "Done: Hang the hours sign" }).click());
+  groups = [`Casey: ${T_PRICE_SIGNS()} || Confirm the espresso machine delivery / Due today · High priority`, `Unassigned: ${T_LICENSE()}`].join(" ## ");
+  check("an Owner ticks a to-do done on Today with one press: it leaves the block, and a person with nothing left has no group", sentByTodayTick === 1 && (await eventually(async () => (await todayGroups(kale)) === groups)) && (await todayTodos(kale).getByRole("heading", { level: 2 }).innerText()) === "To-dos (3)", `${sentByTodayTick} sent / ${await todayGroups(kale)}`);
+  await todayTodos(kale).getByRole("link", { name: "Add to-do" }).click();
+  await kale.waitForURL(`${BASE_URL}/todo?new=1&due=today`);
+  await quickTitle.waitFor();
+  await eventually(() => quickTitle.evaluate((box) => box === document.activeElement));
+  await kale.keyboard.type("Sweep the entry");
+  await quickSave.click();
+  await eventually(async () => (await namesOf(todoList(kale))).includes("Sweep the entry"));
+  check("after a save from Today's Add to-do the Due box is at today again, for the next one", (await quickDue.inputValue()) === dateKey(new Date()) && (await quickTitle.inputValue()) === "");
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  check("what is added from Today's Add to-do shows on Today", (await todayGroups(kale)).endsWith(`Unassigned: ${T_LICENSE()} || Sweep the entry / Due today`) && (await todayTodos(kale).getByRole("heading", { level: 2 }).innerText()) === "To-dos (4)", await todayGroups(kale));
+  // (What an Advisor's Today is compared with, further down.)
+  const todayNow = await todayGroups(kale);
+
+  // ------------------------------------------------------------------
+  section("27. Linked records on a section's page, and search");
+  await goToSection(kale, "Facility and Buildout", "5.2 Signage");
+  check("a section that has records linked to it shows them between Official and Discussion", (await headings(kale)) === "Official|Linked records|Discussion", await headings(kale));
+  const linked = (page) => page.getByRole("region", { name: "Linked records" });
+  rows = await rowsOf(linked(kale).getByRole("list", { name: "Linked to-dos" }));
+  check("its to-dos that are not done, by due date, without repeating the section", (await linked(kale).getByRole("heading", { level: 3 }).allInnerTexts()).join("|") === "To-dos (3)|Quotes (2)" && rows.join(" || ") === [`${PRICE_SIGNS} / Overdue, was due ${nearDay(day(-1))} / Casey · High priority · Garden Center`, `${BRACKETS_NOW} / Due ${nearDay(day(1))} · Casey · In progress · Coffee Shop`, `${FROM_SIGN_NOTE} / Coffee Shop`].join(" || "), `${(await linked(kale).getByRole("heading", { level: 3 }).allInnerTexts()).join("|")} / ${rows.join(" || ")}`);
+  rows = await rowsOf(linked(kale).getByRole("list", { name: "Linked quotes" }));
+  check("and its quotes, each with its status as a word", rows.join(" || ") === [`${NEON_PROJECT} / Red Valley Neon · $1,975.50 · Received · Coffee Shop / Date received ${nearDay(day(-1))} · Valid until ${nearDay(day(30))}`, `Lighted sign for the coffee window / ${PRAIRIE} · $1,800.00 · Received · Coffee Shop / Date received ${nearDay(day(-11))} · Valid until ${nearDay(day(9))}`].join(" || "), rows.join(" || "));
+  check("the block is drawn like neither Official nor Discussion; an Owner can tick a to-do there, and nothing in it is a button", (await linked(kale).locator(".official-box, .discussion-box").count()) === 0 && (await linked(kale).getByRole("button").count()) + (await linked(kale).getByRole("combobox").count()) === 0 && (await linked(kale).getByRole("checkbox", { name: /^Done: / }).count()) === 3 && (await kale.getByRole("button", { name: "Edit official" }).count()) === 1);
+  await shot(kale, "p4-desktop-42-linked-records", { fullPage: true });
+  await goToSection(kale, "Facility and Buildout", "5.1 Construction");
+  check("a to-do that is done is no longer listed: 5.1 shows its quote only", (await linked(kale).getByRole("heading", { level: 3 }).allInnerTexts()).join("|") === "Quotes (1)" && (await namesOf(linked(kale))) === "Patio wiring", `${(await linked(kale).getByRole("heading", { level: 3 }).allInnerTexts()).join("|")} / ${await namesOf(linked(kale))}`);
+  await goToSection(kale, "People", "2.1 Wages");
+  check("a section with nothing linked to it shows no such block", (await headings(kale)) === "Official|Discussion", await headings(kale));
+
+  const searchFor = async (page, words, more = "") => {
+    await page.goto(`${BASE_URL}/search?q=${encodeURIComponent(words)}${more}`);
+    await page.getByRole("heading", { level: 1, name: "Search" }).waitFor();
+  };
+  await searchFor(kale, "bracket");
+  check("search finds to-dos by their title and by their description, with a piece of the description", (await hitsOf(kale, "To-dos")) === `${FROM_SIGN_NOTE}|${BRACKETS_NOW}` && (await saysOf(kale.getByRole("region", { name: "To-dos", exact: true }).locator("li").filter({ hasText: BRACKETS_NOW }).locator(".excerpt"))).includes("Two brackets, black."), await hitsOf(kale, "To-dos"));
+  check("a hit says what it is in a line of facts, and leads to the record", plainSpaces(await saysOf(kale.getByRole("region", { name: "To-dos", exact: true }).locator("li").filter({ hasText: BRACKETS_NOW }).locator("p.muted"))) === `In progress · Due ${fullDay(day(1))} · Coffee Shop · Added by Casey, ${addedOn(2)}` && (await leadsTo(kale.getByRole("region", { name: "To-dos", exact: true }).getByRole("link", { name: BRACKETS_NOW }))) === new URL(bracketsUrl).pathname, await saysOf(kale.getByRole("region", { name: "To-dos", exact: true }).locator("li").filter({ hasText: BRACKETS_NOW }).locator("p.muted")));
+  await searchFor(kale, "northside");
+  check("a vendor's name finds the vendor, and its quotes, payments and order deadlines", (await hitsOf(kale, "Vendors")) === "Sam Ortega, Northside Electric" && (await hitsOf(kale, "Quotes")).split("|").sort().join("|") === "Lighted Sign for the Coffee Window|Patio wiring" && (await hitsOf(kale, "Payments")).split("|").every((name) => name.endsWith("to Sam Ortega, Northside Electric")) && (await hitsOf(kale, "Payments")).split("|").length === 3 && (await hitsOf(kale, "Order deadlines")) === "Patio string lights", `${await hitsOf(kale, "Vendors")} / ${await hitsOf(kale, "Quotes")} / ${await hitsOf(kale, "Payments")} / ${await hitsOf(kale, "Order deadlines")}`);
+  check("each of those leads to its record", /^\/vendors\//.test(await leadsTo(kale.getByRole("region", { name: "Vendors", exact: true }).locator("ul.results a").first())) && /^\/quotes\//.test(await leadsTo(kale.getByRole("region", { name: "Quotes", exact: true }).locator("ul.results a").first())) && /^\/payments\//.test(await leadsTo(kale.getByRole("region", { name: "Payments", exact: true }).locator("ul.results a").first())) && /^\/orders\//.test(await leadsTo(kale.getByRole("region", { name: "Order deadlines", exact: true }).locator("ul.results a").first())));
+  await shot(kale, "p4-desktop-43-search-records", { fullPage: true });
+  await searchFor(kale, "permit");
+  check("search finds a payment by who was paid and a milestone by its name", (await hitsOf(kale, "Payments")) === "$85.50 to City permit office" && (await hitsOf(kale, "Milestones")) === "Building permit signed", `${await hitsOf(kale, "Payments")} / ${await hitsOf(kale, "Milestones")}`);
+  const milestoneHit = kale.getByRole("region", { name: "Milestones", exact: true }).getByRole("link", { name: "Building permit signed" });
+  check("a milestone leads to its place on the timeline", /^\/timeline#milestone-[0-9a-f-]{36}$/.test(await leadsTo(milestoneHit)));
+  await milestoneHit.click();
+  await kale.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
+  check("where its row carries that mark", (await kale.locator(new URL(kale.url()).hash).locator(".title").innerText()) === "Building permit signed", kale.url());
+  await searchFor(kale, "permit", "&business=coffee_shop");
+  check("a kind of record that has no business is left out while the Business filter is in use", (await hitsOf(kale, "Milestones")) === "no group" && (await hitsOf(kale, "Payments")) === "$85.50 to City permit office", `${await hitsOf(kale, "Milestones")} / ${await hitsOf(kale, "Payments")}`);
+  await searchFor(kale, "tent sale");
+  check("a removed record is not found", (await hitsOf(kale, "Milestones")) === "no group" && (await kale.getByRole("status").innerText()).startsWith("Nothing found"), await kale.getByRole("status").innerText());
+  await searchFor(kale, "4,200.50");
+  check("amounts are not searched", (await hitsOf(kale, "Quotes")) === "no group" && (await kale.getByRole("status").innerText()).startsWith("Nothing found"), await kale.getByRole("status").innerText());
+  check("the search page no longer promises these for later: its box and its foot say what is searched", (await kale.getByRole("searchbox", { name: "Search for" }).getAttribute("placeholder")) === "Search the manual, notes and records" && (await mainOf(kale).locator("p.muted.small").last().innerText()) === "Search covers section names, official text, proposals, notes and comments, and the records: to-dos, quotes, vendors, payments, order deadlines and the milestones of the timeline. Amounts are not searched. Documents are added when that part is built.", await mainOf(kale).locator("p.muted.small").last().innerText());
+
+  // ------------------------------------------------------------------
+  section("28. An Advisor reads to-dos, the timeline and Today, and changes nothing");
+  await navOf(karen).getByRole("link", { name: "Today", exact: true }).click();
+  await karen.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  check("an Advisor sees Today's to-dos and what is coming up, with no checkbox and no Add to-do", (await todayGroups(karen)) === todayNow && todayNow.startsWith("Casey: ") && (await rowsOf(comingUp(karen))).join(" || ") === coming.join(" || ") && (await linksOf(todayTodos(karen).locator(".block-head"))) === "To-do" && (await mainOf(karen).getByRole("checkbox", { name: /^Done: / }).count()) === 0 && (await ownerControls(karen)) === 0, `${await todayGroups(karen)} / ${await linksOf(todayTodos(karen).locator(".block-head"))}`);
+  check("a note on her Today lists its to-do, and has no To-do action", (await todoLine(snowNote(karen))) === `To-do: ${FROM_SNOW_NOTE} (done)` && (await noteActionsOf(snowNote(karen))) === "Add comment", `${await todoLine(snowNote(karen))} / ${await noteActionsOf(snowNote(karen))}`);
+  await todayTodos(karen).getByRole("link", { name: "To-do", exact: true }).click();
+  await karen.getByRole("heading", { level: 1, name: "To-do", exact: true }).waitFor();
+  check("her To-do page has no quick-add line, no checkbox and no Removed fold, and does not speak of ticking", (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await fold(karen, "Removed").count()) === 0 && (await karen.locator(".page-head .meta").innerText()) === "By due date, the soonest first; to-dos with no due date are last." && (await namesOf(todoList(karen))) === `${PRICE_SIGNS}|Renew the seed license|Confirm the espresso machine delivery|Sweep the entry|${BRACKETS_NOW}|Water the display plants|Buy a second cash drawer|Pick paint colors for the coffee bar|Book the opening band|Walk the lot with the plow driver|Buy stamps|${FROM_SIGN_NOTE}`, `${await controlsOf(karen)} / ${await karen.locator(".page-head .meta").innerText()} / ${await namesOf(todoList(karen))}`);
+  check("she can order and filter the list", (await todoChoices(karen)) === "Order by: Due date · Assigned to · Section / Show: Not done · Open · In progress · Done · All");
+  await todoList(karen).getByRole("link", { name: BRACKETS_NOW }).click();
+  await karen.getByRole("heading", { level: 1, name: BRACKETS_NOW }).waitFor();
+  check("a to-do's page shows her every field, the status as a word, and no control at all", (await factsOf(karen)).startsWith("Status: In progress | Assigned to: Casey | ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
+  landed = await landsOn(`${bracketsUrl}/edit`);
+  check("the address of a to-do's edit form sends her back to its page", landed === `${bracketsUrl.replace(BASE_URL, "")} ${BRACKETS_NOW} (0 forms)`, landed);
+  landed = await landsOn(`${BASE_URL}/todo/new`);
+  check("and the addresses of the New to-do form send her to the list", landed === "/todo To-do (0 forms)" && (await landsOn(`${BASE_URL}/todo/new?note=x`)) === "/todo To-do (0 forms)", landed);
+  await openList(karen, "/timeline", "Timeline");
+  check("on her timeline every status is a word, and there is no Add milestone, no box and no Removed fold", (await milestoneRow(karen, "Staff hired")) === `Staff hired / Next · ${nearDay(day(8))} · In progress · Casey` && (await milestoneRow(karen, "Fire inspection")) === `Fire inspection / ${nearDay(day(-4))} · Done · Casey` && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await fold(karen, "Removed").count()) === 0, `${await milestoneRow(karen, "Staff hired")} / ${await controlsOf(karen)}`);
+  await viewNav(karen).getByRole("link", { name: "Timeline", exact: true }).click();
+  await karen.waitForURL(`${BASE_URL}/timeline?view=line`);
+  check("she can look at the line too", (await eventually(async () => (await lineOf(karen)) === line)) && (await controlsOf(karen)) === "", await lineOf(karen));
+  await karen.goto(wiringMilestoneUrl);
+  await karen.getByRole("heading", { level: 1, name: "Wiring finished", exact: true }).waitFor();
+  check("a milestone's page shows her its facts and no control", (await factsOf(karen)).startsWith(`Target date: ${fullDay(day(-2))} | Status: Approved | Tied to: ${WIRING_QUOTE} / `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
+  landed = await landsOn(`${wiringMilestoneUrl}/edit`);
+  check("the address of a milestone's edit form sends her back to its page", landed === `${wiringMilestoneUrl.replace(BASE_URL, "")} Wiring finished (0 forms)`, landed);
+  landed = await landsOn(`${BASE_URL}/timeline/new`);
+  check("and the address of the New milestone form sends her to the timeline", landed === "/timeline Timeline (0 forms)", landed);
+  await navOf(karen).getByRole("link", { name: "10 Opening Timeline" }).click();
+  await karen.getByRole("heading", { level: 1, name: "10 Opening Timeline" }).waitFor();
+  check("on 10 Opening Timeline she gets the block and Open the full list, and no Add milestone", (await linksOf(timelineBlock(karen).locator(".block-head"))) === "Open the full list" && (await ownerControls(karen)) === 0);
+  await goToSection(karen, "Facility and Buildout", "5.2 Signage");
+  check("she sees a section's linked records, with no checkbox", (await linked(karen).getByRole("heading", { level: 3 }).allInnerTexts()).join("|") === "To-dos (3)|Quotes (2)" && (await linked(karen).locator("input, select, button").count()) === 0);
+  await searchFor(karen, "bracket");
+  check("and search finds records for her as well", (await hitsOf(karen, "To-dos")) === `${FROM_SIGN_NOTE}|${BRACKETS_NOW}`, await hitsOf(karen, "To-dos"));
+
+  // ------------------------------------------------------------------
+  section("29. To-dos, milestones and a quote's status in the activity log");
+  await navOf(kale).getByRole("link", { name: "Settings" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  await kale.getByRole("link", { name: "See every change, who made it and when" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Activity log" }).waitFor();
+  // (The log shows 20 lines a page: these changes fill more than one.)
+  const lines = [];
+  for (let turn = 0; turn < 6; turn += 1) {
+    lines.push(...(await kale.getByRole("list", { name: "Activity" }).getByRole("listitem").allInnerTexts()));
+    const older = kale.getByRole("link", { name: "Older", exact: true });
+    if ((await older.count()) === 0) break;
+    const from = kale.url();
+    await older.click();
+    await eventually(() => kale.url() !== from);
+    await kale.getByRole("list", { name: "Activity" }).waitFor();
+    await kale.waitForTimeout(400);
+  }
+  const loggedLine = (who, sentence) => lines.some((entry) => new RegExp(`^${DATE_TIME} · ${who}\\n+${escapeRe(sentence)}$`).test(entry));
+  const expectedLines = [
+    ["Kale", 'Added the to-do "Sweep the entry"'],
+    ["Kale", 'Marked the to-do "Hang the hours sign" done'],
+    ["Kale", 'Restored the milestone "First week review"'],
+    ["Kale", 'Removed the milestone "First week review"'],
+    ["Kale", 'Marked the to-do "Call the electrician about the patio" done'],
+    ["Kale", 'Tied the milestone "Band booked" to the to-do "Book the opening band"'],
+    ["Kale", 'Changed the milestone "Band booked": name'],
+    ["Kale", 'Untied the milestone "Cups ordered" from the order deadline "Paper cups, first order" (Lena Brandt, Brandt Paper Goods)'],
+    ["Kale", 'Added the milestone "Cups ordered", tied to the order deadline "Paper cups, first order" (Lena Brandt, Brandt Paper Goods)'],
+    ["Kale", 'Changed the quote "Patio wiring" (Sam Ortega, Northside Electric): work date'],
+    ["Kale", 'Added the milestone "Wiring finished", tied to the quote "Patio wiring" (Sam Ortega, Northside Electric)'],
+    ["Kale", 'Set the milestone "Fire inspection" to Done'],
+    ["Kale", `Added the to-do "${FROM_SNOW_NOTE}" from a note`],
+    ["Kale", `Added the to-do "${FROM_SIGN_NOTE}" from a note`],
+    ["Kale", `Restored the to-do "${PRICE_SIGNS}"`],
+    ["Kale", `Removed the to-do "${PRICE_SIGNS}"`],
+    ["Kale", `Added the to-do "${PRICE_SIGNS}"`],
+    ["Kale", `Set the to-do "${BRACKETS_NOW}" to In progress`],
+    ["Kale", `Changed the to-do "${BRACKETS_NOW}": title, description, due date`],
+    ["Casey", 'Marked the to-do "Order sign brackets" done'],
+    ["Kale", 'Set the to-do "Order sign brackets" to In progress'],
+    ["Kale", 'Restored the to-do "Buy a second cash drawer"'],
+    ["Kale", 'Set the to-do "Buy stamps" to Open'],
+    ["Kale", 'Marked the to-do "Buy stamps" done'],
+    ["Kale", 'Added the to-do "Water the display plants"'],
+    ["Kale", 'Added the to-do "Buy stamps"'],
+    ["Kale", 'Set the quote "Lighted Sign for the Coffee Window" (Sam Ortega, Northside Electric) to Received'],
+    ["Kale", `Set the quote "Lighted sign for the coffee window" (${PRAIRIE}) to Received`],
+  ];
+  const notLogged = expectedLines.filter(([who, sentence]) => !loggedLine(who, sentence)).map(([, sentence]) => sentence);
+  check("adding, changing, ticking, tying, untying, removing and restoring each leave a line that says what happened", notLogged.length === 0, `missing: ${notLogged.join(" | ")} // newest: ${lines.slice(0, 8).join(" | ")}`);
+  check("no line carries what was typed in a description", !lines.some((entry) => entry.includes("big font") || entry.includes("Kale added this")));
+  await kale.goto(`${BASE_URL}/`);
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+
+  // ------------------------------------------------------------------
+  section("30. Phone");
   // (Casey's phone, signed in since the start.)
   await mobile.getByRole("button", { name: "Open menu" }).tap();
   await goToSection(mobile, "Vendors and Purchasing", "7.1 Vendor Contacts");
@@ -1976,10 +2761,145 @@ async function main() {
   await mobile.goto(longQuoteUrl);
   await mobile.getByRole("heading", { level: 1 }).waitFor();
   await fits("A quote's page that lists such a payment");
+
+  // ---- To-dos, the timeline, Today and search on the phone (slice 3).
+  await mobile.goto(`${BASE_URL}/`);
+  await mobile.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  await phoneShot("p4-phone-26-today");
+  await fits("Today with its to-dos and what is coming up");
+  const mobileTodos = mobile.getByRole("region", { name: /^To-dos \(\d+\)$/ });
+  const tapAreas = async (locators) => (await locators.evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map((box) => Math.min(box.width, box.height)))).reduce((least, side) => Math.min(least, side), 999);
+  check("on a phone each to-do's checkbox has a tap area of 44 pixels, and the links in the heads of the two blocks are full size", (await tapAreas(mobileTodos.locator(".todo-tick"))) >= 44 && (await tall(mobileTodos.locator(".block-head").getByRole("link"))) >= 44 && (await tall(mobile.getByRole("region", { name: /^Coming up/ }).locator(".block-head").getByRole("link"))) >= 44, `${await tapAreas(mobileTodos.locator(".todo-tick"))} / ${await tall(mobileTodos.locator(".block-head").getByRole("link"))}`);
+  check("on a phone the names in both blocks and the links to the five lists are easy to tap", (await tall(mobileTodos.locator(".title"))) >= 36 && (await tall(mobile.getByRole("list", { name: "Coming up" }).locator(".title"))) >= 36 && (await tall(mobile.getByRole("navigation", { name: "Lists" }).getByRole("link"))) >= 44, `${await tall(mobileTodos.locator(".title"))} / ${await tall(mobile.getByRole("navigation", { name: "Lists" }).getByRole("link"))}`);
+  const todayDotsTied = await mainOf(mobile).evaluate((main) => {
+    const dots = [...main.querySelectorAll(".record-row-main p, .today-lists")].flatMap((line) => [...line.innerText.matchAll(/(.)·/g)].map((found) => found[1]));
+    return dots.length > 0 && dots.every((before) => before === " ");
+  });
+  check("on a phone no line on Today can start with the dot between two facts", todayDotsTied);
+  // Ticking a to-do on Today is one tap.
+  const tapsToTick = await sentWhile(mobile, () => mobile.getByRole("checkbox", { name: "Done: Confirm the espresso machine delivery" }).tap());
+  check("on a phone ticking a to-do on Today is one tap", tapsToTick === 1 && (await eventually(async () => (await mobileTodos.getByRole("link", { name: "Confirm the espresso machine delivery" }).count()) === 0)) && (await mobileTodos.getByRole("heading", { level: 2 }).innerText()) === "To-dos (3)", `${tapsToTick} sent / ${await mobileTodos.getByRole("heading", { level: 2 }).innerText()}`);
+  await mobileTodos.getByRole("link", { name: "Add to-do" }).tap();
+  await mobile.waitForURL(`${BASE_URL}/todo?new=1&due=today`);
+  const mobileQuick = mobile.getByRole("form", { name: "Add a to-do" });
+  await mobileQuick.getByLabel("New to-do").waitFor();
+  check("on a phone Add to-do opens the To-do page with the cursor in the title box and Due at today", (await eventually(() => mobileQuick.getByLabel("New to-do").evaluate((box) => box === document.activeElement))) && (await mobileQuick.getByLabel("Due", { exact: true }).inputValue()) === dateKey(new Date()));
+  await mobile.keyboard.type("Wipe the menu board");
+  await mobileQuick.getByRole("button", { name: "Save", exact: true }).tap();
+  const mobileTodoList = mobile.getByRole("list", { name: "To-dos", exact: true });
+  check("on a phone the quick-add line saves with one tap on Save", await eventually(async () => (await mobileTodoList.getByRole("link", { name: "Wipe the menu board" }).count()) === 1));
+  await mobile.locator("h1").click();
+  await phoneShot("p4-phone-27-todo");
+  await fits("To-do");
+  check("on a phone the quick-add boxes and Save are full size, and the date box is the phone's own", (await height(mobileQuick.getByLabel("New to-do"))) >= 44 && (await height(mobileQuick.getByLabel("Due", { exact: true }))) >= 44 && (await height(mobileQuick.getByRole("button", { name: "Save", exact: true }))) >= 44 && (await mobileQuick.getByLabel("Due", { exact: true }).getAttribute("type")) === "date", `${await height(mobileQuick.getByLabel("New to-do"))} / ${await height(mobileQuick.getByLabel("Due", { exact: true }))} / ${await height(mobileQuick.getByRole("button", { name: "Save", exact: true }))}`);
+  const mobileChoices = mobile.getByRole("navigation", { name: "Order and filter of the to-dos" });
+  check("on a phone every choice of order and of what is shown is full size, as is each checkbox's tap area and each name", (await tall(mobileChoices.locator("a, .current"))) >= 44 && (await tapAreas(mobileTodoList.locator(".todo-tick"))) >= 44 && (await tall(mobileTodoList.locator(".title"))) >= 36 && (await height(mainOf(mobile).getByRole("link", { name: "Add a to-do with every field" }))) >= 44, `${await tall(mobileChoices.locator("a, .current"))} / ${await tapAreas(mobileTodoList.locator(".todo-tick"))} / ${await tall(mobileTodoList.locator(".title"))}`);
+  const tickBesideName = await mobileTodoList.locator("li").evaluateAll((rows) => rows.every((row) => {
+    const tick = row.querySelector(".todo-tick").getBoundingClientRect();
+    const name = row.querySelector(".title").getBoundingClientRect();
+    // (A long title takes two lines: the box stands beside the first.)
+    return tick.right <= name.left + 1 && tick.top <= name.top + 1 && tick.bottom >= name.top + 30;
+  }));
+  check("on a phone each checkbox stands in front of its to-do's name, on the same line", tickBesideName);
+  await mobileChoices.getByRole("link", { name: "Assigned to", exact: true }).tap();
+  await mobile.waitForURL(`${BASE_URL}/todo?order=assigned`);
+  await mobile.getByRole("heading", { level: 2, name: "Unassigned" }).waitFor();
+  await phoneShot("p4-phone-28-todo-by-person");
+  await fits("To-do, by the person assigned");
+  await mobile.getByRole("link", { name: BRACKETS_NOW }).tap();
+  await mobile.getByRole("heading", { level: 1, name: BRACKETS_NOW }).waitFor();
+  await phoneShot("p4-phone-29-todo-page");
+  await fits("A to-do's page");
+  check("on a phone the status box, Edit and Remove on a to-do's page are full size", (await height(mobile.getByRole("combobox", { name: "Status" }))) >= 44 && (await height(editLink(mobile))) >= 44 && (await height(mainOf(mobile).getByRole("button", { name: "Remove", exact: true }))) >= 44);
+  await editLink(mobile).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Edit to-do" }).waitFor();
+  const mobileTodoForm = mobile.getByRole("form", { name: "Edit to-do" });
+  await mobileTodoForm.getByRole("textbox", { name: "Description" }).waitFor();
+  await phoneShot("p4-phone-30-todo-form");
+  await fits("The to-do form");
+  check("on a phone every box and choice of the to-do form is full size", (await tall(mobileTodoForm.locator("input.input, select"))) >= 44 && (await tall(mobileTodoForm.locator("label.check"))) >= 44 && (await height(mobileTodoForm.getByRole("button", { name: "Save changes" }))) >= 44, `${await tall(mobileTodoForm.locator("input.input, select"))} / ${await tall(mobileTodoForm.locator("label.check"))}`);
+
+  // The six actions under a note of her own.
+  await mobile.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
+  await signNote(mobile).waitFor();
+  const phoneNoteActions = await signNote(mobile).locator(".note-actions > *").evaluateAll((items) =>
+    items.map((el) => ({ name: el.textContent.trim(), top: Math.round(el.getBoundingClientRect().top), height: el.getBoundingClientRect().height })),
+  );
+  check("on a phone a note's author has six actions, To-do among them, each at least 44 pixels tall, on at most two rows", phoneNoteActions.map((action) => action.name).join("|") === "Sort|Add comment|Propose|To-do|Edit|Remove" && phoneNoteActions.every((action) => action.height >= 44) && new Set(phoneNoteActions.map((action) => action.top)).size <= 2, JSON.stringify(phoneNoteActions));
+  await phoneShot("p4-phone-31-note-with-to-do");
+  await fits("A Daily Log day with To-do on its notes and the to-do made from one");
+
+  // The timeline, in both views.
+  await mobile.goto(`${BASE_URL}/timeline`);
+  await mobile.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
+  await phoneShot("p4-phone-32-timeline-by-week");
+  await fits("The timeline, by week");
+  const mobileView = mobile.getByRole("navigation", { name: "View of the timeline" });
+  check("on a phone the two views, Add milestone, each milestone's name and each status box are easy to tap", (await tall(mobileView.locator("a, .current"))) >= 44 && (await height(mobile.getByRole("link", { name: "Add milestone" }))) >= 44 && (await tall(mainOf(mobile).locator("section.timeline-week .title"))) >= 36 && (await tall(mainOf(mobile).locator("select.status-select"))) >= 44, `${await tall(mobileView.locator("a, .current"))} / ${await tall(mainOf(mobile).locator("section.timeline-week .title"))} / ${await tall(mainOf(mobile).locator("select.status-select"))}`);
+  // The status of a milestone, changed in two taps: the box, then the choice.
+  const tapsForStatus = await sentWhile(mobile, () => mobile.getByRole("combobox", { name: "Status of Soft opening for friends" }).selectOption({ label: "In progress" }));
+  check("on a phone a milestone's status is changed from the timeline in two taps: its box, then the choice", tapsForStatus === 1 && (await eventually(async () => (await mobile.getByRole("combobox", { name: "Status of Soft opening for friends" }).inputValue()) === "in_progress")), `${tapsForStatus} sent`);
+  await mobileView.getByRole("link", { name: "Timeline", exact: true }).tap();
+  await mobile.waitForURL(`${BASE_URL}/timeline?view=line`);
+  await mobile.locator("ol.timeline-line").waitFor();
+  await phoneShot("p4-phone-33-timeline-line");
+  await fits("The timeline, as a line");
+  const lineFits = await mobile.locator("ol.timeline-line").evaluate((list) => {
+    const edge = document.documentElement.clientWidth;
+    return [...list.querySelectorAll("li")].every((mark) => mark.getBoundingClientRect().right <= edge && mark.getBoundingClientRect().left > list.getBoundingClientRect().left) && [...list.querySelectorAll(".title")].every((name) => name.getBoundingClientRect().height >= 36);
+  });
+  check("on a phone every mark's words stand to the right of the line, inside the screen, and each name is easy to tap", lineFits);
+  // (A milestone that is behind the line is reached from By week.)
+  await mobileView.getByRole("link", { name: "By week", exact: true }).tap();
+  await mobile.waitForURL(`${BASE_URL}/timeline`);
+  await mobile.getByRole("link", { name: "Wiring finished" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Wiring finished", exact: true }).waitFor();
+  await phoneShot("p4-phone-34-milestone");
+  await fits("A milestone's page");
+  await editLink(mobile).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Edit milestone" }).waitFor();
+  const mobileMilestoneForm = mobile.getByRole("form", { name: "Edit milestone" });
+  await phoneShot("p4-phone-35-milestone-form-tied");
+  await fits("The milestone form, tied to a quote");
+  check("on a phone the boxes of the milestone form are full size, and the Tied to box does not push the page wider", (await tall(mobileMilestoneForm.locator("input.input, select"))) >= 44 && (await mobileMilestoneForm.getByLabel("Tied to").evaluate((box) => box.getBoundingClientRect().right <= document.documentElement.clientWidth)), `${await tall(mobileMilestoneForm.locator("input.input, select"))}`);
+  await mobileMilestoneForm.getByLabel("Tied to").selectOption({ label: NOT_TIED });
+  await mobileMilestoneForm.getByLabel("Target date").waitFor();
+  await fits("The milestone form, tied to nothing");
+  await mobile.getByRole("button", { name: "Open menu" }).tap();
+  await navOf(mobile).getByRole("link", { name: "10 Opening Timeline" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "10 Opening Timeline" }).waitFor();
+  await phoneShot("p4-phone-36-home-section-timeline");
+  await fits("10 Opening Timeline with the milestones still to come");
+  check("on a phone the timeline block's links are full size", (await tall(mobile.getByRole("region", { name: "Timeline", exact: true }).locator(".block-head").getByRole("link"))) >= 44);
+
+  // Linked records, and search.
+  await mobile.getByRole("button", { name: "Open menu" }).tap();
+  await goToSection(mobile, "Facility and Buildout", "5.2 Signage");
+  await phoneShot("p4-phone-37-linked-records");
+  await fits("5.2 Signage with its linked records");
+  await mobile.goto(`${BASE_URL}/search?q=sign`);
+  await mobile.getByRole("heading", { level: 1, name: "Search" }).waitFor();
+  await phoneShot("p4-phone-38-search-records");
+  await fits("Search with records among the results");
+  check("on a phone the records found are in groups of their own", (await hitsOf(mobile, "To-dos")).includes(PRICE_SIGNS) && (await hitsOf(mobile, "Vendors")).includes("Prairie Sign Works") && (await hitsOf(mobile, "Milestones")) === "Building permit signed", `${await hitsOf(mobile, "To-dos")} / ${await hitsOf(mobile, "Vendors")} / ${await hitsOf(mobile, "Milestones")}`);
+
+  // The Quotes list by price, with a status changed from the list.
+  await mobile.goto(`${BASE_URL}/quotes?order=price`);
+  await mobile.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
+  await phoneShot("p4-phone-39-quotes-by-price");
+  await fits("Quotes, by price");
+  const phoneOrderNav = mobile.getByRole("navigation", { name: "Order of the quotes" });
+  check("on a phone the two orders and every status box in the list are full size, each box under its quote's words", (await tall(phoneOrderNav.locator("a, .current"))) >= 44 && (await tall(quoteList(mobile).locator("select.status-select"))) >= 44 && (await quoteList(mobile).locator("li").evaluateAll((rows) => rows.every((row) => row.querySelector("select").getBoundingClientRect().top >= row.querySelector(".record-row-main").getBoundingClientRect().bottom - 1))), `${await tall(phoneOrderNav.locator("a, .current"))} / ${await tall(quoteList(mobile).locator("select.status-select"))}`);
+  const basketsBox = mobile.getByRole("combobox", { name: "Status of Spring hanging baskets, 60 (Valley Greenhouse Supply)" });
+  const tapsForQuoteStatus = await sentWhile(mobile, () => basketsBox.selectOption({ label: "Received" }));
+  check("on a phone a quote's status is changed from the list in two taps: its box, then the choice", tapsForQuoteStatus === 1 && (await eventually(async () => (await basketsBox.inputValue()) === "received")), `${tapsForQuoteStatus} sent`);
+  await phoneOrderNav.getByRole("link", { name: "Date", exact: true }).tap();
+  await mobile.waitForURL(`${BASE_URL}/quotes`);
+  check("on a phone Date puts the list back in its usual order", await eventually(async () => (await phoneOrderNav.locator("[aria-current]").innerText()) === "Date"));
   await phone.close();
 
   // ------------------------------------------------------------------
-  section("22. Lists with nothing in them");
+  section("31. Lists with nothing in them");
   // Kale confirms every order deadline that is waiting, from the list.
   await openList(kale, "/orders", "Order deadlines");
   for (let turn = 0; turn < 30; turn += 1) {
@@ -2035,6 +2955,44 @@ async function main() {
   check("and an empty payments list with four totals of zero and no control at all", (await mainOf(karen).getByText("No payments yet.", { exact: true }).isVisible()) && (await totalsOf(karen)).endsWith("All $0.00") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
   await openList(karen, "/quotes", "Quotes");
   check("and an empty quotes list with no control at all", (await mainOf(karen).getByText("No quotes yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+
+  // Then every to-do and every milestone (slice 3), each from its own page.
+  for (let turn = 0; turn < 40; turn += 1) {
+    await kale.goto(`${BASE_URL}/todo?show=all`);
+    await kale.getByRole("heading", { level: 1, name: "To-do", exact: true }).waitFor();
+    const names = mainOf(kale).locator("ul[aria-label='To-dos'] .title");
+    if ((await names.count()) === 0) break;
+    await names.first().click();
+    await kale.waitForURL(new RegExp(`/todo/${ID}$`));
+    await removeHere(kale, "Remove to-do");
+  }
+  check("with every to-do removed the To-do page says there are none yet, keeps the quick-add line and the Removed fold, and offers no choices", (await mainOf(kale).getByText("No to-dos yet.", { exact: true }).isVisible()) && (await kale.getByRole("form", { name: "Add a to-do" }).isVisible()) && (await kale.getByRole("navigation", { name: "Order and filter of the to-dos" }).count()) === 0 && /^Removed \(\d+\)$/.test(await fold(kale, "Removed").locator("summary").innerText()), await mainOf(kale).innerText());
+  for (let turn = 0; turn < 40; turn += 1) {
+    await openList(kale, "/timeline", "Timeline");
+    const names = mainOf(kale).locator("section.timeline-week .title");
+    if ((await names.count()) === 0) break;
+    await names.first().click();
+    await kale.waitForURL(new RegExp(`/timeline/${ID}$`));
+    await removeHere(kale, "Remove milestone");
+  }
+  check("with every milestone removed the timeline says there are none yet, and keeps the countdown, Add milestone and the Removed fold", (await mainOf(kale).getByText("No milestones yet.", { exact: true }).isVisible()) && (await saysOf(kale.locator(".timeline-opening"))).startsWith("60 days until opening") && (await kale.getByRole("link", { name: "Add milestone" }).isVisible()) && (await kale.getByRole("navigation", { name: "View of the timeline" }).count()) === 0 && /^Removed \(\d+\)$/.test(await fold(kale, "Removed").locator("summary").innerText()), await mainOf(kale).innerText());
+  await shot(kale, "p4-desktop-44-timeline-empty", { fullPage: true });
+  await navOf(kale).getByRole("link", { name: "10 Opening Timeline" }).click();
+  await kale.getByRole("heading", { level: 1, name: "10 Opening Timeline" }).waitFor();
+  check("the empty timeline still has its block on 10 Opening Timeline, so the first milestone can be added from there", (await kale.getByRole("region", { name: "Timeline", exact: true }).locator("p.muted").innerText()) === "No milestones yet." && (await linksOf(kale.getByRole("region", { name: "Timeline", exact: true }))) === "Open the full list|Add milestone" && (await headings(kale)) === "Official|Timeline|Discussion");
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  const emptyTodos = kale.getByRole("region", { name: "To-dos (0)" });
+  const emptyComing = kale.getByRole("region", { name: "Coming up (0)" });
+  check("with nothing due and nothing coming up, Today still draws both blocks: each keeps its heading, its links and one muted sentence", (await saysOf(emptyTodos.locator("p.muted"))) === "Nothing is due today, and nothing is overdue." && (await linksOf(emptyTodos)) === "To-do|Add to-do" && (await saysOf(emptyComing.locator("p.muted"))) === "Nothing is overdue, and nothing comes up in the next 14 days." && (await linksOf(emptyComing)) === "Order deadlines|Quotes|Timeline" && (await linksOf(kale.getByRole("navigation", { name: "Lists" }))) === "Order deadlines|Quotes|Payments|Vendors|Timeline", `${await saysOf(emptyTodos.locator("p.muted"))} / ${await saysOf(emptyComing.locator("p.muted"))}`);
+  await shot(kale, "p4-desktop-45-today-empty", { fullPage: true });
+  await goToSection(kale, "Facility and Buildout", "5.2 Signage");
+  check("a section whose linked records were all removed shows no Linked records any more", (await headings(kale)) === "Official|Discussion", await headings(kale));
+  await navOf(karen).getByRole("link", { name: "Today", exact: true }).click();
+  await karen.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  check("an Advisor sees the two empty blocks too, without Add to-do", (await linksOf(karen.getByRole("region", { name: "To-dos (0)" }))) === "To-do" && (await saysOf(karen.getByRole("region", { name: "Coming up (0)" }).locator("p.muted"))) === "Nothing is overdue, and nothing comes up in the next 14 days." && (await ownerControls(karen)) === 0);
+  await openList(karen, "/timeline", "Timeline");
+  check("and an empty timeline and an empty To-do page with no control at all", (await mainOf(karen).getByText("No milestones yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await landsOn(`${BASE_URL}/todo`)) === "/todo To-do (0 forms)" && (await mainOf(karen).getByText("No to-dos yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
 
   check("no page of this test opened a pop-up", (await kale.getByRole("dialog").count()) + (await casey.getByRole("dialog").count()) + (await karen.getByRole("dialog").count()) === 0);
   check("no errors were reported by the browser", errors.length === 0, errors.slice(0, 3).join(" | "));
