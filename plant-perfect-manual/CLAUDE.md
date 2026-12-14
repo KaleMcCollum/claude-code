@@ -886,7 +886,10 @@ The rules of the third slice (to-dos, milestones, the timeline, Today,
 search) have `.data/probes/p4-3/`, the same runner with 550 entries
 (`run.py T` for the to-dos, `M` and `N` for milestones, `L` the timeline,
 `Y` Today, `H` section pages, `S` search, `A` the action files, `D` the
-database).
+database). Its screens were tried from `.data/probes/p4-3s/`: `run.py`
+for the rules the screens engineer added to `src/lib` (the two orders of
+quotes, the words of a to-do's due date), `run-screens.py A` for a group
+of changes to the screens, `B` and `S1` for one change each.
 These folders are lost whenever the build machine is replaced; the method
 is what matters. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
