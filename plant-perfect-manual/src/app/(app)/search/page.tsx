@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
+import { DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS, isBusinessTag } from "@/lib/business";
@@ -231,9 +232,10 @@ function RecordHits({ title, what, lines, more, query }: { title: string; what: 
             <p className="muted small" style={{ margin: "2px 0 0" }}>
               {line.facts.map((fact, index) => (
                 // (The facts of one line never change places.)
+                // (The dot is tied to the fact before it, so that no line on a phone starts with one.)
                 <span key={index}>
                   <Highlight text={fact} query={query} />
-                  {" · "}
+                  {DOT}
                 </span>
               ))}
               {line.added}

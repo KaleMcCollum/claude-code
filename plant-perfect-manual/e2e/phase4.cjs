@@ -1819,6 +1819,7 @@ async function main() {
   await quickDue.fill(day(1));
   await quickSave.click();
   check("with a date, the new to-do stands at its date in the list", await eventually(async () => (await rowsOf(todoList(kale)))[5] === `Water the display plants / Due ${nearDay(day(1))}`), (await rowsOf(todoList(kale))).join(" || "));
+  check("after a press on Save the cursor is back in the title box, and both boxes are empty again", (await eventually(() => quickTitle.evaluate((box) => box === document.activeElement))) && (await quickTitle.inputValue()) === "" && (await quickDue.inputValue()) === "");
   await kale.goto(`${BASE_URL}/todo?new=1`);
   await quickTitle.waitFor();
   check("?new=1 puts the cursor in the title box", await eventually(() => quickTitle.evaluate((box) => box === document.activeElement)));
