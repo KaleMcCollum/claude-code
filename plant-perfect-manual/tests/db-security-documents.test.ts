@@ -386,6 +386,22 @@ describe("database rules: where a document is used", () => {
     expect(await refusal(asUser(kale.id, (tx) => tx.update(documentLinks).set({ id: NOBODY }).where(eq(documentLinks.id, made.id))))).toMatch(NOT_ALLOWED);
     expect(await refusal(asUser(kale.id, (tx) => tx.delete(documentLinks).where(eq(documentLinks.id, made.id))))).toMatch(NOT_ALLOWED);
     expect(await storedLink(made.id)).toMatchObject({ documentId, sectionId, createdBy: kale.id, removedAt: null });
+    // Not in the one change that is allowed either: a file is taken off as it stands. Naming any other
+    // column in that step is refused (naming a column needs the right to change it, even when the value
+    // stays what it was), so a link can never be taken off one thing and pointed at another.
+    const offAnd = (id: string, values: Partial<NewLink>) => changeLink(id, { removedAt: new Date(), removedBy: kale.id, ...values });
+    const links: [Partial<NewLink>, string][] = [
+      [{ sectionId }, made.id],
+      [{ noteId }, (await link({ noteId }))[0].id],
+      [{ quoteId }, (await link({ quoteId }))[0].id],
+      [{ paymentId }, (await link({ paymentId }))[0].id],
+      [{ proposalId }, (await link({ proposalId }))[0].id],
+    ];
+    for (const [subject, id] of links) expect(await refusal(offAnd(id, subject)), JSON.stringify(subject)).toMatch(NOT_ALLOWED);
+    for (const values of [{ createdBy: kale.id }, { createdAt: made.createdAt }, { documentId }]) {
+      expect(await refusal(offAnd(made.id, values)), JSON.stringify(values)).toMatch(NOT_ALLOWED);
+    }
+    for (const [, id] of links) expect((await storedLink(id)).removedAt).toBeNull();
   });
 
   it("a file cannot be taken off a proposal that has been decided: approved, declined or withdrawn", async () => {
@@ -411,6 +427,9 @@ describe("database rules: where a document is used", () => {
     for (const made of [onApproved, onDeclined, onWithdrawn]) {
       expect(await refusal(takeOff(made.id))).toMatch(DECIDED);
       expect(await refusal(takeOff(made.id, casey))).toMatch(DECIDED);
+      // Nor by someone who may manage records and could never change a proposal: the rule reads the
+      // proposal with rights of its own, not with the rights of whoever is asking.
+      expect(await refusal(takeOff(made.id, keeper))).toMatch(DECIDED);
       expect((await storedLink(made.id)).removedAt).toBeNull();
       // Not with full database access either: a decided proposal keeps its papers.
       expect(await refusal(asSystem((db) => db.update(documentLinks).set({ removedAt: new Date(), removedBy: kale.id }).where(eq(documentLinks.id, made.id))))).toMatch(DECIDED);

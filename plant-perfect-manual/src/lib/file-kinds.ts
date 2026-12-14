@@ -36,8 +36,8 @@ export type KindFound = { kind: DocKind } | { kind: null; refusal: KindRefusal }
 
 const ascii = (text: string) => [...text].map((character) => character.charCodeAt(0));
 
+/** Do the bytes hold this mark at this place? (Bytes that end before the mark does do not.) */
 function startsWith(bytes: Uint8Array, mark: number[], at = 0): boolean {
-  if (bytes.length < at + mark.length) return false;
   return mark.every((byte, i) => bytes[at + i] === byte);
 }
 

@@ -87,7 +87,8 @@ const hasCode = (error: unknown, code: string) => (error as { code?: unknown } |
  * written once and can never be written again.
  */
 export class LocalFileStore implements FileStore {
-  constructor(private readonly folder: string) {}
+  /** `folder` is where the files are kept (made on first use). */
+  constructor(readonly folder: string) {}
 
   private at(key: string, ending = ""): string {
     if (!isStorageKey(key)) throw new Error("Not a storage key.");
@@ -101,14 +102,16 @@ export class LocalFileStore implements FileStore {
     return { url: `${LOCAL_UPLOAD_PATH}?key=${key}`, method: "PUT", headers: {} };
   }
 
-  /** How big the file started under this key may be, or null when no upload of it was started. */
+  /**
+   * How big the file started under this key may be, or null when no upload
+   * of it was started (a note that cannot be read counts as none).
+   */
   private async started(key: string): Promise<number | null> {
-    if (!isStorageKey(key)) return null;
     try {
-      const note = JSON.parse(await readFile(this.at(key, ".upload"), "utf8")) as { maxBytes?: unknown };
-      return typeof note.maxBytes === "number" ? note.maxBytes : null;
+      const note = JSON.parse(await readFile(this.at(key, ".upload"), "utf8")) as { maxBytes?: unknown } | null;
+      return typeof note?.maxBytes === "number" ? note.maxBytes : null;
     } catch (error) {
-      if (hasCode(error, "ENOENT")) return null;
+      if (hasCode(error, "ENOENT") || error instanceof SyntaxError) return null;
       throw error;
     }
   }
@@ -189,10 +192,11 @@ export class LocalFileStore implements FileStore {
  * The local folder store, or null when the app has no place to keep files:
  * in production it is used only when `FILES_DIR` is set (nothing is ever
  * written to a folder nobody chose). In development and in tests it is
- * `FILES_DIR`, or `.data/files` beside the embedded database.
+ * `FILES_DIR`, or `.data/files` beside the embedded database. (`FILES_DIR`
+ * left empty counts as not set.)
  */
 export function localFileStore(): LocalFileStore | null {
-  const dir = process.env.FILES_DIR;
+  const dir = process.env.FILES_DIR || undefined;
   if (process.env.NODE_ENV === "production" && !dir) return null;
   // (The comment inside the call tells the build not to bundle this folder.)
   return new LocalFileStore(path.resolve(/*turbopackIgnore: true*/ dir ?? ".data/files"));

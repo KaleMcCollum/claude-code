@@ -523,7 +523,8 @@ export const FILE_INPUT_ACCEPT = [
 /** A file's size the way a list shows it: "1 byte", "812 bytes", "340 KB", "1.2 MB", "25 MB". */
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  // (What rounds to 1024 KB is said as 1 MB.)
+  if (Math.round(bytes / 1024) < 1024) return `${Math.round(bytes / 1024)} KB`;
   const tenths = Math.round((bytes / (1024 * 1024)) * 10);
   return `${tenths % 10 === 0 ? tenths / 10 : (tenths / 10).toFixed(1)} MB`;
 }

@@ -50,15 +50,14 @@ function fromOwnPage(request: Request): boolean {
   }
   const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   const host = forwarded || request.headers.get("host");
-  return Boolean(host) && originHost === host;
+  // (No host at all is never the same as the site the request names.)
+  return originHost === host;
 }
 
 /** The size the request says its body has, when it says one that can be read. */
 function declaredLength(request: Request): number | null {
-  const header = request.headers.get("content-length");
-  if (header === null || !/^\d+$/.test(header.trim())) return null;
-  const length = Number(header);
-  return Number.isSafeInteger(length) ? length : null;
+  const header = request.headers.get("content-length")?.trim();
+  return header !== undefined && /^\d+$/.test(header) ? Number(header) : null;
 }
 
 function answer(result: ActionResult<{ size: number }>, status = 200): Response {

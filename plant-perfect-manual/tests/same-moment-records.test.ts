@@ -1,7 +1,7 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem } from "@/db/client";
-import { activityLog, documentLinks, documents, orderDeadlines, payments, proposals, vendors } from "@/db/schema";
+import { activityLog, documentLinks, documents, orderDeadlines, payments, proposals, sections, vendors } from "@/db/schema";
 import {
   DECIDED_KEEPS_FILES,
   editDocument,
@@ -646,5 +646,62 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       // Once it is decided, the file stays, whoever asks.
       if (!takenOff.ok) await expect(takeOffDocument(casey, link.id)).rejects.toThrow(DECIDED_KEEPS_FILES);
     }
+  });
+
+  it("a file is not taken off a proposal while that proposal is being approved: taking it off waits, and then sees the decision", async () => {
+    const wages = flattenTree(await asSystem((db) => loadTree(db))).find((node) => node.title === "Wages")!.id;
+    const text = (words: string) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] });
+    const proposal = await createProposal(kale, { kind: "decision", sectionId: wages, title: "Wage rule, held", proposedOfficial: text("Wage rule, held.") });
+    const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf("paper, held")), name: "Paper, held.pdf", attachTo: { kind: "proposal", id: proposal } });
+    const [link] = await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.documentId, id)));
+    /** How many presses are waiting for someone else to finish, in this test's database. */
+    const waiting = async () => {
+      const result: unknown = await asSystem((db) =>
+        db.execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`),
+      );
+      // (A real server hands back the rows themselves.)
+      return (result as { n: number }[])[0].n;
+    };
+    const until = async (enough: () => Promise<boolean>) => {
+      for (let tries = 0; tries < 200 && !(await enough()); tries += 1) await sleep(25);
+    };
+
+    // Someone holds the proposal's section for a moment. Approving holds the proposal, then waits for its section:
+    // so the approval is under way, with the proposal still reading "open" to everyone else, for as long as we like.
+    let letGo!: () => void;
+    const released = new Promise<void>((resolve) => (letGo = resolve));
+    let nowHeld!: () => void;
+    const held = new Promise<void>((resolve) => (nowHeld = resolve));
+    const holder = asSystem((db) =>
+      db.transaction(async (tx) => {
+        await tx.select({ id: sections.id }).from(sections).where(eq(sections.id, wages)).for("update");
+        nowHeld();
+        await released;
+      }),
+    );
+    await held;
+    try {
+      const approving = settle(approveProposal(casey, proposal, { revision: 1 }));
+      await until(async () => (await waiting()) >= 1);
+      expect(await waiting()).toBe(1);
+      let finished = false;
+      const takingOff = settle(takeOffDocument(kale, link.id)).then((result) => {
+        finished = true;
+        return result;
+      });
+      // Taking the file off does not go through on what the proposal said before: it waits for the approval.
+      await until(async () => finished || (await waiting()) >= 2);
+      expect([finished, await waiting()]).toEqual([false, 2]);
+      letGo();
+      await holder;
+      expect((await approving).ok).toBe(true);
+      expect(shown(await takingOff)).toBe(DECIDED_KEEPS_FILES);
+    } finally {
+      letGo();
+      await holder;
+    }
+    const [after] = await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.id, link.id)));
+    expect(after.removedAt).toBeNull();
+    expect((await linesOf(id)).map((line) => line.action)).toEqual(["document.added"]);
   });
 });

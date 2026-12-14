@@ -773,7 +773,7 @@ function readName(value: unknown): string {
 /** Read what a file is being added to: nothing (the library), or a kind of record and its id. Nothing is looked up here. */
 function parseAttachTo(value: unknown): AttachTo | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "object") throw new AppError(FILE_NOT_READ);
+  // (Anything that is not `{ kind, id }` has neither, and is refused on the next line.)
   const { kind, id } = value as { kind?: unknown; id?: unknown };
   if (!isAttachKind(kind) || typeof id !== "string" || !isUuid(id)) throw new AppError(FILE_NOT_READ);
   return { kind, id };

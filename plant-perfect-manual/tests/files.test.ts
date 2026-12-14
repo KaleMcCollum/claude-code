@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -17,6 +17,7 @@ import {
   FILES_NOT_SET_UP,
   FILE_CUT_SHORT,
   FILE_IS_EMPTY,
+  type FileStore,
   LocalFileStore,
   UPLOAD_ALREADY_USED,
   UPLOAD_NOT_STARTED,
@@ -43,6 +44,21 @@ async function told(work: Promise<unknown>): Promise<string> {
 }
 
 const folder = () => process.env.FILES_DIR as string;
+/** A stream that knows whether anyone asked it for bytes. (With nothing kept ready, it is only asked when someone reads it.) */
+function unread() {
+  let read = false;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        read = true;
+        controller.enqueue(new Uint8Array(10).fill(1));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, wasRead: () => read };
+}
 const TOO_LARGE = "That file is larger than 25 MB, which is the most the app keeps in one file. Nothing was saved.";
 
 describe("the name of a file's bytes in the store", () => {
@@ -51,7 +67,7 @@ describe("the name of a file's bytes in the store", () => {
     expect(keys.size).toBe(200);
     for (const key of keys) expect(key).toMatch(/^[0-9a-f]{32}$/);
     expect(isStorageKey(newStorageKey())).toBe(true);
-    for (const wrong of ["", "abc", "../../etc/passwd", newStorageKey().toUpperCase().replace(/[0-9]/g, "A"), `${newStorageKey()}0`, newStorageKey().slice(1), `${newStorageKey().slice(4)}/../x`, `${newStorageKey().slice(1)}\n`, 12, null, undefined, {}]) {
+    for (const wrong of ["", "abc", "../../etc/passwd", newStorageKey().toUpperCase().replace(/[0-9]/g, "A"), `${newStorageKey()}0`, newStorageKey().slice(1), `${newStorageKey().slice(4)}/../x`, `${newStorageKey().slice(1)}\n`, 12, null, undefined, {}, [newStorageKey()]]) {
       expect(isStorageKey(wrong), String(wrong)).toBe(false);
     }
   });
@@ -74,6 +90,23 @@ describe("the folder that keeps uploaded files", () => {
     expect((await readdir(folder())).filter((name) => name.startsWith(key)).sort()).toEqual([key, `${key}.upload`]);
   });
 
+  it("makes its folder the first time a file is sent, and takes a damaged note of an upload for no upload at all", async () => {
+    const store = new LocalFileStore(path.join(folder(), "not", "there", "yet"));
+    const key = newStorageKey();
+    expect(await store.size(key)).toBeNull();
+    await store.startUpload(key, 100);
+    expect(await store.receive(key, streamOf(sampleFile.pdf()), null)).toEqual({ size: sampleFile.pdf().length });
+    expect(await readdir(store.folder)).toEqual([key, `${key}.upload`].sort());
+    // A note that does not say how big the file may be (written by something other than the app).
+    for (const note of ["{}", '{"maxBytes":"100"}', "null", '{"maxBytes":1', ""]) {
+      const damaged = newStorageKey();
+      await writeFile(path.join(store.folder, `${damaged}.upload`), note);
+      expect(await told(store.receive(damaged, streamOf(sampleFile.pdf()), null)), note).toBe(UPLOAD_NOT_STARTED);
+      expect(await store.size(damaged)).toBeNull();
+    }
+    await rm(path.join(folder(), "not"), { recursive: true });
+  });
+
   it("hands back any part of a file, first and last byte included", async () => {
     const bytes = new Uint8Array(Array.from({ length: 300 }, (_, i) => i % 256));
     const key = await storeFile(bytes);
@@ -85,6 +118,23 @@ describe("the folder that keeps uploaded files", () => {
     expect(await readStart(store, key, 300, 8)).toEqual(bytes.subarray(0, 8));
     expect(await readStart(store, key, 300, 8000)).toEqual(bytes);
     expect(await readStart(store, key, 0, 8000)).toEqual(new Uint8Array(0));
+    // It never asks a store for more than the file has (another kind of store may refuse that), and puts the pieces together.
+    const asked: unknown[] = [];
+    const inPieces: FileStore = {
+      startUpload: () => Promise.reject(new Error("not used")),
+      size: async () => 300,
+      open: async (_key, range) => {
+        asked.push(range);
+        return streamOf(bytes.subarray(range!.start, range!.end + 1), 7);
+      },
+    };
+    expect(await readStart(inPieces, key, 300, 8000)).toEqual(bytes);
+    expect(await readStart(inPieces, key, 300, 20)).toEqual(bytes.subarray(0, 20));
+    expect(await readStart(inPieces, key, 0, 20)).toEqual(new Uint8Array(0));
+    expect(asked).toEqual([
+      { start: 0, end: 299 },
+      { start: 0, end: 19 },
+    ]);
   });
 
   it("refuses bytes for a key no upload was started for", async () => {
@@ -105,6 +155,10 @@ describe("the folder that keeps uploaded files", () => {
     expect(await told(store.receive(key, streamOf(sampleFile.pdf("a second one")), null))).toBe(UPLOAD_ALREADY_USED);
     await expect(store.startUpload(key, 1000)).rejects.toThrow();
     expect(await bytesOf(await store.open(key))).toEqual(first);
+    // The second copy is refused before a byte of it is read.
+    const second = unread();
+    expect(await told(store.receive(key, second.stream, null))).toBe(UPLOAD_ALREADY_USED);
+    expect(second.wasRead()).toBe(false);
     expect(UPLOAD_ALREADY_USED).toBe("That upload was already used, so nothing more was saved. Choose the file again.");
     // Not while another copy of it is still arriving either.
     const arriving = newStorageKey();
@@ -113,6 +167,23 @@ describe("the folder that keeps uploaded files", () => {
     expect(await told(store.receive(arriving, streamOf(sampleFile.pdf()), null))).toBe(UPLOAD_ALREADY_USED);
     expect(await store.size(arriving)).toBeNull();
     expect(await readFile(path.join(folder(), `${arriving}.part`), "utf8")).toBe("half of it");
+    // A file that got its name while a second copy of it was still arriving: the first one stands, untouched.
+    const raced = newStorageKey();
+    await store.startUpload(raced, 1000);
+    let piece = 0;
+    const overtaken = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        piece += 1;
+        if (piece === 1) controller.enqueue(sampleFile.pdf("the slower copy"));
+        else {
+          await writeFile(path.join(folder(), raced), "the copy that got there first");
+          controller.close();
+        }
+      },
+    });
+    expect(await told(store.receive(raced, overtaken, null))).toBe(UPLOAD_ALREADY_USED);
+    expect(await readFile(path.join(folder(), raced), "utf8")).toBe("the copy that got there first");
+    expect((await readdir(folder())).filter((name) => name.startsWith(raced)).sort()).toEqual([raced, `${raced}.upload`]);
   });
 
   it("cuts a file off at the size its upload was started with, and keeps nothing of it", async () => {
@@ -157,6 +228,10 @@ describe("the folder that keeps uploaded files", () => {
     expect(await told(store.receive(empty, null, null))).toBe(FILE_IS_EMPTY);
     expect(await told(store.receive(empty, streamOf(new Uint8Array(0)), 0))).toBe(FILE_IS_EMPTY);
     expect(await told(store.receive(empty, streamOf(new Uint8Array(0)), null))).toBe(FILE_IS_EMPTY);
+    // Said to be empty: refused as that, before anything is read.
+    const saidEmpty = unread();
+    expect(await told(store.receive(empty, saidEmpty.stream, 0))).toBe(FILE_IS_EMPTY);
+    expect(saidEmpty.wasRead()).toBe(false);
     expect(await store.size(empty)).toBeNull();
     const short = newStorageKey();
     await store.startUpload(short, 1000);
@@ -191,6 +266,10 @@ describe("the folder that keeps uploaded files", () => {
     await expect(store.open(newStorageKey())).rejects.toThrow();
     await expect(store.open("../outside")).rejects.toThrow();
     await expect(store.startUpload("../outside", 10)).rejects.toThrow();
+    // A folder that has the name of a key is no stored file.
+    const aFolder = newStorageKey();
+    await mkdir(path.join(folder(), aFolder));
+    expect(await store.size(aFolder)).toBeNull();
     // The note that an upload was started is not itself a stored file.
     const key = newStorageKey();
     await store.startUpload(key, 10);
@@ -206,6 +285,7 @@ describe("where files are kept", () => {
 
   it("is the folder FILES_DIR names; in production there is none unless one was chosen", async () => {
     expect(localFileStore()).toBeInstanceOf(LocalFileStore);
+    expect(localFileStore()!.folder).toBe(path.resolve(folder()));
     const key = await storeFile(sampleFile.pdf());
     expect(await fileStore().size(key)).toBe(sampleFile.pdf().length);
     vi.stubEnv("NODE_ENV", "production");
@@ -218,9 +298,15 @@ describe("where files are kept", () => {
     expect(FILES_NOT_SET_UP).toBe(
       "Files can't be kept yet, because the place to keep them has not been set up. Whoever looks after the app needs to do that. Nothing was saved.",
     );
-    // Outside production the app falls back to a folder beside its development database.
+    // Outside production the app falls back to a folder beside its development database
+    // (never to the folder the app itself runs in, also when FILES_DIR is there but empty).
     vi.stubEnv("NODE_ENV", "development");
     expect(localFileStore()).toBeInstanceOf(LocalFileStore);
+    expect(localFileStore()!.folder).toBe(path.resolve(".data/files"));
+    vi.stubEnv("FILES_DIR", undefined);
+    expect(localFileStore()!.folder).toBe(path.resolve(".data/files"));
+    vi.stubEnv("NODE_ENV", "production");
+    expect(localFileStore()).toBeNull();
   });
 });
 
@@ -278,6 +364,9 @@ describe("what kind of file it is", () => {
     expect(kindOf(box("qt  "), "film.mov")).toBe("unknown");
     expect(kindOf(new Uint8Array([0, 0, 0, 24, ...ascii("ftypheic")]), "cut.heic")).toBe("unknown");
     expect(kindOf(new Uint8Array([0, 0, 0, 24, ...ascii("xxxxheic"), 0, 0, 0, 0]), "photo.heic")).toBe("unknown");
+    // A first box that says it is 4 GB long: only the bytes that are there are looked at (and at once, not for minutes).
+    expect(kindOf(new Uint8Array([0xff, 0xff, 0xff, 0xff, ...ascii("ftypmif1"), 0, 0, 0, 0, ...ascii("mif1avif")]), "photo.heic")).toBe("unknown");
+    expect(kindOf(new Uint8Array([0xff, 0xff, 0xff, 0xff, ...ascii("ftypmif1"), 0, 0, 0, 0, ...ascii("mif1heic")]), "photo.heic")).toBe("heic");
   });
 
   it("Word and Excel need the mark of their container, and the name's ending says which of the two", () => {
@@ -426,7 +515,7 @@ describe("the words for a file", () => {
       "1 KB",
       "2 KB",
       "340 KB",
-      "1024 KB",
+      "1 MB",
       "1 MB",
       "1.2 MB",
       "1.3 MB",
