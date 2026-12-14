@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -30,7 +30,7 @@ import {
   takeOffDocument,
 } from "@/lib/documents";
 import { FILES_NOT_SET_UP, FILE_IS_EMPTY, isStorageKey, newStorageKey } from "@/lib/files";
-import { addNote, removeNote, restoreNote } from "@/lib/notes";
+import { addNote, removeNote, restoreNote, sortNote } from "@/lib/notes";
 import { addPayment, removePayment, restorePayment } from "@/lib/payments";
 import type { Actor } from "@/lib/permissions";
 import { approveProposal, createProposal, declineProposal, withdrawProposal } from "@/lib/proposals";
@@ -88,6 +88,12 @@ const at = (minutes: number) => new Date(Date.UTC(2026, 10, 2, 18, minutes));
 const NO_SUCH_ID = "00000000-0000-4000-8000-000000000000";
 const DENIED = "You don't have permission to do that.";
 const folder = () => process.env.FILES_DIR as string;
+/** 9,000 bytes of the letter "a", with one byte that no text holds at this place. */
+const longText = (zeroAt: number) => {
+  const bytes = new Uint8Array(9000).fill(0x61);
+  bytes[zeroAt] = 0;
+  return bytes;
+};
 
 let kale: Actor;
 let casey: Actor;
@@ -167,6 +173,14 @@ describe("the documents library", () => {
     expect(await shown({ sort: null })).toEqual(aToZ);
     expect(DOCUMENT_LIST_SORT).toBe("name");
     expect(await shown({ sort: "name_desc" })).toEqual([...aToZ].reverse());
+    // Two with the same name (a phone names every scan alike): the newest first, in either order of names.
+    const older = await upload("IMG_0012.jpg", sampleFile.jpeg("an older scan"), { now: at(0) });
+    const idsOf = async (sort: "name" | "name_desc") => (await asSystem((db) => listDocuments(db, { sort, search: "img_0012" }))).rows.map((document) => document.id);
+    expect([await idsOf("name"), await idsOf("name_desc")]).toEqual([
+      [ids.photo, older],
+      [ids.photo, older],
+    ]);
+    await removeDocument(kale, older);
   });
 
   it("by date added is the newest first", async () => {
@@ -210,6 +224,15 @@ describe("the documents library", () => {
     await takeOffDocument(kale, wagesLink.linkId);
     const [storageLink] = (await view(ids.budget)).sections;
     await takeOffDocument(kale, storageLink.linkId);
+    expect((await bySection()).slice(5)).toEqual(["-: Budget.xlsx", "-: Notes for the sign shop.txt"]);
+    // A document on a record but in no section is linked to none. One in a section no longer in use stands before it, whatever their names.
+    await asUser(kale.id, (tx) => tx.insert(documentLinks).values({ documentId: ids.budget, createdBy: kale.id, quoteId }));
+    await restoreSection(kale, storage);
+    await linkDocumentToSection(kale, ids.notes, storage);
+    await archiveSection(kale, storage);
+    expect((await bySection()).slice(5)).toEqual(["Storage (archived): Notes for the sign shop.txt", "-: Budget.xlsx"]);
+    await takeOffDocument(kale, (await view(ids.notes)).sections[0].linkId);
+    await takeOffDocument(kale, (await view(ids.budget)).records[0].linkId);
     expect((await bySection()).slice(5)).toEqual(["-: Budget.xlsx", "-: Notes for the sign shop.txt"]);
   });
 
@@ -327,6 +350,10 @@ describe("the documents library", () => {
     expect(photo).toMatchObject({ kind: "jpeg", kindWords: "Photo", viewable: true, businessTag: null });
     // An Advisor reads the library like anyone who can read.
     expect((await asUser(karen.id, (tx) => listDocuments(tx))).rows).toHaveLength(7);
+    // The day it was added is the US Central day: half past nine in the evening there is already the next day elsewhere.
+    const late = await upload("Late evening.pdf", sampleFile.pdf("late evening"), { now: new Date("2026-11-03T03:30:00Z") });
+    expect((await view(late)).uploadedOn).toBe("2026-11-02");
+    await removeDocument(kale, late);
   });
 
   it("a removed document is not in it, under any order or filter, and comes back when restored", async () => {
@@ -383,6 +410,8 @@ describe("starting an upload", () => {
     expect(isStorageKey(start.key)).toBe(true);
     expect(start).toEqual({ key: start.key, url: `/documents/upload?key=${start.key}`, method: "PUT", headers: {}, maxBytes: 26_214_400 });
     expect((await startUpload(kale)).key).not.toBe(start.key);
+    // The store was told the most this one file may hold.
+    expect(JSON.parse(await readFile(path.join(folder(), `${start.key}.upload`), "utf8"))).toEqual({ maxBytes: 26_214_400 });
     // The store is ready for exactly that file, and nothing is in the library yet.
     const before = await count();
     expect(await testStore().receive(start.key, streamOf(sampleFile.pdf()), null)).toEqual({ size: sampleFile.pdf().length });
@@ -440,6 +469,12 @@ describe("recording a file that was sent", () => {
     expect((await row(await upload("Shop.webp", sampleFile.webp()))).kind).toBe("webp");
     expect((await row(await upload("IMG_0044.HEIC", sampleFile.heic()))).kind).toBe("heic");
     expect((await row(await upload("Call list.txt", sampleFile.text()))).kind).toBe("text");
+    // "Plain text" is decided on the first 8,000 bytes: a byte that no text holds is found up to there, and not after.
+    expect((await row(await upload("Long list.txt", longText(8000)))).kind).toBe("text");
+    // Only the start of a long file is read back, so the last letter read may be cut in two: it is text all the same.
+    const cutLetter = new Uint8Array(9001).fill(0x61);
+    cutLetter.set([0xc3, 0xa9], 7999);
+    expect((await row(await upload("Long menu.txt", cutLetter))).kind).toBe("text");
   });
 
   it("refuses what the library does not keep, in words that name the file, and writes nothing down", async () => {
@@ -467,6 +502,7 @@ describe("recording a file that was sent", () => {
     expect(await refused("Orders.csv", new Uint8Array([0x61, 0x00, 0x62]))).toBe(
       '"Orders.csv" could not be read as plain text, so it was not kept. Save it again as plain text (UTF-8) or as a PDF, then choose it again.',
     );
+    expect(await refused("Long list.txt", longText(7999))).toMatch(/^"Long list.txt" could not be read as plain text/);
     expect(await count()).toBe(before);
   });
 
@@ -548,6 +584,15 @@ describe("recording a file that was sent", () => {
     expect((await linksOf(first.id)).map((link) => [link.quoteId, link.paymentId])).toEqual([[quoteId, null]]);
     expect(await lines(first.id)).toEqual(['Added the document "Sent twice.pdf" to the quote "Front sign" (Prairie Sign Works)']);
     await removeDocument(kale, first.id);
+
+    // The press arrives again after the record it was added on has been removed: the answer is still the document that was saved.
+    const fleeting = (await addQuote(kale, { project: "Fleeting quote", vendorId, amount: "", receivedOn: "", validUntil: "", workDate: "", businessTag: "both", sectionId: "" })).id;
+    const sent = { key: await storeFile(sampleFile.pdf("sent again later")), name: "Sent again.pdf", attachTo: { kind: "quote", id: fleeting } };
+    const saved = await recordDocument(kale, sent);
+    await removeQuote(kale, fleeting);
+    expect(await recordDocument(kale, sent)).toEqual(saved);
+    expect(await lines(saved.id)).toHaveLength(1);
+    await removeDocument(kale, saved.id);
   });
 
   it("is for people who may manage records, and the database has the last word", async () => {
@@ -603,6 +648,10 @@ describe("a file added on a record", () => {
     expect(await tagOf({ kind: "proposal", id: proposalId })).toBeNull();
     const tagged = await createProposal(kale, { kind: "decision", sectionId: signage, title: "Coffee sign", businessTag: "coffee_shop", proposedOfficial: doc("A sign for the coffee shop.") });
     expect(await tagOf({ kind: "proposal", id: tagged })).toBe("coffee_shop");
+    // A note that has been given a business hands it on too.
+    const taggedNote = (await addNote(kale, { body: doc("The coffee machine quote arrived.") })).id;
+    await sortNote(kale, taggedNote, await asSystem((db) => loadTree(db)), { sectionIds: [], businessTag: "both", sorted: false });
+    expect(await tagOf({ kind: "note", id: taggedNote })).toBe("both");
     // Sent with the file, a business (or none) is taken as sent.
     expect(await tagOf({ kind: "quote", id: quoteId }, { businessTag: "both" })).toBe("both");
     expect(await tagOf({ kind: "quote", id: quoteId }, { businessTag: "" })).toBeNull();
@@ -722,6 +771,13 @@ describe("a document's page", () => {
     await removePayment(kale, payment);
     await removeNote(kale, note);
     await archiveSection(kale, shed);
+    // More sections that are no longer in use: they stand after the ones in use, A to Z.
+    // (Five of them, so that no order the database happens to hand rows back in passes for A to Z.)
+    for (const title of ["Yard", "Annex", "Kiln", "Barn", "Loft"]) {
+      const extra = await createSection(kale, { parentId: null, title });
+      await linkDocumentToSection(kale, id, extra);
+      await archiveSection(kale, extra);
+    }
     const page = await view(id);
     expect(page.records.map((use) => [use.label, use.removed, use.href])).toEqual([
       ["Awning (Tall Grass Awnings) (removed)", true, `/quotes/${quote.id}`],
@@ -730,7 +786,12 @@ describe("a document's page", () => {
     ]);
     expect(page.sections.map((section) => [section.label, section.archived])).toEqual([
       ["5.2 Signage", false],
+      ["Annex (archived)", true],
+      ["Barn (archived)", true],
+      ["Kiln (archived)", true],
+      ["Loft (archived)", true],
       ["Shed (archived)", true],
+      ["Yard (archived)", true],
     ]);
     // Restored, each is named plainly again.
     await restoreQuote(kale, quote.id);
@@ -743,7 +804,7 @@ describe("a document's page", () => {
       ["$300.00 to Tall Grass Awnings", false],
       ["Note by Kale, Nov 21, 2026", false],
     ]);
-    expect(again.sections.map((section) => section.label)).toEqual(["5.2 Signage", "11 Shed"]);
+    expect(again.sections.map((section) => section.label)).toEqual(["5.2 Signage", "11 Shed", "Annex (archived)", "Barn (archived)", "Kiln (archived)", "Loft (archived)", "Yard (archived)"]);
     await archiveSection(kale, shed);
   });
 
@@ -791,6 +852,11 @@ describe("the files on a record", () => {
       addedAt: at(40),
       canTakeOff: true,
     });
+    // "Added here" is about the link, not about the document: who put this file on this record, and when.
+    const [later] = await asSystem((db) => db.insert(documentLinks).values({ documentId: first, paymentId, createdBy: casey.id, createdAt: at(50) }).returning());
+    const onPayment = (await asSystem((db) => listAttachments(db, "payment", paymentId))).find((file) => file.document.id === first);
+    expect(onPayment).toMatchObject({ linkId: later.id, addedByName: "Casey", addedAt: at(50) });
+    await takeOffDocument(kale, later.id);
     // A removed document disappears from the record and comes back when it is restored; one taken off is gone for good.
     await removeDocument(kale, second);
     expect((await asSystem((db) => listAttachments(db, "quote", quote))).map((file) => file.document.name)).toEqual(["Heater quote.pdf", "Heater sizes.xlsx"]);
@@ -863,6 +929,8 @@ describe("renaming a document in its row", () => {
     ]);
     expect(log[1].data).toEqual({ changes: { name: { from: "IMG_0031.jpg", to: "Front of the shop" } } });
     expect(historyLine((await view(id)).history)).toMatch(/^Added by Kale, .* · Last changed by Casey, /);
+    // Who uploaded it stays who uploaded it, whoever changes it later.
+    expect((await view(id)).uploadedByName).toBe("Kale");
     // The same name again changes nothing and logs nothing; the last name wins, with no check of who changed it meanwhile.
     expect(await renameDocument(kale, id, "Front of the shop")).toEqual({ changed: false });
     expect(await renameDocument(kale, id, "Front of the shop, from the road")).toEqual({ changed: true });
@@ -878,6 +946,9 @@ describe("renaming a document in its row", () => {
     await expect(renameDocument(kale, id, 12)).rejects.toThrow(FORM_UNREADABLE);
     expect(await renameDocument(kale, id, "x".repeat(160))).toEqual({ changed: true });
     await expect(renameDocument(karen, id, "Sneaky")).rejects.toThrow(DENIED);
+    // The permission comes first: someone who may not rename learns nothing else, not even whether the document is there.
+    await expect(renameDocument(karen, id, "")).rejects.toThrow(DENIED);
+    await expect(renameDocument(karen, NO_SUCH_ID, "Sneaky")).rejects.toThrow(DENIED);
     await expect(renameDocument(kale, NO_SUCH_ID, "Plan")).rejects.toThrow("That document could not be found. Reload the page and try again.");
     await expect(renameDocument(kale, "not-an-id", "Plan")).rejects.toThrow("That document could not be found. Reload the page and try again.");
     await removeDocument(kale, id);
@@ -952,6 +1023,9 @@ describe("the Edit form of a document", () => {
       await expect(editDocument(kale, id, { name: "Plan.pdf", businessTag: "" }, wrong), String(wrong)).rejects.toThrow(FORM_UNREADABLE);
     }
     await expect(editDocument(karen, id, { name: "Sneaky.pdf", businessTag: "" }, seen)).rejects.toThrow(DENIED);
+    // The permission comes first: someone who may not edit learns nothing else, not even whether the document is there.
+    await expect(editDocument(karen, id, { name: "", businessTag: "bakery" }, "yesterday")).rejects.toThrow(DENIED);
+    await expect(editDocument(karen, NO_SUCH_ID, { name: "Sneaky.pdf", businessTag: "" }, seen)).rejects.toThrow(DENIED);
     const GONE = "That document could not be found, so nothing was saved. What you typed is still on this page: copy it if you want to keep it.";
     await expect(editDocument(kale, NO_SUCH_ID, { name: "Plan.pdf", businessTag: "" }, seen)).rejects.toThrow(GONE);
     await expect(editDocument(kale, "not-an-id", { name: "Plan.pdf", businessTag: "" }, seen)).rejects.toThrow(GONE);
@@ -1020,6 +1094,9 @@ describe("linking a document to a section, and taking it off", () => {
       "That section can no longer be chosen (it may have been archived). Choose another section.",
     ]);
     await expect(linkDocumentToSection(karen, id, signage)).rejects.toThrow(DENIED);
+    // The permission comes first: someone who may not link learns nothing else, not even whether the document is there.
+    await expect(linkDocumentToSection(karen, id, "")).rejects.toThrow(DENIED);
+    await expect(linkDocumentToSection(karen, NO_SUCH_ID, signage)).rejects.toThrow(DENIED);
     await expect(linkDocumentToSection(kale, NO_SUCH_ID, signage)).rejects.toThrow("That document could not be found. Reload the page and try again.");
     await expect(linkDocumentToSection(kale, "not-an-id", signage)).rejects.toThrow("That document could not be found. Reload the page and try again.");
     expect(await linksOf(id)).toEqual([]);
@@ -1071,6 +1148,8 @@ describe("taking a file off a record", () => {
     const GONE = "That link could not be found. Reload the page and try again.";
     for (const wrong of [NO_SUCH_ID, "not-an-id", "", null, undefined, 12, id]) await expect(takeOffDocument(kale, wrong), String(wrong)).rejects.toThrow(GONE);
     await expect(takeOffDocument(karen, use.linkId)).rejects.toThrow(DENIED);
+    // The permission comes first: someone who may not take anything off learns nothing else.
+    for (const wrong of [NO_SUCH_ID, "not-an-id", null]) await expect(takeOffDocument(karen, wrong), String(wrong)).rejects.toThrow(DENIED);
     await removeDocument(kale, id);
     await expect(takeOffDocument(kale, use.linkId)).rejects.toThrow("That document was removed. Restore it first.");
     await restoreDocument(kale, id);
@@ -1205,6 +1284,8 @@ describe("removing a document", () => {
       await expect(press(kale, NO_SUCH_ID)).rejects.toThrow("That document could not be found. Reload the page and try again.");
       await expect(press(kale, "not-an-id")).rejects.toThrow("That document could not be found. Reload the page and try again.");
       await expect(press(karen, id)).rejects.toThrow(DENIED);
+      // The permission comes first: someone who may not do this does not learn whether the document is there.
+      await expect(press(karen, NO_SUCH_ID)).rejects.toThrow(DENIED);
     }
     expect(await row(id)).toMatchObject({ removedAt: null });
     await removeDocument(kale, id);

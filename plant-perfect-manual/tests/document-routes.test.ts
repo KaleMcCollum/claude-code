@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { asSystem } from "@/db/client";
 import { documents } from "@/db/schema";
 import { recordDocument, removeDocument, renameDocument } from "@/lib/documents";
-import { FILES_NOT_SET_UP, UPLOAD_ALREADY_USED, UPLOAD_NOT_STARTED, newStorageKey, readRange } from "@/lib/files";
+import { FILES_NOT_SET_UP, FILE_CUT_SHORT, UPLOAD_ALREADY_USED, UPLOAD_NOT_STARTED, newStorageKey, readRange } from "@/lib/files";
 import type { Actor } from "@/lib/permissions";
 import { removeUser } from "@/lib/users";
 import { actorFor, insertUser, withTestDatabase } from "./helpers/db";
@@ -158,6 +158,8 @@ describe("sending a file to the app", () => {
     expect(await taken({})).toEqual(YES);
     expect(await taken({ origin: "https://manual.example.com", "x-forwarded-host": "manual.example.com", host: "10.0.0.5:3000" })).toEqual(YES);
     expect(await taken({ origin: "https://manual.example.com", "x-forwarded-host": "manual.example.com, 10.0.0.5", host: "10.0.0.5:3000" })).toEqual(YES);
+    // (A space before the comma between two forwarded hosts is not part of the first one's name.)
+    expect(await taken({ origin: "https://manual.example.com", "x-forwarded-host": "manual.example.com , 10.0.0.5", host: "10.0.0.5:3000" })).toEqual(YES);
     expect(await taken({ origin: "https://manual.example.com", host: "manual.example.com" })).toEqual(YES);
     expect(await taken({ referer: "https://example.com/elsewhere" })).toEqual(YES);
   });
@@ -211,6 +213,10 @@ describe("sending a file to the app", () => {
     const lying = await small();
     expect((await put(sending(lying, streamOf(big, 300), { "content-length": "10" }))).answer).toEqual({ ok: false, error: TOO_LARGE });
     expect(await stored(lying)).toBeNull();
+    // It is still held against what arrives: a file that stops before the size the request said is not kept.
+    const cut = await small();
+    expect((await put(sending(cut, streamOf(big.subarray(0, 40), 300), { "content-length": "50" }))).answer).toEqual({ ok: false, error: FILE_CUT_SHORT });
+    expect(await stored(cut)).toBeNull();
     const fits = await small();
     expect((await put(sending(fits, big.subarray(0, 1000)))).answer).toEqual({ ok: true, data: { size: 1000 } });
     const empty = await small();
@@ -279,6 +285,8 @@ describe("serving a file", () => {
         null,
       ]);
       expect(await response.text()).toBe("You have been signed out. Sign in again, then open the file again.");
+      // (A refusal is plain text and is to be read as nothing else.)
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     }
     // Someone who was removed has a session that no longer counts; were one still to arrive, the database shows them nothing.
     const gone = await insertUser("Gus", "gus@example.com", "owner");
@@ -389,6 +397,8 @@ describe("serving a file", () => {
     expect(readRange(`bytes=${"9".repeat(30)}-`, 1000)).toEqual({ kind: "whole" });
     expect(readRange(`bytes=-${"9".repeat(30)}`, 1000)).toEqual({ kind: "whole" });
     expect(readRange("BYTES=0-9", 1000)).toEqual({ kind: "whole" });
+    // Anything before "bytes=" makes it something the app does not read: the whole file.
+    expect(readRange("lines=0-4, bytes=0-4", 1000)).toEqual({ kind: "whole" });
   });
 
   it("serves a removed document only to people who may manage records", async () => {

@@ -10,6 +10,7 @@ import {
   recordDocument,
   removeDocument,
   renameDocument,
+  restoreDocument,
   takeOffDocument,
 } from "@/lib/documents";
 import { type MilestoneInput, addMilestone, editMilestone, loadMilestone, setMilestoneStatus, tieValue } from "@/lib/milestones";
@@ -616,6 +617,29 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       if (!renamed.ok) expect(shown(renamed)).toBe("That document was removed. Restore it first.");
       const now = (await asSystem((db) => loadDocument(db, id)))!;
       expect([now.name, now.removedByName]).toEqual([renamed.ok ? `Shop front ${round}.pdf` : "Shop front.pdf", "Casey"]);
+    }
+  });
+
+  it("two people remove the same document, and restore it, at the same moment: one change each time, written down once", async () => {
+    const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf("removed at once")), name: "Removed at once.pdf" });
+    const now = async () => (await asSystem((db) => loadDocument(db, id)))!;
+    for (let round = 0; round < 12; round += 1) {
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => removeDocument(kale, id),
+        () => removeDocument(casey, id),
+        round % 3,
+      );
+      expect(byKale.ok && byCasey.ok).toBe(true);
+      expect((await now()).removedAt).not.toBeNull();
+      const [backByKale, backByCasey] = await together(
+        () => restoreDocument(kale, id),
+        () => restoreDocument(casey, id),
+        round % 3,
+      );
+      expect(backByKale.ok && backByCasey.ok).toBe(true);
+      expect((await now()).removedAt).toBeNull();
+      expect((await linesOf(id)).slice(before).map((line) => line.action)).toEqual(["document.removed", "document.restored"]);
     }
   });
 

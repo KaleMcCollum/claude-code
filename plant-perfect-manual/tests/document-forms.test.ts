@@ -317,7 +317,10 @@ describe("the Edit form of a document", () => {
       expect([result.ok, redrawn], JSON.stringify(form)).toEqual([false, true]);
       refusals += 1;
     }
-    expect((await press(async () => editDocumentAction(id, null, await seenOf(id)))).result).toEqual({ ok: false, error: FORM_UNREADABLE });
+    // What is no form at all is said to be unreadable, not held against a box nobody was shown.
+    for (const form of [null, [], "text"]) {
+      expect((await press(async () => editDocumentAction(id, form, await seenOf(id)))).result, JSON.stringify(form)).toEqual({ ok: false, error: FORM_UNREADABLE });
+    }
     // A time the form sends back that cannot be read.
     for (const seen of [undefined, null, "", "last Tuesday", 12, "2026-11-30"]) {
       expect((await press(() => editDocumentAction(id, { name: "Changed.pdf", businessTag: "both" }, seen))).result).toEqual({ ok: false, error: FORM_UNREADABLE });

@@ -122,10 +122,11 @@ These hold whatever the app code does (see `drizzle/0007`, `0009` and
   written only in the step that approves it.
 - A comment is on a note or on a proposal, never both or neither.
 
-The database answers four of its refusals with a code of its own, so the
+The database answers five of its refusals with a code of its own, so the
 rules layer can tell the person what happened in plain words. Nobody should
 ever read "Something went wrong" for one of these
-(`tests/database-refusals.test.ts`):
+(`tests/database-refusals.test.ts`; the fifth in `tests/documents.test.ts`
+and, for the moment itself, `tests/same-moment-records.test.ts`):
 
 | Code | Meaning | Put into words by |
 | --- | --- | --- |
@@ -133,6 +134,7 @@ ever read "Something went wrong" for one of these
 | `PPF02` | a time that is not the current time | `runAction` (the clock message) |
 | `PPF03` | two people's approval of an out-of-date proposal | `finalize` |
 | `PPF04` | the proposal was just declined or withdrawn | `addStamp` |
+| `PPF05` | a file taken off a proposal that has been decided | `takeOffDocument` |
 
 How the rules layer uses this (`src/lib/proposals.ts`, `src/lib/official.ts`):
 
@@ -225,9 +227,9 @@ How the rules layer uses this (`src/lib/proposals.ts`, `src/lib/official.ts`):
 
 Operations records are the lists of Phase 4: vendors and order deadlines
 (`drizzle/0012` and `0013`), quotes and payments (`0014` and `0015`),
-to-dos and the milestones of the opening timeline (`0016` and `0017`);
-documents follow, with their own pair of steps. These hold whatever the
-app code does, for the app's limited role:
+to-dos and the milestones of the opening timeline (`0016` and `0017`),
+documents and where each one is used (`0018` and `0019`). These hold
+whatever the app code does, for the app's limited role:
 
 - Anyone who can read may read a record. Adding and changing need the
   permission `manage_records` (Owners). Nothing can be deleted.
@@ -284,6 +286,36 @@ app code does, for the app's limited role:
   again while the milestone is tied (its name sorts after
   `milestones_who_and_when` on purpose: that one stamps, this one clears).
   So tying clears the stamp, and untying stamps whoever untied it.
+- A document has a name (one line), a kind (one of the nine of
+  `doc_kind`), a size above zero and at most 25 MB
+  (`documents_size_in_range`) and the random name its bytes are kept
+  under in the file store: 32 characters, each 0 to 9 or a to f
+  (`documents_storage_key_is_random_name`), and no two documents share
+  one. Those checks bind everyone, full access included. Its kind, its
+  size and that name are, like who uploaded it and when, not among the
+  columns the app may change: a document can be renamed, given a
+  business, removed and restored, and nothing else. The bytes themselves
+  are not in the database.
+- A link (`document_links`) ties one document to exactly one thing: a
+  manual section, a Daily Log note, a quote, a payment or a proposal
+  (`document_links_exactly_one_subject`), each a real one. It is made in
+  your own name at the real time (`document_links_recent_time`). After
+  that it can only be taken off, once, in your own name, at a time the
+  database stamps itself (`document_links_take_off_only`): who took it
+  off and when are the only two columns the app may change. Linking
+  again adds a new row, so who linked what, and when, is never
+  rewritten. A document has at most one live link to the same thing
+  (five unique indexes over the links that are not taken off). For
+  everyone, taken off means both when and who.
+- A file cannot be taken off a proposal that has been decided
+  (`document_links_decided_proposal_keeps_files`, for everyone, with the
+  code `PPF05`). The trigger holds the proposal's row while it reads its
+  status, so a take-off that arrives while the proposal is being
+  approved, declined or withdrawn waits and then sees the decision. It
+  runs with the owner's rights, because someone may manage records
+  without being allowed to change a proposal, and the database would
+  refuse that person the lock. It reads and locks; it never changes a
+  proposal.
 - Which list a section is the home of (`sections.records_home`, at most
   one section per list) is out of the app's reach: a section the app adds
   is nobody's home, and the mark never changes (`sections_who_and_when`).
@@ -302,9 +334,10 @@ that check a time that was sent sort before the one that stamps). Then the
 two real-time triggers go into the pinned list in
 `tests/db-security-times.test.ts`, the table gets its cases in
 `tests/db-security-records.test.ts` (to-dos and milestones have a file of
-their own, `tests/db-security-todos-milestones.test.ts`), and the slice
-gets a case in `tests/carryover.test.ts` that starts from the last step
-of the slice before.
+their own, `tests/db-security-todos-milestones.test.ts`, and so have
+documents and their links, `tests/db-security-documents.test.ts`), and
+the slice gets a case in `tests/carryover.test.ts` that starts from the
+last step of the slice before.
 
 ## How the rules for records are built (Phase 4)
 
@@ -328,7 +361,7 @@ of the slice before.
   into the browser's code). A refusal names a field by its label there, so
   a form labels its boxes with the same words.
 - Each kind has one file (`vendors.ts`, `orders.ts`, `quotes.ts`,
-  `payments.ts`, `todos.ts`, `milestones.ts`): a view type with
+  `payments.ts`, `todos.ts`, `milestones.ts`, `documents.ts`): a view type with
   real dates; `add…`, `edit…`, `remove…`, `restore…`, the status setter
   where there is a status; list readers that take `q` and stop at
   `LIST_SHOWN` (`{ rows, more }`); `listRemoved…`; `load…` for the record's
@@ -341,9 +374,9 @@ of the slice before.
   block (the timeline's shows the milestones still to come). What any
   section's page shows under "Linked records" comes from
   `loadLinkedRecords` in the same file: the to-dos linked to that very
-  section that are not done, and its quotes; null when nothing is linked,
-  and the page then draws no such block at all. (Documents join in their
-  slice.)
+  section that are not done, its quotes, and the documents linked to it
+  (A to Z by name); null when nothing is linked, and the page then draws
+  no such block at all.
 - Every change: `assertCan(actor, "manage_records")`, read and check the
   whole form before any transaction, one `asUser`, a quiet return when
   nothing would change, the write with `.returning()` and `requireChanged`
@@ -496,7 +529,123 @@ of the slice before.
   A kind that lacks what a filter asks about is left out while that
   filter is on. Milestones are matched in TypeScript, because their date
   is worked out; everything else by the database. Tests:
-  `tests/search-records.test.ts`.
+  `tests/search-records.test.ts`. Documents are found by their name alone
+  (what is inside a file is not searched): the date is the day the file
+  was added, "written by" is who uploaded it, the section filter looks at
+  the sections the document is linked to right now
+  (`tests/search-documents.test.ts`).
+- Documents (`documents.ts`, with `files.ts` and `file-kinds.ts`). A
+  document is one row (its name, its kind, its size, the name its bytes
+  are kept under) and any number of links: to manual sections, and to the
+  note, quote, payment or proposal it was added on. The bytes are in the
+  file store, written once and kept byte for byte; they are never in the
+  database, and a second use of a file is a second link, never a second
+  copy.
+  - The file store is the `FileStore` interface in `files.ts`
+    (`startUpload`, `open`, `size`). `fileStore()` hands out the one in
+    use: today `LocalFileStore`, a folder named by `FILES_DIR`
+    (`.data/files` when that is not set, outside production; in
+    production no `FILES_DIR` means no store, and anything to do with a
+    file is refused in a sentence, `FILES_NOT_SET_UP`). Another kind of
+    store implements the same three and hands the browser its own
+    address from `startUpload`. A file is kept under a key of 32 random
+    characters (`newStorageKey`, `isStorageKey`), and a path is only ever
+    made from such a key: nothing a person typed is part of one. A
+    stored file is never written again: the bytes arrive in `<key>.part`
+    and get their name with a hard link, which fails when the name is
+    taken.
+  - A file comes in in two steps. `startUpload(actor)` makes the key,
+    tells the store the most this one file may hold (`MAX_FILE_BYTES`,
+    25 MB) and hands back `{ key, url, method, headers, maxBytes }`. The
+    browser sends the bytes there. `recordDocument(actor, { key, name,
+    businessTag?, attachTo? })` then reads the size and the first 8,000
+    bytes back from the store, decides the kind, and only then writes
+    the document, its link when `attachTo` names a record
+    (`{ kind: "note" | "quote" | "payment" | "proposal", id }`), and one
+    activity line, together or not at all. Nothing a browser says about
+    a file is believed: not its type, not its size. The same key
+    recorded twice is one document, and the second answer is the first
+    one's id whatever has happened since. A file that is refused stays
+    in the store with no document pointing at it (nothing clears those
+    away yet).
+  - The kind comes from the file's first bytes (`findKind` in
+    `file-kinds.ts`): PDF, JPEG, PNG, WebP and HEIC by their bytes
+    alone, whatever the file is called; Word and Excel need a zip or an
+    older Office container and a name ending in .docx, .doc, .xlsx or
+    .xls; CSV and text need a name ending in .csv or .txt and bytes that
+    read as UTF-8 text with no zero byte. Everything else is refused in
+    a sentence that names the file (`kindRefusalSentence`); a web page
+    or an SVG drawing is never kept, whatever it is called.
+  - With the local store the bytes go to the route handler
+    `src/app/(app)/documents/upload/route.ts` (PUT, one file, the bytes
+    as the body). Nothing a layout checks applies to a route handler, so
+    it checks everything itself on every request: the `Origin` header
+    names the site the request was sent to (`x-forwarded-host`, else
+    `host`; a request that does not say where it comes from is refused
+    with 403), the person is signed in and may manage records, the key
+    is one an upload was started for and has not been used, and the
+    bytes are counted as they arrive. It answers in the shape a button's
+    action answers in (`{ ok: true, data: { size } }` or `{ ok: false,
+    error }`, with status 200). It writes nothing to the database. The
+    app has no `proxy.ts` (what used to be called middleware); before
+    one is ever added, read the note in `next.config.ts`: Next.js would
+    then cut every request body at 10 MB.
+  - `src/app/(app)/documents/[id]/file/route.ts` (GET) is the only
+    address a file's bytes ever have: `documentFilePath(id)`, and
+    `documentDownloadPath(id)` for the same with `?download=1`. It
+    checks the sign-in itself (401, in plain text), reads the document
+    as the person, serves a removed document only to someone who may
+    manage records, and answers 404 for everything else. The type sent
+    is the one that belongs to the stored kind, with `nosniff` and
+    `private, no-store`. Only the four kinds the app shows (PDF, JPEG,
+    PNG, WebP: `isViewableKind`) may be shown in the page; every other
+    kind is always a download, and Word and Excel are sent as plain
+    bytes. The name of a download is the document's name made safe
+    (`downloadName`) with the ending of its kind. One `Range` is
+    answered with 206 and `Content-Range`, a part that is not there with
+    416, a request with `If-Range` with the whole file. Next.js leaves
+    `Content-Length` out of every route handler's answer, so a page
+    takes a file's size from `DocumentView.sizeBytes`.
+  - Changes: `renameDocument` (the name in the library's row; no check
+    for someone else's change, the last name wins), `editDocument` (name
+    and business, with the `seen` guard), `linkDocumentToSection`,
+    `takeOffDocument(actor, linkId)` (one link, to a section or to a
+    record; every section, record and file a reader hands out carries
+    its `linkId`), `removeDocument`, `restoreDocument`. A file reaches a
+    note, a quote, a payment or a proposal only by being uploaded there;
+    a section is linked from the document's own page. Removing a
+    document never touches its links: it disappears from the library,
+    from search and from every record it was on, and restoring brings
+    all of it back. A file can be added to a proposal in any state, and
+    cannot be taken off one that has been decided
+    (`DECIDED_KEEPS_FILES`; the database says the same with `PPF05` when
+    the decision arrives in the very moment). The database stamps who
+    last changed a document and when, so what a rule sends for those two
+    is overwritten.
+  - Readers: `listDocuments(q, { sort, business, sectionId, search },
+    limit)` with six orders (`isDocumentSort`; ordered in TypeScript, so
+    the same on both databases; it reads every document that is not
+    removed to do so), `listRemovedDocuments`, `loadDocument` (a removed
+    one too: the page decides who may see it, as the file route does),
+    `listDocumentsOfSection` for "Linked records", `attachmentsFor(q,
+    kind, recordIds)` and `listAttachments(q, kind, recordId)` for the
+    files on records, and `loadStoredDocument`, which is for the file
+    route alone. A view carries its words ready to show (`kindWords`,
+    `sizeWords`, `viewable`) and its three addresses (`path`,
+    `filePath`, `downloadPath`); no screen builds one.
+  - Tests: `tests/files.test.ts` (the store, the kinds, the names and
+    headers of a download), `tests/document-routes.test.ts` (the two
+    handlers, called the way the framework calls them, with a request),
+    `tests/documents.test.ts`, `tests/document-forms.test.ts` (the
+    action file). A test that uploads or serves a file calls
+    `withTestFiles()` beside `withTestDatabase()` (a folder of its own
+    as `FILES_DIR`), puts a file into the store with `storeFile(bytes)`
+    (the store's two steps without a browser; it hands back the key for
+    `recordDocument`) and takes its bytes from `sampleFile` (`pdf()`,
+    `jpeg()`, `png()`, `webp()`, `heic()`, `zip()`, `ole()`, `text()`,
+    `csv()`, `html()`, `svg()`), all in `tests/helpers/files.ts`. The
+    browser test runner gives each run a folder of its own
+    (`FILES_DIR` in `scripts/run-e2e.sh`).
 - Addresses that more than one screen needs live with the labels in
   `record-fields.ts` (`todoPath`, `todoFromNotePath`, `notePath`,
   `TODO_ADD_FROM_TODAY_PATH` with `quickAddDue` for what `?due=` means,
@@ -890,6 +1039,18 @@ database). Its screens were tried from `.data/probes/p4-3s/`: `run.py`
 for the rules the screens engineer added to `src/lib` (the two orders of
 quotes, the words of a to-do's due date), `run-screens.py A` for a group
 of changes to the screens, `B` and `S1` for one change each.
+The rules of the fourth slice (documents) have `.data/probes/p4-4/`, the
+same runner with about 550 entries, one file per layer: `run.py D` and
+`L` for the database (documents, links), `F` the file store, `G` which
+part of a file is asked for, `K` the kinds of file and the names of
+downloads, `W` the words, `R` the rules, `U` the route a file is sent to,
+`S` the route that serves one, `A` the action file, `V` the readers, `Q`
+search, `H` section pages. An entry there may hold several changes that
+only show when they are made together, and `check.py` says which entries
+no longer fit the files as they are. `live/run.sh dev` (or `start`)
+starts the app on a fresh database and talks to the two file routes over
+HTTP the way a browser does (a session cookie, an `Origin` header): the
+one check of what Next.js itself does to a route handler's answer.
 These folders are lost whenever the build machine is replaced; the method
 is what matters. Where two layers refuse the same thing with the same words (the app
 first, the database behind it), taking one away cannot be seen from
@@ -903,7 +1064,16 @@ quietly skips every change to that table ("a change ... that the database
 does not make" in `tests/quotes.test.ts` and its neighbours); a new kind
 of record gets the same test. Another such pair: an action first asks
 whether an id that came from the browser is an id at all, and the rule
-behind it asks again, with the same sentence. Tests of what happens "at the same moment"
+behind it asks again, with the same sentence. A third, in documents: a
+file is not taken off a decided proposal, which the rule says first and
+the database says again with `PPF05`, put into the same sentence; taken
+away together they are noticed, and the database's half on its own by
+the tests that decide the proposal in that very moment. And where a
+rule's permission check and the
+lock behind it answer with the same sentence, the tests pin the order
+instead: someone without the permission is told so before anything else
+is looked at (a wrong name, a document that is not there).
+Tests of what happens "at the same moment"
 (`tests/same-moment.test.ts`, `tests/same-moment-records.test.ts`) only
 run against a real Postgres server.
 

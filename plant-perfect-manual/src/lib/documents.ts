@@ -1178,12 +1178,13 @@ export async function takeOffDocument(actor: Actor, linkId: unknown): Promise<vo
  * disappears from the library, from search and from everywhere it was
  * attached; its links stay as they are, so restoring brings all of it
  * back. The file itself stays where it is kept. A second press changes
- * nothing.
+ * nothing, and neither does one from someone else in the same moment.
  */
 export async function removeDocument(actor: Actor, documentId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireDocument(tx, documentId, { allowRemoved: true });
+    // Held until the press is done, so that two presses in the same moment are one change, written down once.
+    const row = await requireDocument(tx, documentId, { allowRemoved: true, lock: true });
     if (row.removedAt) return;
     const now = new Date();
     requireChanged(
@@ -1206,7 +1207,8 @@ export async function removeDocument(actor: Actor, documentId: string): Promise<
 export async function restoreDocument(actor: Actor, documentId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireDocument(tx, documentId, { allowRemoved: true });
+    // Held until the press is done, so that two presses in the same moment are one change, written down once.
+    const row = await requireDocument(tx, documentId, { allowRemoved: true, lock: true });
     if (!row.removedAt) return;
     requireChanged(
       await tx

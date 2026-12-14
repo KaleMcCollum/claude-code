@@ -479,6 +479,10 @@ describe("how a stored file is sent", () => {
     expect(downloadName(".htaccess", "text")).toBe("htaccess.txt");
     expect(downloadName(`Caf${String.fromCodePoint(0xe9)} menu`, "pdf")).toBe(`Caf${String.fromCodePoint(0xe9)} menu.pdf`);
     expect(downloadName("x".repeat(400), "pdf")).toBe(`${"x".repeat(150)}.pdf`);
+    // Signs that are not letters at all (a line break, and the ones that cannot be seen) become one space.
+    expect(downloadName("Line one\r\nline two\u0000\u007f\u0085.txt", "text")).toBe("Line one line two .txt");
+    // A name that is cut does not end in a space.
+    expect(downloadName(`${"x".repeat(149)} and the rest`, "pdf")).toBe(`${"x".repeat(149)}.pdf`);
   });
 
   it("a Word or Excel file whose name lost its ending gets the one its container goes with", () => {
@@ -490,6 +494,9 @@ describe("how a stored file is sent", () => {
     expect(downloadName("Budget.xls", "excel", sampleFile.zip())).toBe("Budget.xls");
     expect(downloadName("Lease.doc", "word")).toBe("Lease.doc");
     expect([endingFor("word", sampleFile.ole()), endingFor("pdf", sampleFile.ole()), endingFor("jpeg")]).toEqual(["doc", "pdf", "jpg"]);
+    // Only Word and Excel have an older ending to fall back on: a photo never gets its second ending this way.
+    expect([endingFor("jpeg", sampleFile.ole()), endingFor("heic", sampleFile.ole())]).toEqual(["jpg", "heic"]);
+    expect(downloadName("Front of the shop", "jpeg", sampleFile.ole())).toBe("Front of the shop.jpg");
     expect([hasEndingOf("word", "a.DOC"), hasEndingOf("word", "a.xls"), hasEndingOf("jpeg", "a.jpg"), hasEndingOf("jpeg", "a")]).toEqual([true, false, true, false]);
   });
 
