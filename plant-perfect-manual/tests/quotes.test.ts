@@ -925,8 +925,15 @@ describe("the two orders of quotes, side by side", () => {
     const listed = (await asSystem((db) => listQuotes(db, { order: "price" }))).rows.filter((quote) => quote.project === PROJECT);
     expect(names(listed)).toEqual(["Latest", "Late", "Early", "Undated"]);
     expect(names((await asSystem((db) => compareQuotes(db, PROJECT))).quotes)).toEqual(["Latest", "Late", "Early", "Undated"]);
-    // Cut short, the side-by-side page keeps the cheapest ones.
+    // Cut short, the side-by-side page keeps the cheapest ones (not the ones added first), and the list its first rows in order.
     expect(await asSystem((db) => compareQuotes(db, PROJECT, { limit: 3 }))).toMatchObject({ more: true, quotes: [{ amount: "$100.00" }, { amount: "$100.00" }, { amount: "$300.00" }] });
+    const cheapestTwo = await asSystem((db) => compareQuotes(db, PROJECT, { limit: 2 }));
+    expect(names(cheapestTwo.quotes)).toEqual(["Latest", "Late"]);
+    expect(cheapestTwo.more).toBe(true);
+    const newestTwo = await asSystem((db) => compareQuotes(db, PROJECT, { order: "date", limit: 2 }));
+    expect(names(newestTwo.quotes)).toEqual(["Latest", "Late"]);
+    const firstByPrice = await asSystem((db) => listQuotes(db, { order: "price" }, 1));
+    expect(firstByPrice).toMatchObject({ more: true, rows: [{ amount: "$0.00" }] });
   });
 
   it("quotes added on the same day with no date received stand newest added first", async () => {
