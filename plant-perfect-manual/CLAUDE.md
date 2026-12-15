@@ -632,7 +632,15 @@ last step of the slice before.
     files on records, and `loadStoredDocument`, which is for the file
     route alone. A view carries its words ready to show (`kindWords`,
     `sizeWords`, `viewable`) and its three addresses (`path`,
-    `filePath`, `downloadPath`); no screen builds one.
+    `filePath`, `downloadPath`); no screen builds one. `files.ts` reads
+    the file system and `documents.ts` the database, so nothing in the
+    browser imports either: what a piece in the browser needs
+    (`MAX_FILE_BYTES`, `fileTooLarge`, `FILE_INPUT_ACCEPT`, the labels,
+    the words for the six orders, the addresses) is in
+    `record-fields.ts`. The app tells browsers never to show any of its
+    addresses inside a frame (`X-Frame-Options: DENY` in
+    `next.config.ts`), so a PDF is drawn by the page itself, never in a
+    frame.
   - Tests: `tests/files.test.ts` (the store, the kinds, the names and
     headers of a download), `tests/document-routes.test.ts` (the two
     handlers, called the way the framework calls them, with a request),
@@ -643,9 +651,10 @@ last step of the slice before.
     (the store's two steps without a browser; it hands back the key for
     `recordDocument`) and takes its bytes from `sampleFile` (`pdf()`,
     `jpeg()`, `png()`, `webp()`, `heic()`, `zip()`, `ole()`, `text()`,
-    `csv()`, `html()`, `svg()`), all in `tests/helpers/files.ts`. The
-    browser test runner gives each run a folder of its own
-    (`FILES_DIR` in `scripts/run-e2e.sh`).
+    `csv()`, `html()`, `svg()`), all in `tests/helpers/files.ts`. Only
+    the first bytes of those are real: a browser test that shows a PDF
+    or a picture needs a real small one. The browser test runner gives
+    each run a folder of its own (`FILES_DIR` in `scripts/run-e2e.sh`).
 - Addresses that more than one screen needs live with the labels in
   `record-fields.ts` (`todoPath`, `todoFromNotePath`, `notePath`,
   `TODO_ADD_FROM_TODAY_PATH` with `quickAddDue` for what `?due=` means,
@@ -1040,7 +1049,7 @@ for the rules the screens engineer added to `src/lib` (the two orders of
 quotes, the words of a to-do's due date), `run-screens.py A` for a group
 of changes to the screens, `B` and `S1` for one change each.
 The rules of the fourth slice (documents) have `.data/probes/p4-4/`, the
-same runner with about 550 entries, one file per layer: `run.py D` and
+same runner with about 570 entries, one file per layer: `run.py D` and
 `L` for the database (documents, links), `F` the file store, `G` which
 part of a file is asked for, `K` the kinds of file and the names of
 downloads, `W` the words, `R` the rules, `U` the route a file is sent to,
