@@ -97,6 +97,7 @@ export function useUploads(attachTo?: AttachTo) {
       ref={input}
       className="visually-hidden"
       type="file"
+      name="files"
       multiple
       accept={FILE_INPUT_ACCEPT}
       tabIndex={-1}

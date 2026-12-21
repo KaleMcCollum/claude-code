@@ -756,8 +756,9 @@ onto them.
   manage records, not in a Discussion) and lists the to-dos made from the
   note wherever the note shows: the four pages that load
   `proposalsForNotes` also load `todosForNotes` and hand both to
-  `toNoteBlockData`. A note's author then has six actions; on a phone they
-  take up to two rows (`decisions.css`, and the check in `e2e/phase3.cjs`).
+  `toNoteBlockData`. With "Add file" (below) a note's author has seven
+  actions; on a phone they take up to two rows (`decisions.css`, and the
+  check in `e2e/phase3.cjs`).
 - The timeline: `MilestoneRow` draws a milestone from what the rules say
   about it (`state`, `lateWords`, `tie`): `milestoneLook` gives the gray
   of what is done or past, and teal is for `timeline.nextId` alone, which
@@ -772,6 +773,45 @@ onto them.
   directly under the countdown, always, and the line of five list links
   at its foot. The search page draws the six groups of records with one
   piece, `RecordHits`.
+- Documents. How a file's bytes travel is known to one piece in the
+  browser, `upload.ts` (`uploadFile(file, attachTo?)`: a file in, a
+  document's id or a sentence out; it never throws), and to the two route
+  handlers. Everything else goes through `useUploads(attachTo?)` in
+  `Uploads.tsx`: it holds the one file input of the app (`multiple`, no
+  `capture`, `FILE_INPUT_ACCEPT`), sends what is chosen at once, one file
+  after the other, and calls `router.refresh()` when every file has its
+  answer (a route handler cannot redraw a page). `LibraryUpload` is
+  "Upload" on `/documents` (the button, and files dragged onto the page on
+  a computer; each file added just now gets "Rename" right there, because
+  a phone's camera names every photo alike). `RecordFiles` is "Files (n)"
+  with "Add file" on the page of a quote, a payment and a proposal, never
+  inside a form; a note block has "Add file" among its actions
+  (`canAddFile`, whoever may manage records, not in a Discussion) and
+  lists its files wherever the note shows (the four pages that load
+  `todosForNotes` also load `attachmentsFor(tx, "note", ids)`).
+  `toAttachedFiles` (`attached.ts`) turns what the readers hand over into
+  what a piece in the browser may be given. "Take off" asks in place
+  (`takeOffQuestion`), except for a section on the document's own page,
+  which is linked again with one press; a file says for itself whether it
+  can be taken off (`canTakeOff`: not from a decided proposal).
+- The library (`/documents`): `DocumentRow` for a row, `RenameDocument`
+  as the one thing that can be changed in a row, the six orders with
+  `AddressChoices` (`?sort=`), the search by name (`?q=`) and the Business
+  and Section filters in one `next/form`, the "Removed (n)" fold. A
+  document's page shows the file first: a PDF through `PdfDocumentPreview`
+  (which loads `PdfPreview` in the browser only; pdf.js draws one page at a
+  time on a canvas, fetching the file in parts from the file route with
+  the size the document has, since the route's answer carries no length;
+  the worker is the package's own file, the "legacy" build), a picture as
+  a plain `<img>` on the file route, every other kind as one sentence
+  (`noPreviewWords`); "Download" is a plain link to `downloadPath`. Then
+  the facts, Edit (`DocumentForm`: the name and the business), Remove,
+  the linked sections with `LinkSection`, and the records it was added
+  on. A removed document's page and file are for people who may manage
+  records only (`notFound()` for everyone else). The side-by-side page of
+  quotes lists each quote's files with its long parts; "Linked records"
+  has a third part for documents; the search page draws documents with
+  `RecordHits` like every other record.
 - Pages decide who sees what with `can(user, "manage_records")` and
   `canEditRecord`, and send anyone else away from a form's address
   (`redirect`). They never work out a rule or write a refusal.
@@ -782,7 +822,19 @@ database, so the test can say which dates to expect). Each slice adds its
 numbered parts before "Phone", its phone checks to "Phone", and its lists
 to the last part ("Lists with nothing in them"). Slice 3 is parts 21 to
 29; its seed also sets the opening date to 60 days from today, so the
-timeline reads the same whenever the test runs. Every new control that
+timeline reads the same whenever the test runs. Slice 4 (documents) is
+parts 30 to 35, "Phone" is 36 and the last part 37. The files it uploads
+are made when the test runs, by `e2e/sample-files.cjs` (`makePdf` with a
+dark block on every page, `makePng`; `seedFiles` are the five documents
+the seed starts with, made again by the test to know their sizes): no
+file is kept in the repository. `chooseFiles(page, button, files)` presses
+a button and answers the chooser it opens, `filesSentWhile` counts the
+files a page sends, `pageDrawn` and `darkDots` say whether pdf.js drew a
+page of a PDF (dots are counted on the canvas, so an empty page fails),
+and a file dragged onto the page is three events sent to `main` with a
+`DataTransfer`. A page that is expected not to be there is asked for with
+`page.request.get`, not opened: the browser reports a 404 as an error,
+and the test ends by checking that none was reported. Every new control that
 only an Owner may have goes into `OWNER_CONTROLS` there, and the Advisor's
 pages are also checked whole with `controlsOf`, so a control nobody thought
 of cannot slip through. `rowsOf`, `factsOf` and `historyOf` read a list or
