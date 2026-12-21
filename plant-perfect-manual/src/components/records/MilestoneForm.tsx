@@ -104,6 +104,7 @@ export function MilestoneForm({ mode, milestoneId, seen, people, currentPerson =
         const id = editing ? milestoneId : result.data?.id;
         router.push(id ? milestonePath(id) : "/timeline");
       },
+      !editing,
     );
   };
 

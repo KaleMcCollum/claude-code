@@ -53,7 +53,7 @@ import {
 } from "./records";
 import { searchWords } from "./search";
 import { type SectionNode, findNode, flattenTree, isUuid, loadTree } from "./sections";
-import { centralDateKey, formatDateKey } from "./time";
+import { centralDateKey, formatDate, formatDateKey } from "./time";
 import { sourceNoteLabel } from "./todos";
 import { vendorLabelFor } from "./vendors";
 
@@ -106,8 +106,9 @@ export {
  * document (with its link, when the file was added on a record). Nothing a
  * browser says about a file is believed.
  *
- * A file reaches a note, a quote, a payment or a proposal only by being
- * uploaded there; a section is linked from the document's own page.
+ * A file reaches a note, a quote, a payment or a proposal by being
+ * uploaded there, or from the library with `linkDocumentToRecord`; a
+ * section is linked from the document's own page.
  *
  * Owners upload, rename, link, take off, remove and restore (the
  * `manage_records` permission); Advisors read, files included. Removing is
@@ -750,6 +751,34 @@ export async function attachmentsFor(q: Queryable, kind: AttachKind, recordIds: 
   return result;
 }
 
+/** A document that can be chosen for a record: its id, and one line that tells it from the others. */
+export type DocumentChoice = {
+  id: string;
+  /** `Front sign quote.pdf (PDF, added Nov 3, 2026)`: phone photos are often all called alike. */
+  label: string;
+};
+
+/**
+ * The documents of the library that can be put on this record with
+ * `linkDocumentToRecord`: every document that is not removed and is not on
+ * that record already, A to Z by name. For the box of "Choose from
+ * Documents" on the page of a quote, a payment or a proposal, or under a
+ * note. (A file that was taken off the record is offered again.)
+ */
+export async function listDocumentChoices(q: Queryable, kind: AttachKind, recordId: string): Promise<DocumentChoice[]> {
+  if (!isUuid(recordId)) return [];
+  const onIt = await q
+    .select({ documentId: documentLinks.documentId })
+    .from(documentLinks)
+    .where(and(eq(LINK_COLUMN[kind], recordId), isNull(documentLinks.removedAt)));
+  const there = new Set(onIt.map((link) => link.documentId));
+  const rows = await selectDocuments(q).where(isNull(documents.removedAt));
+  return rows
+    .filter((row) => !there.has(row.id))
+    .sort(byName)
+    .map((row) => ({ id: row.id, label: `${row.name} (${DOC_KIND_WORDS[row.kind]}, added ${formatDate(row.createdAt)})` }));
+}
+
 /** The files on one record, in the order they were added: for the page of a quote, a payment or a proposal. */
 export async function listAttachments(q: Queryable, kind: AttachKind, recordId: string): Promise<AttachmentView[]> {
   return (await attachmentsFor(q, kind, [recordId])).get(recordId) ?? [];
@@ -761,6 +790,10 @@ export const FILE_NOT_READ = "That file could not be read, so nothing was saved.
 export const FILE_NOT_ARRIVED = "That file did not arrive, so nothing was saved. Choose it again.";
 export const CHOOSE_A_SECTION = "Choose a section to link this document to.";
 export const SECTION_CANNOT_BE_LINKED = "That section can no longer be chosen (it may have been archived). Choose another section.";
+export const CHOOSE_A_DOCUMENT = "Choose a document to add.";
+export const DOCUMENT_CANNOT_BE_CHOSEN = "That document can no longer be chosen (it may have been removed). Choose another document.";
+/** What a document was to be put on could not be read (it can only come from a page that is not the app's). */
+export const RECORD_NOT_READ = "That could not be read, so nothing was changed. Reload the page and try again.";
 export const DECIDED_KEEPS_FILES = "This proposal has been decided, so its files stay with it. A file can no longer be taken off.";
 /** The database's own code for "a file cannot be taken off a proposal that has been decided" (step 0019). */
 const DECIDED_MEANWHILE = "PPF05";
@@ -791,6 +824,13 @@ function parseAttachTo(value: unknown): AttachTo | null {
   // (Anything that is not `{ kind, id }` has neither, and is refused on the next line.)
   const { kind, id } = value as { kind?: unknown; id?: unknown };
   if (!isAttachKind(kind) || typeof id !== "string" || !isUuid(id)) throw new AppError(FILE_NOT_READ);
+  return { kind, id };
+}
+
+/** Read the record a document from the library is being put on: a kind of record and its id. Nothing is looked up here. */
+function parseRecordPick(value: unknown): AttachTo {
+  const { kind, id } = (typeof value === "object" && value !== null ? value : {}) as { kind?: unknown; id?: unknown };
+  if (!isAttachKind(kind) || typeof id !== "string" || !isUuid(id)) throw new AppError(RECORD_NOT_READ);
   return { kind, id };
 }
 
@@ -1105,6 +1145,47 @@ export async function linkDocumentToSection(actor: Actor, documentId: string, se
       entityId: documentId,
       summary: `Linked the document "${row.name}" to ${node.number} ${node.title}`,
       data: { sectionId },
+    });
+  });
+}
+
+/**
+ * "Choose from Documents" on a note, a quote, a payment or a proposal: put
+ * a document that is already in the library on that record. It is a
+ * second link, never a second copy of the file, and it is also how a file
+ * that was taken off by mistake is put back (a new link row; the one that
+ * was taken off stays as it is).
+ *
+ * `attachTo` is `{ kind, id }`, as for `recordDocument`, and the record is
+ * checked the same way: it has to be there and, for a note, a quote or a
+ * payment, not removed (a proposal takes a file in any state, and keeps it
+ * once it has been decided). The document has to be in the library, not
+ * removed. One that is already on that record stays as it is. The
+ * document's business is not touched.
+ */
+export async function linkDocumentToRecord(actor: Actor, documentId: unknown, attachTo: unknown): Promise<void> {
+  assertCan(actor, "manage_records");
+  const target = parseRecordPick(attachTo);
+  if (documentId === null || documentId === undefined || documentId === "") throw new AppError(CHOOSE_A_DOCUMENT);
+  if (typeof documentId !== "string" || !isUuid(documentId)) throw new AppError(DOCUMENT_CANNOT_BE_CHOSEN);
+  await asUser(actor.id, async (tx) => {
+    const [row] = await tx.select({ name: documents.name, removedAt: documents.removedAt }).from(documents).where(eq(documents.id, documentId));
+    if (!row || row.removedAt) throw new AppError(DOCUMENT_CANNOT_BE_CHOSEN);
+    const subject = await subjectFor(tx, target);
+    const [linked] = await tx
+      .insert(documentLinks)
+      .values({ documentId, ...subject.link, createdAt: new Date(), createdBy: actor.id })
+      // (Already on that record, or put there by someone else in this very moment: nothing to add.)
+      .onConflictDoNothing()
+      .returning({ id: documentLinks.id })
+      .catch(notAllowedByDatabase);
+    if (!linked) return;
+    await logActivity(tx, actor.id, {
+      action: "document.linked",
+      entityType: "document",
+      entityId: documentId,
+      summary: `Linked the document "${row.name}" to ${subject.words}`,
+      data: { attachedTo: target },
     });
   });
 }

@@ -47,9 +47,12 @@ function requirePaymentId(value: unknown, notFound: string): string {
  *     method: "check" | "card" | "cash" | "bank_transfer" | "other" | "",
  *     purpose: what was typed (text),
  *     businessTag: "garden_center" | "coffee_shop" | "both" (required),
- *     quoteId: the id of the quote it pays, "" for no quote }
+ *     quoteId: the id of the quote it pays, "" for no quote,
+ *     addKey: a new payment only: the key the New payment page was drawn
+ *       with (`newPaymentKey`), so that a press that arrives twice is one
+ *       payment }
  */
-function readForm(form: unknown): PaymentInput {
+function readForm(form: unknown): PaymentInput & { addKey?: unknown } {
   if (!isRecord(form)) throw new AppError(FORM_UNREADABLE);
   return {
     paidOn: form.paidOn,
@@ -61,6 +64,7 @@ function readForm(form: unknown): PaymentInput {
     purpose: form.purpose,
     businessTag: form.businessTag,
     quoteId: form.quoteId,
+    addKey: form.addKey,
   };
 }
 

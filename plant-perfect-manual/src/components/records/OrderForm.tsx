@@ -83,6 +83,7 @@ export function OrderForm({ mode, orderId, seen, vendors, currentVendor = null, 
         const id = editing ? orderId : result.data?.id;
         router.push(id ? `/orders/${id}` : "/orders");
       },
+      !editing,
     );
   };
 

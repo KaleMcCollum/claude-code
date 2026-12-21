@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Queryable, type Tx, asUser } from "@/db/client";
@@ -133,6 +134,44 @@ export type PaymentInput = {
   /** The id of the quote it pays, or empty for none. */
   quoteId: unknown;
 };
+
+/**
+ * What makes "Add payment" happen once. The New payment page is drawn with
+ * a fresh random id (`newPaymentKey`), the form sends it back with every
+ * press, and the payment is saved under it. A press that arrives a second
+ * time (the answer to the first was lost on a phone with a poor
+ * connection, and the person pressed again) finds that payment and is
+ * answered with it: no second payment, no second line in the activity
+ * log, nothing counted twice in a sum.
+ */
+export function newPaymentKey(): string {
+  return randomUUID();
+}
+
+/** Read the key a new payment is sent with: an id, or nothing (then nothing guards against a second press). */
+function parseAddKey(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !isUuid(value)) throw new AppError(FORM_UNREADABLE);
+  return value.toLowerCase();
+}
+
+/**
+ * The payment that was already saved under this key by this person, or
+ * null when there is none. (A key that someone else's payment has can only
+ * come from a page that is not the app's: it is refused.)
+ */
+async function savedUnderKey(tx: Tx, actor: Actor, key: string): Promise<{ id: string; vendorId: string | null } | null> {
+  const [found] = await tx
+    .select({ id: payments.id, vendorId: payments.vendorId, createdBy: payments.createdBy })
+    .from(payments)
+    .where(eq(payments.id, key));
+  if (!found) return null;
+  if (found.createdBy !== actor.id) throw new AppError(NO_PERMISSION);
+  return { id: found.id, vendorId: found.vendorId };
+}
+
+/** Thrown inside `addPayment` to undo everything of a press whose twin saved the payment in the very same moment. */
+class SavedInThisMoment extends Error {}
 
 // ------------------------------------------------------------------ readers
 
@@ -583,21 +622,30 @@ async function amountAndPayee(
 /**
  * Add a payment. With "New vendor" chosen in "Paid to", the vendor is
  * added in the same step: both are saved, or neither.
+ *
+ * With `addKey` (see `newPaymentKey`) the same press sent twice is one
+ * payment: the second answer is the first one's id, whatever has happened
+ * to that payment since.
  * (`now` exists for tests; the database checks that it is the real time.)
  */
 export async function addPayment(
   actor: Actor,
-  input: PaymentInput & { now?: Date },
+  input: PaymentInput & { addKey?: unknown; now?: Date },
 ): Promise<{ id: string; vendorId: string | null }> {
   assertCan(actor, "manage_records");
   const payment = readPayment(input);
+  const addKey = parseAddKey(input.addKey);
   const now = input.now ?? new Date();
-  return asUser(actor.id, async (tx) => {
+  const added = await asUser(actor.id, async (tx) => {
+    // (Asked before anything is written: a second press must not add "New vendor" a second time either.)
+    const before = addKey ? await savedUnderKey(tx, actor, addKey) : null;
+    if (before) return before;
     const quoteId = await quoteForPayment(tx, payment.quoteId);
     const paidTo = await payeeForPayment(tx, actor, payment.pick, { now });
     const [created] = await tx
       .insert(payments)
       .values({
+        ...(addKey ? { id: addKey } : {}),
         paidOn: payment.paidOn,
         vendorId: paidTo.vendorId,
         paidTo: paidTo.paidTo,
@@ -611,8 +659,11 @@ export async function addPayment(
         updatedAt: now,
         updatedBy: actor.id,
       })
+      // (Two presses with one key in the very same moment: the database lets one of them in.)
+      .onConflictDoNothing({ target: payments.id })
       .returning({ id: payments.id })
       .catch(notAllowedByDatabase);
+    if (!created) throw new SavedInThisMoment();
     await logActivity(tx, actor.id, {
       action: "payment.added",
       entityType: "payment",
@@ -630,7 +681,15 @@ export async function addPayment(
       },
     });
     return { id: created.id, vendorId: paidTo.vendorId };
+  }).catch((error: unknown) => {
+    // Everything this press did is undone (a vendor it added with "New vendor" as well).
+    if (error instanceof SavedInThisMoment) return null;
+    throw error;
   });
+  if (added) return added;
+  const saved = await asUser(actor.id, (tx) => savedUnderKey(tx, actor, addKey!));
+  if (!saved) throw new AppError(NO_PERMISSION);
+  return saved;
 }
 
 /** The fields of a payment that are plain values, with the words an activity line uses for each. */

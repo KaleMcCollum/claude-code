@@ -243,7 +243,12 @@ whatever the app code does, for the app's limited role:
 - A record is removed in your own name, at the real time
   (`<table>_recent_removed_time`); restoring clears who removed it. For
   everyone, full access included, removed means both when and who
-  (`<table>_removed_when_and_who`).
+  (`<table>_removed_when_and_who`). A record is removed only from "not
+  removed": once it is, neither who removed it nor when can be changed,
+  by the person who removed it or by anyone else; it can only be restored
+  and then removed afresh (step `0020`, which replaced the shared function
+  `records_who_and_when` with that one refusal added;
+  `tests/db-security-removed-once.test.ts` has a case per kind of record).
 - Where a record has a status, `status_at` and `status_by` are written by
   that same trigger and never by the app: on a new record they are who
   added it and when; on a change of status, the acting person and now;
@@ -337,7 +342,8 @@ two real-time triggers go into the pinned list in
 their own, `tests/db-security-todos-milestones.test.ts`, and so have
 documents and their links, `tests/db-security-documents.test.ts`), and
 the slice gets a case in `tests/carryover.test.ts` that starts from the
-last step of the slice before.
+last step of the slice before. (The newest step is `0020`, from the
+review of Phase 4; the next carry-over case starts from it.)
 
 ## How the rules for records are built (Phase 4)
 
@@ -391,6 +397,19 @@ last step of the slice before.
   nothing is accepted before that check, so a second press that arrives
   late is not answered with "someone changed this". Setting a status from
   a list has no such check: the last press wins.
+- Remove, Restore and the status of every kind hold the record's row
+  until the press is done (`require…` in each kind's file reads it with
+  `.for("update")`; for to-dos, milestones and documents that is the
+  option `lock: true`). Two people pressing the same button in the same
+  moment then go one after the other: the second finds it already
+  removed, restored or at that status and quietly changes nothing, so
+  there is one change, one line in the activity log, and "Removed by"
+  names whoever came first. A status pressed in the moment the record is
+  removed either lands before the removal or is refused with "That quote
+  was removed. Restore it first." A new button of this kind must read its
+  row the same way (`tests/same-moment-records.test.ts` has the cases,
+  per kind). Someone who may read a row but not hold it is told they have
+  no permission, not that the record is missing.
 - The forms never lose what was typed. No sentence an add or edit form can
   be answered with says "reload" (`tests/record-forms.test.ts` walks every
   refusal of the first four kinds, `tests/todo-milestone-forms.test.ts`
@@ -416,6 +435,21 @@ last step of the slice before.
   the first line of that box, so the words of that line live with the
   labels (`NO_SECTION_CHOICE`, `NO_QUOTE_CHOICE`, `UNASSIGNED_CHOICE`,
   `NOT_TIED_CHOICE`).
+- "Add payment" happens once. The New payment page is drawn with a fresh
+  key (`newPaymentKey()`, handed to the form as `addKey`), the form sends
+  it with every press, and `addPayment` saves the payment under it as its
+  id. A press that arrives a second time with the same key (the answer to
+  the first was lost on a phone, and the person pressed again) is
+  answered with the payment that was saved, whatever has happened to it
+  since: no second payment, no second vendor from "New vendor", nothing
+  counted twice in a sum, one line in the activity log. A key that is
+  another person's payment is refused. Sent with no key, nothing guards a
+  second press. Payments are the only kind built this way (a doubled
+  payment is in every total). The other add forms and the quick-add line
+  say what may have happened when a press gets no answer
+  (`ADD_NOT_SENT` in `RecordForm.tsx`: "It may have been saved all the
+  same ... look at the list before trying again"): a form that adds a new
+  kind of record passes `send(..., !editing)`.
 - A payment's "Paid to" box sends one value: a vendor's id, `NEW_VENDOR`,
   or `PAID_TO_TYPED` together with the name typed in "Who was paid".
   Exactly one of the vendor and the typed name is stored.
@@ -553,7 +587,9 @@ last step of the slice before.
     made from such a key: nothing a person typed is part of one. A
     stored file is never written again: the bytes arrive in `<key>.part`
     and get their name with a hard link, which fails when the name is
-    taken.
+    taken. A request opens `<key>.part` itself before it reads a byte
+    (so a second send of a key whose file is still arriving is refused at
+    once), and only ever throws away the half-written file it opened.
   - A file comes in in two steps. `startUpload(actor)` makes the key,
     tells the store the most this one file may hold (`MAX_FILE_BYTES`,
     25 MB) and hands back `{ key, url, method, headers, maxBytes }`. The
@@ -601,7 +637,10 @@ last step of the slice before.
     PNG, WebP: `isViewableKind`) may be shown in the page; every other
     kind is always a download, and Word and Excel are sent as plain
     bytes. The name of a download is the document's name made safe
-    (`downloadName`) with the ending of its kind. One `Range` is
+    (`downloadName`) with the ending of its kind; a name is cut at 150
+    and never in the middle of a character, and `contentDisposition`
+    takes any text at all (half a character travels as U+FFFD), so no
+    name can stop a file from being sent. One `Range` is
     answered with 206 and `Content-Range`, a part that is not there with
     416, a request with `If-Range` with the whole file. Next.js leaves
     `Content-Length` out of every route handler's answer, so a page
@@ -612,8 +651,21 @@ last step of the slice before.
     `takeOffDocument(actor, linkId)` (one link, to a section or to a
     record; every section, record and file a reader hands out carries
     its `linkId`), `removeDocument`, `restoreDocument`. A file reaches a
-    note, a quote, a payment or a proposal only by being uploaded there;
-    a section is linked from the document's own page. Removing a
+    note, a quote, a payment or a proposal by being uploaded there, or,
+    when it is in the library already, with
+    `linkDocumentToRecord(actor, documentId, { kind, id })`: a second
+    link, never a second copy, checked like an upload on that record
+    (the record is there and not removed; a proposal in any state), and
+    also the way a file that was taken off is put back (a new link row).
+    One that is on the record already stays as it is. The box of
+    documents to choose from is `listDocumentChoices(q, kind, recordId)`
+    (not removed, not on that record already, A to Z; each label carries
+    the type and the day it was added, because phone photos are often
+    all called alike), and the action a screen calls is
+    `linkDocumentToRecordAction(documentId, attachTo)` in the documents
+    action file. (The rule, the reader and the action exist and are
+    tested in `tests/document-choose.test.ts`; no screen offers the
+    control yet.) A section is linked from the document's own page. Removing a
     document never touches its links: it disappears from the library,
     from search and from every record it was on, and restoring brings
     all of it back. A file can be added to a proposal in any state, and

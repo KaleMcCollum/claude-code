@@ -122,6 +122,7 @@ export function QuoteForm({
         const id = editing ? quoteId : result.data?.id;
         router.push(id ? `/quotes/${id}` : "/quotes");
       },
+      !editing,
     );
   };
 

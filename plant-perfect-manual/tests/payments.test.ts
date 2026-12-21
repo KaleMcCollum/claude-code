@@ -20,6 +20,7 @@ import {
   listPaymentsOfVendor,
   listRemovedPayments,
   loadPayment,
+  newPaymentKey,
   paymentTitle,
   paymentTotals,
   readDateRange,
@@ -70,7 +71,7 @@ let roasters: string;
 let wiring: string;
 
 /** What the payment form sends, with `fields` filled in. */
-const form = (fields: Partial<PaymentInput> & { now?: Date } = {}): PaymentInput & { now?: Date } => ({
+const form = (fields: Partial<PaymentInput> & { addKey?: unknown; now?: Date } = {}): PaymentInput & { addKey?: unknown; now?: Date } => ({
   paidOn: "2026-11-10",
   vendorId: electric,
   newVendor: "",
@@ -744,5 +745,90 @@ describe("removing a payment", () => {
       await expect(restorePayment(kale, bad)).rejects.toThrow("That payment could not be found. Reload the page and try again.");
       expect(await asSystem((db) => loadPayment(db, bad))).toBeNull();
     }
+  });
+});
+
+describe("Add payment pressed twice", () => {
+  /** How many payments there are, the sum of all of them, and how many lines the log has about adding one. */
+  const state = async () => [
+    (await asSystem((db) => db.select().from(payments))).length,
+    (await asSystem((db) => paymentTotals(db))).cents.all,
+    (await asSystem((db) => db.select().from(activityLog).where(eq(activityLog.action, "payment.added")))).length,
+  ];
+
+  it("the page's key is a fresh id each time it is drawn", () => {
+    const keys = [newPaymentKey(), newPaymentKey()];
+    expect(keys[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("with the same key is one payment: the second press is answered with the first one's id, and nothing is counted or logged twice", async () => {
+    const addKey = newPaymentKey();
+    const before = await state();
+    const first = await addPayment(kale, form({ amount: "310", purpose: "Sent twice", addKey }));
+    expect(first.id).toBe(addKey);
+    const after = await state();
+    expect(after).toEqual([Number(before[0]) + 1, String(BigInt(before[1] as string) + BigInt(31000)), Number(before[2]) + 1]);
+    // The answer was lost on the way; the person presses again, with the form as it was.
+    expect(await addPayment(kale, form({ amount: "310", purpose: "Sent twice", addKey }))).toEqual(first);
+    // (However the key is written.)
+    expect(await addPayment(kale, form({ amount: "310", purpose: "Sent twice", addKey: addKey.toUpperCase() }))).toEqual(first);
+    expect(await state()).toEqual(after);
+    expect((await logOf(first.id)).map((entry) => entry.action)).toEqual(["payment.added"]);
+    // Whatever has happened to it since: changed, or removed.
+    await editPayment(kale, first.id, form({ amount: "320", purpose: "Sent twice" }), await seenOf(first.id));
+    expect(await addPayment(kale, form({ amount: "310", purpose: "Sent twice", addKey }))).toEqual(first);
+    expect((await view(first.id)).amount).toBe("$320.00");
+    await removePayment(kale, first.id);
+    expect(await addPayment(kale, form({ amount: "310", purpose: "Sent twice", addKey }))).toEqual(first);
+    // Also when the form as it was could no longer be saved afresh (it names a quote that has been removed since).
+    const paid = await addPayment(kale, form({ amount: "15", quoteId: wiring, addKey: newPaymentKey() }));
+    await removeQuote(kale, wiring);
+    try {
+      await expect(addPayment(kale, form({ amount: "15", quoteId: wiring }))).rejects.toThrow("has been removed, so it can't be chosen");
+      expect(await addPayment(kale, form({ amount: "15", quoteId: wiring, addKey: paid.id }))).toEqual(paid);
+    } finally {
+      await restoreQuote(kale, wiring);
+    }
+    await removePayment(kale, paid.id);
+    expect((await view(first.id)).removedAt).not.toBeNull();
+    expect((await asSystem((db) => db.select().from(payments))).length).toBe(Number(after[0]) + 1);
+  });
+
+  it("with New vendor chosen, the second press adds no second vendor either", async () => {
+    const addKey = newPaymentKey();
+    const first = await addPayment(kale, form({ vendorId: NEW_VENDOR, newVendor: "Twice Pressed Supply", amount: "12", addKey }));
+    const second = await addPayment(kale, form({ vendorId: NEW_VENDOR, newVendor: "Twice Pressed Supply", amount: "12", addKey }));
+    expect(second).toEqual(first);
+    expect(first.vendorId).not.toBeNull();
+    expect(await asSystem((db) => db.select().from(vendors).where(eq(vendors.company, "Twice Pressed Supply")))).toHaveLength(1);
+  });
+
+  it("a new page has a new key, so the same payment typed in again on purpose is a second payment; so is one sent with no key", async () => {
+    const before = await state();
+    const first = await addPayment(kale, form({ amount: "45", purpose: "Monthly", addKey: newPaymentKey() }));
+    const second = await addPayment(kale, form({ amount: "45", purpose: "Monthly", addKey: newPaymentKey() }));
+    const third = await addPayment(kale, form({ amount: "45", purpose: "Monthly" }));
+    const fourth = await addPayment(kale, form({ amount: "45", purpose: "Monthly", addKey: "" }));
+    expect(new Set([first.id, second.id, third.id, fourth.id]).size).toBe(4);
+    expect((await state())[0]).toBe(Number(before[0]) + 4);
+  });
+
+  it("a key that cannot be read, or that is another person's payment, saves nothing", async () => {
+    const before = await state();
+    for (const addKey of ["not-a-key", 7, { id: newPaymentKey() }, `${newPaymentKey()} `]) {
+      await expect(addPayment(kale, form({ addKey })), String(addKey)).rejects.toThrow(FORM_UNREADABLE);
+    }
+    // Casey sends the key of a payment Kale added: she is not handed his payment, and none is added.
+    const addKey = newPaymentKey();
+    const mine = await addPayment(kale, form({ amount: "5", addKey }));
+    await expect(addPayment(casey, form({ amount: "5", addKey }))).rejects.toThrow(DENIED);
+    await expect(addPayment(casey, form({ amount: "5", vendorId: NEW_VENDOR, newVendor: "Borrowed Key Supply", addKey }))).rejects.toThrow(DENIED);
+    expect((await row(mine.id)).createdBy).toBe(kale.id);
+    expect(await vendorNames()).not.toContain("Borrowed Key Supply");
+    expect((await state())[0]).toBe(Number(before[0]) + 1);
+    // An Advisor is told so before the key is looked at.
+    await expect(addPayment(karen, form({ addKey }))).rejects.toThrow(DENIED);
+    await expect(addPayment(karen, form({ addKey: "not-a-key" }))).rejects.toThrow(DENIED);
   });
 });

@@ -5,6 +5,7 @@ import { activityLog, documentLinks, documents, milestones, orderDeadlines, paym
 import {
   DECIDED_KEEPS_FILES,
   editDocument,
+  linkDocumentToRecord,
   linkDocumentToSection,
   loadDocument,
   recordDocument,
@@ -30,6 +31,7 @@ import {
   editPayment,
   listPaymentsOfQuote,
   loadPayment,
+  newPaymentKey,
   paymentTotals,
   removePayment,
   restorePayment,
@@ -325,6 +327,20 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
     await removePayment(kale, id);
   });
 
+  it("Add payment sent twice at the very same moment with one key: one payment, one line in the log, one new vendor, and both presses are answered with it", async () => {
+    for (let round = 0; round < 12; round += 1) {
+      const addKey = newPaymentKey();
+      const company = `Double Tap Supply ${round}`;
+      const sent = () => addPayment(kale, { ...paymentForm("new", { amount: "40" }), newVendor: company, addKey });
+      const [first, second] = await together(sent, sent, round % 3);
+      expect([first.ok, second.ok]).toEqual([true, true]);
+      if (first.ok && second.ok) expect(second.value).toEqual(first.value);
+      expect(await asSystem((db) => db.select().from(payments).where(eq(payments.id, addKey)))).toHaveLength(1);
+      expect((await linesOf(addKey)).map((line) => line.action)).toEqual(["payment.added"]);
+      expect(await asSystem((db) => db.select().from(vendors).where(eq(vendors.company, company)))).toHaveLength(1);
+    }
+  });
+
   it("payments added, changed and removed at the same moment: the sums are always exactly the payments that are there", async () => {
     const supplier = await addVendor(kale, form({ company: "Northside Wiring" }));
     const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Greenhouse wiring" }));
@@ -581,6 +597,25 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       expect(offByKale.ok && offByCasey.ok).toBe(true);
       expect(await live()).toEqual([]);
       expect((await linesOf(id)).slice(before + 1).map((line) => line.action)).toEqual(["document.taken_off"]);
+    }
+  });
+
+  it("two people put the same document from the library on the same quote at the same moment: one link, written down once", async () => {
+    const supplier = await addVendor(kale, form({ company: "Canopy Makers" }));
+    const quote = await addQuote(kale, quoteForm(supplier.id, { project: "Awning" }));
+    const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.pdf("chosen at once")), name: "Chosen at once.pdf" });
+    for (let round = 0; round < 12; round += 1) {
+      const before = (await linesOf(id)).length;
+      const [byKale, byCasey] = await together(
+        () => linkDocumentToRecord(kale, id, { kind: "quote", id: quote.id }),
+        () => linkDocumentToRecord(casey, id, { kind: "quote", id: quote.id }),
+        round % 3,
+      );
+      expect([byKale.ok, byCasey.ok]).toEqual([true, true]);
+      const live = (await asSystem((db) => db.select().from(documentLinks).where(eq(documentLinks.documentId, id)))).filter((link) => link.removedAt === null);
+      expect(live).toHaveLength(1);
+      expect((await linesOf(id)).slice(before).map((line) => line.action)).toEqual(["document.linked"]);
+      await takeOffDocument(kale, live[0].id);
     }
   });
 

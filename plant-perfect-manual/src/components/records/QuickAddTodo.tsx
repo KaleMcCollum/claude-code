@@ -4,9 +4,8 @@ import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { addTodoAction } from "@/app/(app)/todo/actions";
 import type { ActionResult } from "@/lib/actions";
 import { TODO_QUICK_DUE_LABEL } from "@/lib/record-fields";
+import { ADD_NOT_SENT } from "./RecordForm";
 
-/** Shown when a request never reached the app (for example a phone with no signal). */
-const NOT_SENT = "That did not go through. Check your connection and try again. Nothing you typed is lost.";
 
 type Props = {
   /** Put the cursor in the title box when the page opens (`?new=1` in the address). */
@@ -43,7 +42,8 @@ export function QuickAddTodo({ focus, due }: Props) {
         // The quick-add line sends a title and a due date, and nothing else.
         result = await addTodoAction({ title, dueDate });
       } catch {
-        result = { ok: false, error: NOT_SENT };
+        // (The answer may have been lost after the to-do was saved: see `ADD_NOT_SENT`.)
+        result = { ok: false, error: ADD_NOT_SENT };
       }
       if (!result.ok) {
         setError(result.error);

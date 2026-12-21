@@ -8,6 +8,15 @@ import type { RichDoc } from "@/lib/richtext";
 
 /** Shown when a request never reached the app (for example a phone with no signal). */
 const NOT_SENT = "That did not go through. Check your connection and try again. Nothing you typed is lost.";
+/**
+ * The same for a form that adds a new record. The request may have reached
+ * the app and only its answer been lost: the record is then saved, and a
+ * second press would add it a second time. (The payment form does not need
+ * this: a payment is sent with a key, and a second press is answered with
+ * the payment that was saved.)
+ */
+export const ADD_NOT_SENT =
+  "That did not go through, or its answer was lost on the way. It may have been saved all the same: check your connection and look at the list before trying again, so it is not added twice. What you typed is still on this page.";
 
 /**
  * What every add and edit form of a record does when its button is
@@ -35,14 +44,15 @@ export function useRecordForm<T>() {
   /** The form was saved: the copy of the notes kept on this device is no longer needed. */
   const notesSaved = () => notes.current?.saved();
 
-  const send = (action: () => Promise<ActionResult<T>>, saved: (result: { message?: string; data?: T }) => void) => {
+  /** `adding`: this press adds a new record with nothing to tell a second press from the first (see `ADD_NOT_SENT`). */
+  const send = (action: () => Promise<ActionResult<T>>, saved: (result: { message?: string; data?: T }) => void, adding = false) => {
     setError(null);
     startWork(async () => {
       let result: ActionResult<T>;
       try {
         result = await action();
       } catch {
-        result = { ok: false, error: NOT_SENT };
+        result = { ok: false, error: adding ? ADD_NOT_SENT : NOT_SENT };
       }
       if (!result.ok) {
         setError(result.error);

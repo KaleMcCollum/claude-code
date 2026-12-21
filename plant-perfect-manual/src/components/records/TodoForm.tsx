@@ -124,6 +124,7 @@ export function TodoForm({
         const id = editing ? todoId : result.data?.id;
         router.push(id ? todoPath(id) : "/todo");
       },
+      !editing,
     );
   };
 

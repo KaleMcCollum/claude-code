@@ -68,6 +68,7 @@ export function VendorForm({ mode, vendorId, seen, initial = {} }: Props) {
         const id = editing ? vendorId : result.data?.id;
         router.push(id ? `/vendors/${id}` : "/vendors");
       },
+      !editing,
     );
   };
 

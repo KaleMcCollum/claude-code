@@ -6,6 +6,7 @@ import {
   type DocumentInput,
   type UploadStart,
   editDocument,
+  linkDocumentToRecord,
   linkDocumentToSection,
   loadDocument,
   recordDocument,
@@ -120,6 +121,17 @@ export async function editDocumentAction(
 /** "Link" beside the section box on a document's page: one more manual section for this document. */
 export async function linkDocumentToSectionAction(documentId: unknown, sectionId: unknown): Promise<ActionResult> {
   return runAction((actor) => linkDocumentToSection(actor, requireDocumentId(documentId, goneSentence("document")), sectionId));
+}
+
+/**
+ * "Choose from Documents" on a record: put a document that is already in
+ * the library on a note, a quote, a payment or a proposal. `documentId` is
+ * what the box of documents shows (`listDocumentChoices`; empty when none
+ * is chosen), `attachTo` is `{ kind, id }` of the record, as an upload on
+ * that record sends it.
+ */
+export async function linkDocumentToRecordAction(documentId: unknown, attachTo: unknown): Promise<ActionResult> {
+  return runAction((actor) => linkDocumentToRecord(actor, documentId, attachTo));
 }
 
 /**

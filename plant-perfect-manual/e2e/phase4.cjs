@@ -3670,6 +3670,58 @@ async function main() {
   await openList(karen, "/timeline", "Timeline");
   check("and an empty timeline and an empty To-do page with no control at all", (await mainOf(karen).getByText("No milestones yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await landsOn(`${BASE_URL}/todo`)) === "/todo To-do (0 forms)" && (await mainOf(karen).getByText("No to-dos yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
 
+  // ------------------------------------------------------------------
+  section("An Add whose answer is lost on the way");
+  // A phone with a poor connection: the press reaches the app and is saved, and the answer never arrives.
+  // (On a tab of its own: the browser itself reports a request that got no answer, which is no error of the app.)
+  const lostTab = await kale.context().newPage();
+  /** Let the next thing this page sends reach the app, and lose the answer. Hands back how many answers were lost. */
+  const loseNextAnswer = async (page) => {
+    let lost = 0;
+    await page.route("**/*", async (route) => {
+      if (route.request().method() !== "POST" || lost > 0) return route.fallback();
+      lost += 1;
+      await route.fetch().catch(() => null);
+      return route.abort();
+    });
+    return () => lost;
+  };
+  await lostTab.goto(`${BASE_URL}/payments/new`);
+  const lostPayment = lostTab.getByRole("form", { name: "New payment" });
+  const addLostPayment = lostPayment.getByRole("button", { name: "Add payment" });
+  await eventually(() => addLostPayment.isEnabled());
+  await lostPayment.getByLabel("Paid to", { exact: true }).selectOption({ label: "New vendor" });
+  await lostPayment.getByLabel("Company or name").fill("Lost Answer Supply");
+  await lostPayment.getByLabel("Amount", { exact: true }).fill("60");
+  await lostPayment.getByLabel("Payment method").selectOption({ label: "Cash" });
+  await lostPayment.getByRole("radio", { name: "Coffee Shop", exact: true }).check();
+  let lostAnswers = await loseNextAnswer(lostTab);
+  await addLostPayment.click();
+  check("a payment whose answer is lost: the form says it did not go through, and keeps what was typed", (await eventually(async () => (await alertText(lostPayment)) === "That did not go through. Check your connection and try again. Nothing you typed is lost.")) && lostAnswers() === 1 && (await lostPayment.getByLabel("Amount", { exact: true }).inputValue()) === "60", `${await alertText(lostPayment)} / ${lostAnswers()} lost`);
+  await lostTab.unroute("**/*");
+  await openList(kale, "/payments", "Payments");
+  check("it was saved all the same: the payment is in the list", (await namesOf(paymentList(kale))) === "$60.00 to Lost Answer Supply", await namesOf(paymentList(kale)));
+  await eventually(() => addLostPayment.isEnabled());
+  await addLostPayment.click();
+  await lostTab.waitForURL(new RegExp(`/payments/${ID}$`));
+  await lostTab.getByRole("heading", { level: 1, name: "$60.00 to Lost Answer Supply" }).waitFor();
+  await openList(kale, "/payments", "Payments");
+  check("pressing Add payment again adds no second payment: the list has it once and the sums count it once", (await namesOf(paymentList(kale))) === "$60.00 to Lost Answer Supply" && (await totalsOf(kale)).endsWith("| All $60.00"), `${await namesOf(paymentList(kale))} / ${await totalsOf(kale)}`);
+  await openList(kale, "/vendors", "Vendors");
+  check("and no second new vendor", (await namesOf(vendorList(kale))) === "Lost Answer Supply", await namesOf(vendorList(kale)));
+  // Any other new record has nothing to tell a second press from the first, so its form says what may have happened.
+  await lostTab.goto(`${BASE_URL}/vendors/new`);
+  const lostVendor = lostTab.getByRole("form", { name: "New vendor" });
+  await lostVendor.getByRole("textbox", { name: "Notes" }).waitFor();
+  await lostVendor.getByLabel("Company", { exact: true }).fill("Twice Asked Greenhouse");
+  lostAnswers = await loseNextAnswer(lostTab);
+  await lostVendor.getByRole("button", { name: "Add vendor" }).click();
+  check("a new vendor whose answer is lost: the form says it may have been saved, and to look at the list before trying again", (await eventually(async () => (await alertText(lostVendor)) === "That did not go through, or its answer was lost on the way. It may have been saved all the same: check your connection and look at the list before trying again, so it is not added twice. What you typed is still on this page.")) && lostAnswers() === 1 && (await lostVendor.getByLabel("Company", { exact: true }).inputValue()) === "Twice Asked Greenhouse", `${await alertText(lostVendor)} / ${lostAnswers()} lost`);
+  await lostTab.unroute("**/*");
+  await openList(kale, "/vendors", "Vendors");
+  check("and it was saved: the list has it, once", (await namesOf(vendorList(kale))) === "Lost Answer Supply|Twice Asked Greenhouse", await namesOf(vendorList(kale)));
+  await lostTab.close();
+
   check("no page of this test opened a pop-up", (await kale.getByRole("dialog").count()) + (await casey.getByRole("dialog").count()) + (await karen.getByRole("dialog").count()) === 0);
   check("no errors were reported by the browser", errors.length === 0, errors.slice(0, 3).join(" | "));
   await browser.close();

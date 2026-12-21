@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { PaymentForm } from "@/components/records/PaymentForm";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
+import { newPaymentKey } from "@/lib/payments";
 import { can } from "@/lib/permissions";
 import { listQuoteChoices, loadQuote } from "@/lib/quotes";
 import { RECORDS_KIND_LABELS } from "@/lib/records";
@@ -29,6 +30,10 @@ type Params = { [key: string]: string | string[] | undefined };
  * The form is handed the vendors and the quotes there are right now. When
  * a press is refused this page is drawn again, so those boxes always show
  * what there is, while the form keeps everything typed.
+ *
+ * The form is also handed a fresh key each time this page is drawn. It
+ * sends the key back with "Add payment", and a press that arrives twice
+ * (the first answer was lost on the way) is then one payment, not two.
  */
 export default async function NewPaymentPage({ searchParams }: { searchParams: Promise<Params> }) {
   const user = await requireUser();
@@ -58,6 +63,7 @@ export default async function NewPaymentPage({ searchParams }: { searchParams: P
       </div>
       <PaymentForm
         mode="new"
+        addKey={newPaymentKey()}
         vendors={vendors}
         quotes={quotes}
         cancelHref={quote ? `/quotes/${quote.id}` : "/payments"}

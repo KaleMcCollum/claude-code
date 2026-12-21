@@ -808,3 +808,22 @@ describe("drawing a form's page again after a refusal", () => {
     expect(redraws.count).toBe(0);
   });
 });
+
+describe("the payment form's key", () => {
+  it("travels with Add payment: the same press sent twice is answered with the same payment, and the sums count it once", async () => {
+    signedIn.actor = kale;
+    const vendorId = (await asSystem((db) => listVendorChoices(db)))[0].id;
+    const addKey = "5a1e0b9c-3d2f-4c7a-9b1e-0f6d2c8a4e31";
+    const before = (await asSystem((db) => paymentTotals(db))).cents.all;
+    const first = await press(() => addPaymentAction(paymentForm(vendorId, { amount: "33", addKey })));
+    expect(first.result).toEqual({ ok: true, data: { id: addKey } });
+    const second = await press(() => addPaymentAction(paymentForm(vendorId, { amount: "33", addKey })));
+    expect(second.result).toEqual({ ok: true, data: { id: addKey } });
+    expect(second.redrawn).toBe(false);
+    expect((await asSystem((db) => paymentTotals(db))).cents.all).toBe(String(BigInt(before) + BigInt(3300)));
+    // A key that is not one is refused like any form that cannot be read, in a sentence without "reload".
+    const unreadable = await press(() => addPaymentAction(paymentForm(vendorId, { amount: "33", addKey: "not-a-key" })));
+    expect(unreadable.result).toEqual({ ok: false, error: FORM_UNREADABLE });
+    expect(FORM_UNREADABLE).not.toMatch(/reload/i);
+  });
+});

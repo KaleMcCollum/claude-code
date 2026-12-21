@@ -29,6 +29,14 @@ type Props = {
    * goes through.
    */
   seen?: string;
+  /**
+   * A new payment: the key the page was drawn with. It is sent with every
+   * press of "Add payment" and, like `seen`, read from this prop at the
+   * moment of sending: when the answer to a press is lost and the person
+   * presses again, the same key goes out again and the app answers with
+   * the payment it already saved.
+   */
+  addKey?: string;
   /** Every vendor that can be picked, as they are now (handed over again each time the page is drawn). */
   vendors: Choice[];
   /** Editing: the vendor that was paid. It stays offered when it has been removed since. */
@@ -68,6 +76,7 @@ export function PaymentForm({
   mode,
   paymentId,
   seen,
+  addKey,
   vendors,
   currentVendor = null,
   quotes,
@@ -110,7 +119,7 @@ export function PaymentForm({
       quoteId: shownQuote,
     };
     send(
-      () => (editing ? editPaymentAction(paymentId, form, seen) : addPaymentAction(form)),
+      () => (editing ? editPaymentAction(paymentId, form, seen) : addPaymentAction({ ...form, addKey })),
       (result) => {
         const id = editing ? paymentId : result.data?.id;
         router.push(id ? `/payments/${id}` : "/payments");
