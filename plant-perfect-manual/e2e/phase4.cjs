@@ -2654,7 +2654,7 @@ async function main() {
   await findForm(kale).getByLabel("Section").selectOption(await findForm(kale).getByLabel("Section").locator("option").filter({ hasText: "5 Facility and Buildout" }).getAttribute("value"));
   await findForm(kale).getByRole("button", { name: "Apply" }).click();
   await kale.waitForURL(/section=/);
-  check("the Section filter takes a section and everything under it", await eventually(async () => (await namesOf(docList(kale))) === LEASE), await namesOf(docList(kale)));
+  check("the Section filter takes a section and everything under it, and filtering keeps the order the list was in", (await eventually(async () => (await namesOf(docList(kale))) === LEASE)) && new URL(kale.url()).searchParams.get("sort") === "section" && (await sortNav(kale).locator("[aria-current]").innerText()) === "Section", `${kale.url()} / ${await namesOf(docList(kale))}`);
 
   // Remove and Restore.
   await openDocuments(kale);
