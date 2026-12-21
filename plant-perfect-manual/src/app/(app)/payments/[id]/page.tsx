@@ -4,10 +4,13 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { ActionButton } from "@/components/decisions/ActionButton";
 import { Fact, Facts, HistoryLine } from "@/components/records/RecordFacts";
+import { RecordFiles } from "@/components/records/RecordFiles";
 import { RemoveButton } from "@/components/records/RemoveButton";
+import { toAttachedFiles } from "@/components/records/attached";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { listAttachments } from "@/lib/documents";
 import { NO_QUOTE_CHOICE, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, loadPayment, paymentTitle } from "@/lib/payments";
 import { can } from "@/lib/permissions";
 import { RECORDS_KIND_LABELS, canEditRecord, historyLine, removedLine } from "@/lib/records";
@@ -18,8 +21,12 @@ type PageProps = { params: Promise<{ id: string }> };
 
 const loadPage = cache(async (id: string) => {
   const user = await requireUser();
-  const payment = await asUser(user.id, (tx) => loadPayment(tx, id));
-  return payment ? { user, payment } : null;
+  return asUser(user.id, async (tx) => {
+    const payment = await loadPayment(tx, id);
+    if (!payment) return null;
+    // The files that were added to it (the receipt).
+    return { user, payment, files: toAttachedFiles(await listAttachments(tx, "payment", payment.id)) };
+  });
 });
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -31,15 +38,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
  * One payment: the day it was paid, who was paid (a link to the vendor, or
  * the name that was typed for someone who is not a vendor), the amount,
  * how it was paid, what for, the business, and the quote it pays (a link
- * to the quote); then who added and last changed it. Owners get Edit and
- * Remove. A removed payment still opens, says that it was removed and is
- * no longer counted, and offers Restore to Owners.
+ * to the quote); then who added and last changed it, and its files (the
+ * receipt). Owners get Edit, Remove and "Add file". A removed payment
+ * still opens, says that it was removed and is no longer counted, and
+ * offers Restore to Owners.
  */
 export default async function PaymentPage({ params }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, payment } = data;
+  const { user, payment, files } = data;
   const canManage = can(user, "manage_records");
+  const canChange = canEditRecord(user, payment);
   const removed = removedLine(payment);
 
   return (
@@ -80,7 +89,7 @@ export default async function PaymentPage({ params }: PageProps) {
       </Facts>
       <HistoryLine lines={[historyLine(payment.history)]} />
 
-      {canEditRecord(user, payment) && (
+      {canChange && (
         <div className="actions record-actions">
           <Link className="btn" href={`/payments/${payment.id}/edit`}>
             Edit
@@ -92,6 +101,8 @@ export default async function PaymentPage({ params }: PageProps) {
           />
         </div>
       )}
+
+      <RecordFiles kind="payment" recordId={payment.id} files={files} canAdd={canChange} canTakeOff={canChange} />
     </article>
   );
 }

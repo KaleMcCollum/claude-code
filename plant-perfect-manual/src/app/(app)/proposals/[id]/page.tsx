@@ -10,9 +10,12 @@ import { endorseConfirm } from "@/components/decisions/endorse";
 import { sectionOf } from "@/components/decisions/words";
 import { NoteBlock } from "@/components/notes/NoteBlock";
 import { toNoteBlockData } from "@/components/notes/data";
+import { RecordFiles } from "@/components/records/RecordFiles";
+import { toAttachedFiles } from "@/components/records/attached";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { DECIDED_KEEPS_FILES, attachmentsFor, listAttachments } from "@/lib/documents";
 import { loadNotesByIds } from "@/lib/notes";
 import { endorsementLine, joinNames } from "@/lib/official";
 import { can } from "@/lib/permissions";
@@ -78,6 +81,13 @@ const loadPage = cache(async (id: string) => {
         notes.map((note) => note.id),
       ),
       comments: await loadProposalComments(tx, id),
+      // The supporting papers that were added to it, and the files on the notes it was made from.
+      files: toAttachedFiles(await listAttachments(tx, "proposal", id)),
+      noteFiles: await attachmentsFor(
+        tx,
+        "note",
+        notes.map((note) => note.id),
+      ),
     };
   });
 });
@@ -98,7 +108,9 @@ const COMPARED_WITH = {
 export default async function ProposalPage({ params, searchParams }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, comments } = data;
+  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, comments, files, noteFiles } = data;
+  // Files are for whoever may manage records to add, in any state of the proposal.
+  const canManageFiles = can(user, "manage_records");
 
   const open = view.status === "open";
   const approved = view.status === "approved";
@@ -322,6 +334,16 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
         ))}
       </section>
 
+      {/* Supporting papers. They are not part of what is approved: adding one changes nothing about the proposal itself. */}
+      <RecordFiles
+        kind="proposal"
+        recordId={view.id}
+        files={files}
+        canAdd={canManageFiles}
+        canTakeOff={canManageFiles}
+        note={canManageFiles && !open ? DECIDED_KEEPS_FILES : undefined}
+      />
+
       {notes.length > 0 && (
         <section className="block" aria-labelledby="notes-heading">
           <h2 id="notes-heading">From these notes</h2>
@@ -336,6 +358,7 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
                   tree,
                   (noteProposals.get(note.id) ?? []).filter((proposal) => proposal.id !== view.id),
                   noteTodos.get(note.id),
+                  noteFiles.get(note.id),
                 )}
                 mode="discussion"
                 canWrite={false}

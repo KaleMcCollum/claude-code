@@ -210,7 +210,7 @@ const filled = (facts: (string | null | false)[]): string[] => facts.filter((fac
 
 /**
  * A group of operations records that were found (to-dos, quotes, vendors,
- * payments, order deadlines, milestones): each by its name, leading to the
+ * payments, order deadlines, milestones, documents): each by its name, leading to the
  * record, with a line of its facts and, where the words were found in its
  * long text, a piece of that text.
  */
@@ -288,7 +288,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     results.vendors.length +
     results.payments.length +
     results.orders.length +
-    results.milestones.length;
+    results.milestones.length +
+    results.documents.length;
   const cutShort =
     results.moreNotes ||
     results.moreComments ||
@@ -297,7 +298,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     results.moreVendors ||
     results.morePayments ||
     results.moreOrders ||
-    results.moreMilestones;
+    results.moreMilestones ||
+    results.moreDocuments;
 
   // The operations records that were found, each kind as lines ready to draw.
   const todoLines: RecordLine[] = results.todos.map((hit) => ({
@@ -365,6 +367,15 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     href: hit.href,
     name: hit.name,
     facts: filled([hit.date ? formatDateKey(hit.date) : TIMELINE_WORDS.noDate, hit.statusWords]),
+    added: addedLine(hit),
+    excerpt: hit.excerpt,
+  }));
+  // A document is found by its name only: what is inside a file is not read.
+  const documentLines: RecordLine[] = results.documents.map((hit) => ({
+    id: hit.id,
+    href: hit.href,
+    name: hit.name,
+    facts: filled([hit.kindWords, hit.sizeWords, hit.businessTag && BUSINESS_LABELS[hit.businessTag]]),
     added: addedLine(hit),
     excerpt: hit.excerpt,
   }));
@@ -465,11 +476,12 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       <RecordHits title={RECORDS_KIND_LABELS.payments} what="payments" lines={paymentLines} more={results.morePayments} query={query} />
       <RecordHits title={RECORDS_KIND_LABELS.orders} what="order deadlines" lines={orderLines} more={results.moreOrders} query={query} />
       <RecordHits title="Milestones" what="milestones" lines={milestoneLines} more={results.moreMilestones} query={query} />
+      <RecordHits title="Documents" what="documents" lines={documentLines} more={results.moreDocuments} query={query} />
 
       <p className="muted small" style={{ marginTop: 28 }}>
         Search covers section names, official text, proposals, notes and comments, and the records: to-dos,
-        quotes, vendors, payments, order deadlines and the milestones of the timeline. Amounts are not searched.
-        Documents are added when that part is built.
+        quotes, vendors, payments, order deadlines, the milestones of the timeline and the names of documents.
+        Amounts are not searched, and neither is what is inside a file.
       </p>
     </>
   );

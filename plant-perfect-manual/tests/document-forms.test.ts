@@ -171,8 +171,9 @@ describe("the two steps of an upload", () => {
 describe("the buttons of the library and of a document's page", () => {
   it("rename in the row, link to a section, take off, remove and restore", async () => {
     const id = await uploaded("IMG_0202.jpg", sampleFile.jpeg("buttons"));
-    expect(await renameDocumentAction(id, "Back door")).toEqual({ ok: true, message: "Saved." });
-    expect(await renameDocumentAction(id, " Back   door ")).toEqual({ ok: true, message: "No changes to save." });
+    // (The answer carries the name as it is kept, for the row it was typed in.)
+    expect(await renameDocumentAction(id, "Back door")).toEqual({ ok: true, message: "Saved.", data: { name: "Back door" } });
+    expect(await renameDocumentAction(id, " Back   door ")).toEqual({ ok: true, message: "No changes to save.", data: { name: "Back door" } });
     expect(await linkDocumentToSectionAction(id, signage)).toEqual({ ok: true });
     expect(await linkDocumentToSectionAction(id, signage)).toEqual({ ok: true });
     const [link] = (await view(id)).sections;

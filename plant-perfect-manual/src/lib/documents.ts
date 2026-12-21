@@ -66,6 +66,7 @@ export {
   DOCUMENT_LABELS,
   DOCUMENT_SORTS,
   DOCUMENT_SORT_LABELS,
+  DOCUMENT_SORT_WORDS,
   DOC_KINDS,
   DOC_KIND_WORDS,
   type DocKind,
@@ -73,14 +74,18 @@ export {
   FILE_INPUT_ACCEPT,
   MAX_FILE_BYTES,
   MAX_FILE_WORDS,
+  PDF_NOT_SHOWN,
+  UPLOAD_HINT,
   documentDownloadPath,
   documentFilePath,
   documentPath,
+  fileNotSent,
   fileTooLarge,
   formatFileSize,
   isAttachKind,
   isDocumentSort,
   isViewableKind,
+  noPreviewWords,
 } from "./record-fields";
 
 /**
@@ -151,6 +156,16 @@ export type DocumentUse = {
    */
   canTakeOff: boolean;
 };
+
+/**
+ * A record a document is attached to, in one line of a list: "Quote: Front
+ * sign (Prairie Sign Works)", "Payment: $1,200.00 to Northside Electric",
+ * "Proposal: Winter hours". A note's name already says what it is ("Note
+ * by Kale, Nov 20, 2026"), so it stands alone.
+ */
+export function documentUseWords(use: Pick<DocumentUse, "kind" | "kindWords" | "label">): string {
+  return use.kind === "note" ? use.label : `${use.kindWords}: ${use.label}`;
+}
 
 export type DocumentView = {
   id: string;
@@ -979,13 +994,15 @@ function changeLine(row: { name: string }, name: string, nameChanged: boolean, b
  * after it was sent). There is no check for someone else's change here:
  * the last name wins, and the same name again is quietly accepted. Only
  * the name changes: the file itself, and what kind of file it is, never do.
+ * Hands back the name as it is kept now (one line, single spaces), for the
+ * row it was typed in.
  */
-export async function renameDocument(actor: Actor, documentId: string, name: unknown): Promise<{ changed: boolean }> {
+export async function renameDocument(actor: Actor, documentId: string, name: unknown): Promise<{ changed: boolean; name: string }> {
   assertCan(actor, "manage_records");
   const wanted = readName(name);
   return asUser(actor.id, async (tx) => {
     const row = await requireDocument(tx, documentId, { lock: true });
-    if (row.name === wanted) return { changed: false };
+    if (row.name === wanted) return { changed: false, name: wanted };
     requireChanged(
       await tx
         .update(documents)
@@ -1000,7 +1017,7 @@ export async function renameDocument(actor: Actor, documentId: string, name: unk
       summary: changeLine(row, wanted, true, false),
       data: { changes: { name: { from: row.name, to: wanted } } },
     });
-    return { changed: true };
+    return { changed: true, name: wanted };
   });
 }
 

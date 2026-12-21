@@ -489,6 +489,51 @@ export function fileTooLarge(name?: string | null): string {
 }
 
 /**
+ * What a person is told when a file never reached the app (no connection,
+ * or the connection dropped while the file was on its way). The piece in
+ * the browser that sends files says this. Nothing was saved, so the file
+ * can simply be chosen again.
+ */
+export function fileNotSent(name?: string | null): string {
+  const what = name ? `"${name}"` : "That file";
+  return `${what} could not be sent. Check your connection, then choose the file again. Nothing was saved.`;
+}
+
+/**
+ * The line under "Upload" in the documents library: what can be chosen.
+ * (What the app really keeps is decided from the file itself, see
+ * `kindRefusalSentence` in src/lib/file-kinds.ts for the same list.)
+ */
+export const UPLOAD_HINT = `Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word and Excel files, CSV files and plain text files, up to ${MAX_FILE_WORDS} each.`;
+
+/** The words a download-only kind of file gets in a sentence. */
+const A_FILE_OF_KIND: Record<DocKind, string> = {
+  pdf: "A PDF",
+  jpeg: "A photo",
+  png: "A photo",
+  webp: "A photo",
+  heic: "A photo in the HEIC format",
+  word: "A Word file",
+  excel: "An Excel file",
+  csv: "A CSV file",
+  text: "A plain text file",
+};
+
+/**
+ * What a document's page says where the preview would be, for a kind of
+ * file the app does not show (Word, Excel, CSV, plain text, and HEIC
+ * photos, which most browsers cannot draw). Null for the four kinds it
+ * shows.
+ */
+export function noPreviewWords(kind: DocKind): string | null {
+  if (isViewableKind(kind)) return null;
+  return `${A_FILE_OF_KIND[kind]} is not shown on this page. Download it to open it on your device.`;
+}
+
+/** What a document's page says when a PDF could not be drawn (it is damaged, locked with a password, or did not arrive). */
+export const PDF_NOT_SHOWN = "This PDF could not be shown here. Download it to open it on your device.";
+
+/**
  * The `accept` of the one file input behind "Upload" and "Add file": the
  * kinds a phone or computer should offer. It names JPEG, PNG, WebP, PDF
  * and the Word, Excel, CSV and plain text types, and on purpose neither
@@ -559,6 +604,16 @@ export const DOCUMENT_SORT_LABELS: Record<DocumentSort, string> = {
   type: "Type",
   section: "Section",
   uploader: "Uploaded by",
+};
+
+/** The line under the library's heading that says which order the list is in. */
+export const DOCUMENT_SORT_WORDS: Record<DocumentSort, string> = {
+  name: "By name, A to Z.",
+  name_desc: "By name, Z to A.",
+  date: "By the date they were added, the newest first.",
+  type: "By type, A to Z; documents of the same type by name.",
+  section: "By linked section, in the order of the manual; documents linked to no section are last.",
+  uploader: "By who uploaded them, A to Z; one person's documents by name.",
 };
 
 export function isDocumentSort(value: unknown): value is DocumentSort {

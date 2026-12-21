@@ -28,7 +28,20 @@ import {
   readStart,
 } from "@/lib/files";
 import { AppError } from "@/lib/permissions";
-import { DOC_KINDS, DOC_KIND_WORDS, FILE_INPUT_ACCEPT, MAX_FILE_BYTES, MAX_FILE_WORDS, fileTooLarge, formatFileSize, isViewableKind } from "@/lib/record-fields";
+import {
+  DOC_KINDS,
+  DOC_KIND_WORDS,
+  FILE_INPUT_ACCEPT,
+  MAX_FILE_BYTES,
+  MAX_FILE_WORDS,
+  PDF_NOT_SHOWN,
+  UPLOAD_HINT,
+  fileNotSent,
+  fileTooLarge,
+  formatFileSize,
+  isViewableKind,
+  noPreviewWords,
+} from "@/lib/record-fields";
 import { bytesOf, sampleFile, storeFile, streamOf, testStore, withTestFiles } from "./helpers/files";
 
 withTestFiles();
@@ -218,7 +231,31 @@ describe("the folder that keeps uploaded files", () => {
     expect(await store.receive(exact, streamOf(new Uint8Array(1000).fill(7), 100), 1000)).toEqual({ size: 1000 });
     expect(fileTooLarge()).toBe(TOO_LARGE);
     expect(fileTooLarge("Plan.pdf")).toBe('"Plan.pdf" is larger than 25 MB, which is the most the app keeps in one file. Nothing was saved.');
+    // What the browser says when a file never reached the app at all.
+    expect(fileNotSent()).toBe("That file could not be sent. Check your connection, then choose the file again. Nothing was saved.");
+    expect(fileNotSent(null)).toBe(fileNotSent());
+    expect(fileNotSent("Plan.pdf")).toBe('"Plan.pdf" could not be sent. Check your connection, then choose the file again. Nothing was saved.');
     expect([MAX_FILE_BYTES, MAX_FILE_WORDS]).toEqual([26_214_400, "25 MB"]);
+  });
+
+  it("says in the library what can be chosen, and on a document's page why a file is not shown", () => {
+    expect(UPLOAD_HINT).toBe(
+      "Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word and Excel files, CSV files and plain text files, up to 25 MB each.",
+    );
+    // The four kinds the app shows have nothing to say; every other kind names itself and points at Download.
+    expect(Object.fromEntries(DOC_KINDS.map((kind) => [kind, noPreviewWords(kind)]))).toEqual({
+      pdf: null,
+      jpeg: null,
+      png: null,
+      webp: null,
+      heic: "A photo in the HEIC format is not shown on this page. Download it to open it on your device.",
+      word: "A Word file is not shown on this page. Download it to open it on your device.",
+      excel: "An Excel file is not shown on this page. Download it to open it on your device.",
+      csv: "A CSV file is not shown on this page. Download it to open it on your device.",
+      text: "A plain text file is not shown on this page. Download it to open it on your device.",
+    });
+    expect(DOC_KINDS.filter((kind) => noPreviewWords(kind) === null)).toEqual(DOC_KINDS.filter(isViewableKind));
+    expect(PDF_NOT_SHOWN).toBe("This PDF could not be shown here. Download it to open it on your device.");
   });
 
   it("keeps nothing of an empty file, or of one that did not arrive whole", async () => {

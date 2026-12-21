@@ -8,6 +8,7 @@ import { TodoRow } from "@/components/records/TodoRow";
 import { DOT, TIED_DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
+import { attachmentsFor } from "@/lib/documents";
 import { can } from "@/lib/permissions";
 import {
   type ProposalView,
@@ -73,7 +74,7 @@ export default async function TodayPage() {
   // Owners tick a to-do done right here, and add one.
   const canManage = can(user, "manage_records");
   // Titles of direct edits name their section, and the sorting form lists the sections.
-  const { tree, noteProposals, noteTodos } = await asUser(user.id, async (tx) => ({
+  const { tree, noteProposals, noteTodos, noteFiles } = await asUser(user.id, async (tx) => ({
     tree: await loadTree(tx),
     noteProposals: await proposalsForNotes(
       tx,
@@ -82,6 +83,12 @@ export default async function TodayPage() {
     // The to-dos made from each note are listed under it.
     noteTodos: await todosForNotes(
       tx,
+      unsorted.notes.map((note) => note.id),
+    ),
+    // The files added to each note are listed under it.
+    noteFiles: await attachmentsFor(
+      tx,
+      "note",
       unsorted.notes.map((note) => note.id),
     ),
   }));
@@ -297,12 +304,13 @@ export default async function TodayPage() {
               {unsorted.notes.map((note) => (
                 <NoteBlock
                   key={note.id}
-                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id))}
+                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id))}
                   mode="today"
                   canWrite={canWrite}
                   canComment={canComment}
                   canPropose={can(user, "propose")}
                   canAddTodo={canManage}
+                  canAddFile={canManage}
                   sections={sections}
                 />
               ))}

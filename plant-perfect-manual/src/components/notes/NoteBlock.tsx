@@ -9,6 +9,10 @@ import {
   restoreNoteAction,
   setNoteSortedAction,
 } from "@/app/(app)/daily-log/actions";
+import { takeOffDocumentAction } from "@/app/(app)/documents/actions";
+import { ActionButton } from "@/components/decisions/ActionButton";
+import { SendingList, useUploads } from "@/components/records/Uploads";
+import { TAKE_OFF_ANSWERS, takeOffQuestion } from "@/components/records/words";
 import type { ActionResult } from "@/lib/actions";
 import { BUSINESS_LABELS } from "@/lib/business";
 import { commentDraftKey, noteDraftKey, useHasDraft } from "@/lib/drafts";
@@ -39,6 +43,12 @@ type Props = {
   canPropose?: boolean;
   /** May the person make a to-do from this note (whoever may manage records: Owners)? Not offered in Discussion. */
   canAddTodo?: boolean;
+  /**
+   * May the person add a file to this note and take one off (whoever may
+   * manage records: Owners, also on a note someone else wrote: a file is
+   * not the note's wording)? Not offered in Discussion.
+   */
+  canAddFile?: boolean;
   /** Sections a note can be filed under. Not needed in Discussion. */
   sections?: SectionOption[];
 };
@@ -66,11 +76,13 @@ export function NoteBlock({
   canComment,
   canPropose = false,
   canAddTodo = false,
+  canAddFile = false,
   sections = [],
 }: Props) {
   const manage = canWrite && mode !== "discussion";
   const propose = canPropose && mode !== "discussion";
   const addTodo = canAddTodo && mode !== "discussion";
+  const addFile = canAddFile && mode !== "discussion";
   const canEdit = manage && note.mine;
   const when = mode === "log" ? note.time : note.dateTime;
   // Used in the names of this note's buttons, so each one says which note it is for.
@@ -80,6 +92,8 @@ export function NoteBlock({
   const [error, setError] = useState<string | null>(null);
   const [busy, startWork] = useTransition();
   const [sorted, showSorted] = useOptimistic(note.sorted);
+  // "Add file": the files chosen for this note, sent at once.
+  const uploads = useUploads({ kind: "note", id: note.id });
 
   // Unsaved typing this person left on this device comes straight back.
   const owner = useDraftOwner();
@@ -167,6 +181,27 @@ export function NoteBlock({
         </p>
       ))}
 
+      {note.files.map((file) => (
+        // (A block and not a paragraph: "Take off" asks in place, in a box of its own.)
+        <div key={file.linkId} className="note-file muted small">
+          <span>
+            File: <Link href={file.path}>{file.name}</Link> ({file.kindWords}, {file.sizeWords})
+          </span>
+          {addFile && file.canTakeOff && (
+            <ActionButton
+              label="Take off"
+              ariaLabel={`Take off ${file.name}`}
+              look="quiet"
+              action={takeOffDocumentAction.bind(null, file.linkId)}
+              confirm={{ question: takeOffQuestion(file.name, "note"), ...TAKE_OFF_ANSWERS }}
+            />
+          )}
+        </div>
+      ))}
+      {/* The files on their way, and the one input they are chosen with: they stay while a form of this note is open. */}
+      {addFile && uploads.fileInput}
+      <SendingList files={uploads.files} />
+
       {note.edited && (
         <details className="note-edited">
           <summary>Edited {note.edited}</summary>
@@ -219,7 +254,7 @@ export function NoteBlock({
         </div>
       )}
 
-      {open === null && (manage || canComment || propose || addTodo) && (
+      {open === null && (manage || canComment || propose || addTodo || addFile) && (
         <div className="note-actions">
           {manage && (
             <button type="button" className="btn-text" aria-label={`Sort ${label}`} onClick={() => show("sort")}>
@@ -249,6 +284,11 @@ export function NoteBlock({
             <Link className="btn-text" href={todoFromNotePath(note.id)} aria-label={`To-do from ${label}`}>
               To-do
             </Link>
+          )}
+          {addFile && (
+            <button type="button" className="btn-text" aria-label={`Add file to ${label}`} onClick={uploads.choose}>
+              Add file
+            </button>
           )}
           {canEdit && (
             <button type="button" className="btn-text" aria-label={`Edit ${label}`} onClick={() => show("edit")}>

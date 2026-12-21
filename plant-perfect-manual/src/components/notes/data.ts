@@ -1,4 +1,6 @@
+import { type AttachedFile, toAttachedFiles } from "@/components/records/attached";
 import type { BusinessTag } from "@/lib/business";
+import type { AttachmentView } from "@/lib/documents";
 import type { NoteSectionLink, NoteView } from "@/lib/notes";
 import { type NoteProposalLine, PROPOSAL_STATUS_LABELS, displayTitle } from "@/lib/proposals";
 import type { RichDoc } from "@/lib/richtext";
@@ -35,6 +37,8 @@ export type NoteBlockData = {
   proposals: { id: string; title: string; status: string }[];
   /** To-dos made from this note, oldest first, each with its status in small words ("open", "done"). */
   todos: { id: string; title: string; status: string }[];
+  /** The files added to this note, in the order they were added. */
+  files: AttachedFile[];
   /** True when the person looking at it is the one who wrote it. */
   mine: boolean;
 };
@@ -61,6 +65,7 @@ export type SectionOption = { id: string; number: string; title: string; depth: 
  * sections as they are now: a section proposal is described with today's
  * names and numbers, not with the ones stored when it was made.
  * `todos` are the to-dos made from this note (`todosForNotes`).
+ * `files` are the files added to this note (one entry of `attachmentsFor(tx, "note", ids)`).
  */
 export function toNoteBlockData(
   note: NoteView,
@@ -68,6 +73,7 @@ export function toNoteBlockData(
   tree: SectionNode[],
   proposals: NoteProposalLine[] = [],
   todos: NoteTodoLine[] = [],
+  files: AttachmentView[] = [],
 ): NoteBlockData {
   return {
     id: note.id,
@@ -97,6 +103,7 @@ export function toNoteBlockData(
       status: PROPOSAL_STATUS_LABELS[proposal.status].toLowerCase(),
     })),
     todos: todos.map((todo) => ({ id: todo.id, title: todo.title, status: todo.statusWords })),
+    files: toAttachedFiles(files),
     mine: note.authorId === viewerId,
   };
 }

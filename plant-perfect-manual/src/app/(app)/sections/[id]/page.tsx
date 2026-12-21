@@ -13,6 +13,7 @@ import { LinkedRecords } from "@/components/records/LinkedRecords";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { attachmentsFor } from "@/lib/documents";
 import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { loadDiscussion } from "@/lib/notes";
 import { approvalLine, endorsementLine, loadOfficial } from "@/lib/official";
@@ -112,7 +113,7 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
   const order: Order = query.order === "oldest" ? "oldest" : "newest";
   const business: BusinessFilter =
     query.business === "garden_center" || query.business === "coffee_shop" ? query.business : null;
-  const { thread, noteProposals, noteTodos } = await asUser(user.id, async (tx) => {
+  const { thread, noteProposals, noteTodos, noteFiles } = await asUser(user.id, async (tx) => {
     const notes = await loadDiscussion(tx, tree, node.id, { order, business });
     return {
       thread: notes,
@@ -123,6 +124,12 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
       // The to-dos made from each note are listed under it, as in the Daily Log.
       noteTodos: await todosForNotes(
         tx,
+        notes.map((note) => note.id),
+      ),
+      // The files added to each note are listed under it too.
+      noteFiles: await attachmentsFor(
+        tx,
+        "note",
         notes.map((note) => note.id),
       ),
     };
@@ -292,7 +299,7 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
               {thread.map((note) => (
                 <NoteBlock
                   key={note.id}
-                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id))}
+                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id))}
                   mode="discussion"
                   canWrite={false}
                   canComment={canComment}

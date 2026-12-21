@@ -8,13 +8,16 @@ import { PaymentRow } from "@/components/records/PaymentRow";
 import { CompareLink } from "@/components/records/QuoteRow";
 import { OnTimeline } from "@/components/records/OnTimeline";
 import { Fact, Facts, HistoryLine } from "@/components/records/RecordFacts";
+import { RecordFiles } from "@/components/records/RecordFiles";
 import { ListCut, RecordList } from "@/components/records/RecordList";
 import { RemoveButton } from "@/components/records/RemoveButton";
 import { StatusSelect } from "@/components/records/StatusSelect";
+import { toAttachedFiles } from "@/components/records/attached";
 import { ADD_LABELS } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { listAttachments } from "@/lib/documents";
 import { milestonesTiedTo } from "@/lib/milestones";
 import { listPaymentsOfQuote } from "@/lib/payments";
 import { can } from "@/lib/permissions";
@@ -45,6 +48,8 @@ const loadPage = cache(async (id: string) => {
       payments: await listPaymentsOfQuote(tx, quote.id),
       // The milestones of the timeline that are tied to it stand at its work date.
       milestones: await milestonesTiedTo(tx, "quote", quote.id),
+      // The files that were added to it (the quote itself as a PDF, a photo of it).
+      files: toAttachedFiles(await listAttachments(tx, "quote", quote.id)),
     };
   });
 });
@@ -59,15 +64,15 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
  * the amount, its three dates, its status, the business, the manual
  * section it is linked to and its notes; who added and last changed it and
  * who set its status; then the payments made for it, and what they add up
- * to. An Owner sets the status right here (a plain word: "Approved" is no
- * approval of official text), and gets Edit, Remove and "Add payment". A
- * removed quote still opens, says that it was removed, and offers Restore
- * to Owners.
+ * to; then its files. An Owner sets the status right here (a plain word:
+ * "Approved" is no approval of official text), and gets Edit, Remove, "Add
+ * payment" and "Add file". A removed quote still opens, says that it was
+ * removed, and offers Restore to Owners.
  */
 export default async function QuotePage({ params }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, quote, payments, milestones } = data;
+  const { user, quote, payments, milestones, files } = data;
   const today = centralDateKey();
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, quote);
@@ -178,6 +183,8 @@ export default async function QuotePage({ params }: PageProps) {
           </>
         )}
       </section>
+
+      <RecordFiles kind="quote" recordId={quote.id} files={files} canAdd={canChange} canTakeOff={canChange} />
     </article>
   );
 }

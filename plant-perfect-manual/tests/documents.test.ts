@@ -17,6 +17,7 @@ import {
   editDocument,
   linkDocumentToSection,
   listAttachments,
+  documentUseWords,
   listDocuments,
   listDocumentsOfSection,
   listRemovedDocuments,
@@ -43,6 +44,7 @@ import {
   DOCUMENT_LABELS,
   DOCUMENT_SORTS,
   DOCUMENT_SORT_LABELS,
+  DOCUMENT_SORT_WORDS,
   MAX_FILE_BYTES,
   documentDownloadPath,
   documentFilePath,
@@ -918,7 +920,8 @@ describe("renaming a document in its row", () => {
     const id = await upload("IMG_0031.jpg", sampleFile.jpeg("renamed"), { businessTag: "both" });
     const before = await row(id);
     await tick();
-    expect(await renameDocument(casey, id, "  Front   of the shop ")).toEqual({ changed: true });
+    // (The answer carries the name as it is kept: one line, single spaces.)
+    expect(await renameDocument(casey, id, "  Front   of the shop ")).toEqual({ changed: true, name: "Front of the shop" });
     const after = await row(id);
     expect(after).toMatchObject({ name: "Front of the shop", kind: "jpeg", sizeBytes: before.sizeBytes, storageKey: before.storageKey, businessTag: "both", createdBy: kale.id, updatedBy: casey.id });
     expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
@@ -932,8 +935,8 @@ describe("renaming a document in its row", () => {
     // Who uploaded it stays who uploaded it, whoever changes it later.
     expect((await view(id)).uploadedByName).toBe("Kale");
     // The same name again changes nothing and logs nothing; the last name wins, with no check of who changed it meanwhile.
-    expect(await renameDocument(kale, id, "Front of the shop")).toEqual({ changed: false });
-    expect(await renameDocument(kale, id, "Front of the shop, from the road")).toEqual({ changed: true });
+    expect(await renameDocument(kale, id, " Front  of the shop")).toEqual({ changed: false, name: "Front of the shop" });
+    expect(await renameDocument(kale, id, "Front of the shop, from the road")).toEqual({ changed: true, name: "Front of the shop, from the road" });
     expect(await lines(id)).toHaveLength(3);
     expect((await row(id)).updatedBy).toBe(kale.id);
   });
@@ -944,7 +947,7 @@ describe("renaming a document in its row", () => {
     await expect(renameDocument(kale, id, "   ")).rejects.toThrow('Fill in "Name" before saving.');
     await expect(renameDocument(kale, id, "x".repeat(161))).rejects.toThrow('"Name" can be up to 160 characters. This is 161.');
     await expect(renameDocument(kale, id, 12)).rejects.toThrow(FORM_UNREADABLE);
-    expect(await renameDocument(kale, id, "x".repeat(160))).toEqual({ changed: true });
+    expect(await renameDocument(kale, id, "x".repeat(160))).toEqual({ changed: true, name: "x".repeat(160) });
     await expect(renameDocument(karen, id, "Sneaky")).rejects.toThrow(DENIED);
     // The permission comes first: someone who may not rename learns nothing else, not even whether the document is there.
     await expect(renameDocument(karen, id, "")).rejects.toThrow(DENIED);
@@ -1200,7 +1203,7 @@ describe("taking a file off a record", () => {
       expect((await linksOf(stays))[0].removedAt).toBeNull();
       expect(await lines(stays)).toEqual([`Added the document "${how} paper.pdf" to the proposal: ${how} sign hours`]);
       // The document itself can still be renamed, and removed like any other (it then disappears from the proposal too).
-      expect(await renameDocument(kale, stays, `${how} paper, signed.pdf`)).toEqual({ changed: true });
+      expect(await renameDocument(kale, stays, `${how} paper, signed.pdf`)).toEqual({ changed: true, name: `${how} paper, signed.pdf` });
     }
     expect(DECIDED_KEEPS_FILES).toBe("This proposal has been decided, so its files stay with it. A file can no longer be taken off.");
   });
@@ -1320,7 +1323,7 @@ describe("a change to a document that the database does not make", () => {
     expect((await logOf(id)).map((entry) => entry.action)).toEqual(["document.added"]);
     expect((await logOf(removed)).map((entry) => entry.action)).toEqual(["document.added", "document.removed"]);
     // With the stand-in gone, the same changes go through.
-    expect(await renameDocument(kale, id, "Renamed.pdf")).toEqual({ changed: true });
+    expect(await renameDocument(kale, id, "Renamed.pdf")).toEqual({ changed: true, name: "Renamed.pdf" });
     await takeOffDocument(kale, use.linkId);
     await removeDocument(kale, id);
   });
@@ -1332,12 +1335,26 @@ describe("what documents are called on screen", () => {
     expect(DOCUMENT_FACT_LABELS).toEqual({ kind: "Type", size: "Size", uploadedBy: "Uploaded by", uploadedOn: "Date added", sections: "Linked sections", records: "Linked records" });
     expect(DOCUMENT_SORTS).toEqual(["name", "name_desc", "date", "type", "section", "uploader"]);
     expect(DOCUMENT_SORT_LABELS).toEqual({ name: "Name A to Z", name_desc: "Name Z to A", date: "Date added", type: "Type", section: "Section", uploader: "Uploaded by" });
+    // The line under the library's heading, for each order.
+    expect(DOCUMENT_SORT_WORDS).toEqual({
+      name: "By name, A to Z.",
+      name_desc: "By name, Z to A.",
+      date: "By the date they were added, the newest first.",
+      type: "By type, A to Z; documents of the same type by name.",
+      section: "By linked section, in the order of the manual; documents linked to no section are last.",
+      uploader: "By who uploaded them, A to Z; one person's documents by name.",
+    });
     expect(DOCUMENT_SORTS.every(isDocumentSort)).toBe(true);
     for (const wrong of ["", "size", "NAME", null, undefined, 3, ["name"]]) expect(isDocumentSort(wrong), String(wrong)).toBe(false);
     expect(ATTACH_KINDS).toEqual(["note", "quote", "payment", "proposal"]);
     expect(ATTACH_KINDS.every(isAttachKind)).toBe(true);
     for (const wrong of ["", "section", "vendor", "todo", "Quote", null, undefined, 3]) expect(isAttachKind(wrong), String(wrong)).toBe(false);
     expect(CHOOSE_SECTION_CHOICE).toBe("Choose a section");
+    // A record a document is on, in one line of a list: its kind, then its name. A note's name already says what it is.
+    expect(documentUseWords({ kind: "quote", kindWords: "Quote", label: "Front sign (Prairie Sign Works)" })).toBe("Quote: Front sign (Prairie Sign Works)");
+    expect(documentUseWords({ kind: "payment", kindWords: "Payment", label: "$1,200.00 to Northside Electric (removed)" })).toBe("Payment: $1,200.00 to Northside Electric (removed)");
+    expect(documentUseWords({ kind: "proposal", kindWords: "Proposal", label: "Winter hours" })).toBe("Proposal: Winter hours");
+    expect(documentUseWords({ kind: "note", kindWords: "Note", label: "Note by Kale, Nov 20, 2026" })).toBe("Note by Kale, Nov 20, 2026");
   });
 
   it("where the library, a document's page and its file are", () => {

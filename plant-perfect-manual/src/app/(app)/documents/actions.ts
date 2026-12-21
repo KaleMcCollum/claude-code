@@ -73,11 +73,15 @@ export async function recordDocumentAction(file: unknown): Promise<ActionResult<
   });
 }
 
-/** A new name typed into a document's row in the library, right after it was sent or later. The last name wins. */
-export async function renameDocumentAction(documentId: unknown, name: unknown): Promise<ActionResult> {
-  return runAction(async (actor) => {
+/**
+ * A new name typed into a document's row in the library, right after it
+ * was sent or later. The last name wins. Hands back the name as it is kept
+ * now (`data.name`), for the row it was typed in.
+ */
+export async function renameDocumentAction(documentId: unknown, name: unknown): Promise<ActionResult<{ name: string }>> {
+  return runAction<{ name: string }>(async (actor) => {
     const result = await renameDocument(actor, requireDocumentId(documentId, goneSentence("document")), name);
-    return result.changed ? "Saved." : "No changes to save.";
+    return { message: result.changed ? "Saved." : "No changes to save.", data: { name: result.name } };
   });
 }
 

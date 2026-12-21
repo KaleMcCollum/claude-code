@@ -7,6 +7,7 @@ import { DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
+import { attachmentsFor } from "@/lib/documents";
 import {
   QUOTE_LABELS,
   QUOTE_ORDERS,
@@ -53,8 +54,8 @@ const ROWS: { name: string; says: (quote: QuoteView) => React.ReactNode }[] = [
  * as a small line above its row (so no width is spent on a column of
  * names: three quotes fit on a phone). More than fit scroll inside the
  * table's own box, never the page. The long parts (business, linked
- * section, notes) follow below, quote by quote, each with a link to the
- * quote itself. Nothing can be changed here; everyone who can read may
+ * section, notes, files) follow below, quote by quote, each with a link to
+ * the quote itself. Nothing can be changed here; everyone who can read may
  * open it.
  *
  * Which quotes are "for the same project" is decided by the rules
@@ -64,9 +65,18 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
   const user = await requireUser();
   const { project, order: wantedOrder } = await searchParams;
   // (The address can hold anything; the rules read it.)
-  const comparison = await asUser(user.id, (tx) =>
-    compareQuotes(tx, project, { order: isQuoteOrder(wantedOrder) ? wantedOrder : null }),
-  );
+  const { comparison, files } = await asUser(user.id, async (tx) => {
+    const compared = await compareQuotes(tx, project, { order: isQuoteOrder(wantedOrder) ? wantedOrder : null });
+    return {
+      comparison: compared,
+      // The files added to each quote (the quote itself as a PDF, a photo of it).
+      files: await attachmentsFor(
+        tx,
+        "quote",
+        compared.quotes.map((quote) => quote.id),
+      ),
+    };
+  });
   const quotes = comparison.quotes;
   const count = quotes.length;
 
@@ -149,6 +159,20 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
                     ))}
                 </Fact>
                 <Fact label={QUOTE_LABELS.notes}>{quote.notes && <RichText doc={quote.notes} />}</Fact>
+                <Fact label="Files" empty="None">
+                  {(files.get(quote.id) ?? []).length > 0 && (
+                    <ul className="plain-list compare-files">
+                      {(files.get(quote.id) ?? []).map((file) => (
+                        <li key={file.linkId}>
+                          <Link href={file.document.path}>{file.document.name}</Link>{" "}
+                          <span className="muted small">
+                            ({file.document.kindWords}, {file.document.sizeWords})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Fact>
               </Facts>
               <p className="compare-open">
                 {/* (Named after its vendor for screen readers: the same words repeat for every quote.) */}
