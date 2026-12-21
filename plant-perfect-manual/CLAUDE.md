@@ -834,7 +834,12 @@ page of a PDF (dots are counted on the canvas, so an empty page fails),
 and a file dragged onto the page is three events sent to `main` with a
 `DataTransfer`. A page that is expected not to be there is asked for with
 `page.request.get`, not opened: the browser reports a 404 as an error,
-and the test ends by checking that none was reported. Every new control that
+and the test ends by checking that none was reported.
+The trials of this slice's screens (one decision of a screen taken away,
+its browser check has to fail) are in `.data/probes/p4-4s/`: `probes.py`
+lists them, `build.py` cuts a short test (parts 30 to 35 and the documents
+block of Phone) out of `e2e/phase4.cjs`, `run.py <group>` applies a group,
+runs the short test on the development server and puts the files back. Every new control that
 only an Owner may have goes into `OWNER_CONTROLS` there, and the Advisor's
 pages are also checked whole with `controlsOf`, so a control nobody thought
 of cannot slip through. `rowsOf`, `factsOf` and `historyOf` read a list or
