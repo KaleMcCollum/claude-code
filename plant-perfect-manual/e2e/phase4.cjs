@@ -3455,7 +3455,7 @@ async function main() {
   check("TAPS: on a phone a file goes to Documents in three taps before the phone's own chooser (menu, Documents, Upload), and the chooser takes several files", tapsToChooser === 3 && phoneChooser.isMultiple(), `${tapsToChooser} taps`);
   check("on a phone nothing is said about dragging, and Upload is easy to tap", !(await mobile.locator(".upload-drag-hint").isVisible()) && (await height(phoneUpload)) >= 44, `${await height(phoneUpload)}`);
   // A photo the phone's camera named like every other.
-  await phoneChooser.setFiles([pngFile("image.png", makePng(900, 1200, [226, 220, 205]))]);
+  await phoneChooser.setFiles([pngFile("image.png", makePng(600, 2400, [226, 220, 205]))]);
   await mobile.getByRole("button", { name: "Rename image.png" }).first().waitFor({ timeout: 60000 });
   await justAdded(mobile).getByRole("button", { name: "Rename image.png" }).tap();
   const phoneRename = mobile.getByRole("form", { name: "Rename image.png" });
@@ -3497,7 +3497,7 @@ async function main() {
   await eventually(() => mainOf(mobile).locator("img.document-picture").evaluate((img) => img.complete && img.naturalWidth > 0));
   await phoneShot("p4-phone-46-document-picture");
   await fits("A document's page with a tall photo");
-  check("on a phone a tall photo stays inside the screen", await mainOf(mobile).locator("img.document-picture").evaluate((img) => img.getBoundingClientRect().right <= document.documentElement.clientWidth && img.getBoundingClientRect().height <= window.innerHeight));
+  check("on a phone a tall photo stays inside the screen", await mainOf(mobile).locator("img.document-picture").evaluate((img) => img.getBoundingClientRect().right <= document.documentElement.clientWidth && img.getBoundingClientRect().height <= window.innerHeight && Math.abs(img.getBoundingClientRect().height / img.getBoundingClientRect().width - 4) < 0.05));
   await openDocuments(mobile);
   await openDocument(mobile, "Staff handbook draft.docx");
   await phoneShot("p4-phone-47-document-word");
