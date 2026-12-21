@@ -35,6 +35,8 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { asSystem, closeDb } from "../src/db/client";
 import { roles, systemFlags, users } from "../src/db/schema";
+import { recordDocument } from "../src/lib/documents";
+import { LocalFileStore, newStorageKey } from "../src/lib/files";
 import { addMilestone, removeMilestone } from "../src/lib/milestones";
 import { addNote, sortNote } from "../src/lib/notes";
 import { addOrder, removeOrder } from "../src/lib/orders";
@@ -48,6 +50,7 @@ import { saveSettings } from "../src/lib/settings";
 import { addDays, centralDateKey } from "../src/lib/time";
 import { addTodo, removeTodo, tickTodo } from "../src/lib/todos";
 import { addVendor, removeVendor } from "../src/lib/vendors";
+import { seedFiles } from "./sample-files.cjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -500,6 +503,30 @@ async function main() {
       },
       { now: daysAgo(1) },
     );
+
+    // ---- Documents (slice 4). Each file goes into the test's own folder the
+    // way an upload does (started, received, then written down by the rule,
+    // which reads the file back and decides what kind it is).
+    const filesDir = process.env.FILES_DIR;
+    if (!filesDir) throw new Error("FILES_DIR is not set (scripts/run-e2e.sh sets it).");
+    const store = new LocalFileStore(filesDir);
+    const file = async (
+      who: Actor,
+      name: string,
+      bytes: Uint8Array,
+      more: { businessTag?: string; attachTo?: { kind: string; id: string }; added: number },
+    ) => {
+      const key = newStorageKey();
+      await store.startUpload(key, bytes.length);
+      await store.receive(key, new Blob([new Uint8Array(bytes)]).stream(), bytes.length);
+      return recordDocument(who, { key, name, businessTag: more.businessTag, attachTo: more.attachTo, now: daysAgo(more.added) });
+    };
+    await file(kale, "Greenhouse floor plan.pdf", seedFiles.floorPlan(), { businessTag: "garden_center", added: 20 });
+    // Added on a quote: it takes the quote's business (Garden Center).
+    await file(casey, "Patio wiring quote.pdf", seedFiles.wiringQuote(), { attachTo: { kind: "quote", id: patioWiring }, added: 12 });
+    await file(casey, "Front counter.png", seedFiles.frontCounter(), { businessTag: "coffee_shop", added: 9 });
+    await file(kale, "apron sizes.csv", seedFiles.apronSizes(), { added: 5 });
+    await file(casey, "Staff handbook draft.docx", seedFiles.handbook(), { businessTag: "both", added: 3 });
   } finally {
     await asSystem((db) => db.delete(systemFlags).where(eq(systemFlags.key, "allow_set_time")));
   }
@@ -529,7 +556,7 @@ async function main() {
 
   await closeDb();
   console.log(
-    `Added 7 vendors (1 removed), 8 order deadlines (1 removed), 7 quotes (1 removed), 8 payments (1 removed), 10 to-dos (1 done, 1 removed), 8 milestones (1 removed) and 2 notes, counted from ${today}.`,
+    `Added 7 vendors (1 removed), 8 order deadlines (1 removed), 7 quotes (1 removed), 8 payments (1 removed), 10 to-dos (1 done, 1 removed), 8 milestones (1 removed), 2 notes and 5 documents, counted from ${today}.`,
   );
 }
 

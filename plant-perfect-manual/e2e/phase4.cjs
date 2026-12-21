@@ -6,12 +6,16 @@
  * vendor's page listing its quotes, order deadlines and payments. Slice 3
  * (parts 21 to 29): the two orders of quotes and a status changed from the
  * list, to-dos, a to-do made from a note, the timeline, Today, linked
- * records and search. All slices share "Phone" and "Lists with nothing in
- * them" at the end.
+ * records and search. Slice 4 (parts 30 to 35): the documents library with
+ * uploading and renaming, a document's page with its preview, files on a
+ * quote, a payment, a proposal and a note, documents in search, the
+ * Advisor, the activity log. All slices share "Phone" (36) and "Lists
+ * with nothing in them" (37) at the end.
  * Run with scripts/run-e2e.sh (see e2e/helpers.cjs). The vendors, order
- * deadlines, quotes, payments, to-dos, milestones and notes that are
- * already there when the test starts come from e2e/phase4.seed.ts.
- * Everything in both files is made up.
+ * deadlines, quotes, payments, to-dos, milestones, notes and documents
+ * that are already there when the test starts come from
+ * e2e/phase4.seed.ts; the files the test uploads are made when it runs
+ * (e2e/sample-files.cjs). Everything in these files is made up.
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -31,6 +35,7 @@ const {
   sidewaysOverflow,
   run,
 } = require("./helpers.cjs");
+const { makePdf, makePng, seedFiles } = require("./sample-files.cjs");
 
 // ---- What the seed put in (e2e/phase4.seed.ts), as each row reads in a list.
 const ROW_BRANDT = "Lena Brandt, Brandt Paper Goods / Cups, lids and napkins · Coffee Shop / 701 555 0188";
@@ -181,7 +186,7 @@ async function openList(page, address, heading) {
  * anywhere. Every new one is added here.
  */
 const OWNER_CONTROLS =
-  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*)$/;
+  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*|Upload|Add file.*|Rename.*|Take off.*|Link|Link to a section)$/;
 async function ownerControls(page) {
   const main = mainOf(page);
   return (
@@ -1987,7 +1992,7 @@ async function main() {
   await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
   await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
   const snowNote = (page) => page.getByRole("article", { name: /^Note by Kale/ }).filter({ hasText: "plow driver" });
-  check("on Today its author has six actions under a note", (await noteActionsOf(snowNote(kale))) === "Sort|Add comment|Propose|To-do|Edit|Remove", await noteActionsOf(snowNote(kale)));
+  check("on Today its author has seven actions under a note", (await noteActionsOf(snowNote(kale))) === "Sort|Add comment|Propose|To-do|Add file|Edit|Remove", await noteActionsOf(snowNote(kale)));
   await snowNote(kale).getByRole("link", { name: /^To-do from note by Kale/ }).click();
   await kale.getByRole("heading", { level: 1, name: "New to-do" }).waitFor();
   await newTodo.getByRole("textbox", { name: "Description" }).waitFor();
@@ -2291,7 +2296,7 @@ async function main() {
   check("a removed record is not found", (await hitsOf(kale, "Milestones")) === "no group" && (await kale.getByRole("status").innerText()).startsWith("Nothing found"), await kale.getByRole("status").innerText());
   await searchFor(kale, "4,200.50");
   check("amounts are not searched", (await hitsOf(kale, "Quotes")) === "no group" && (await kale.getByRole("status").innerText()).startsWith("Nothing found"), await kale.getByRole("status").innerText());
-  check("the search page no longer promises these for later: its box and its foot say what is searched", (await kale.getByRole("searchbox", { name: "Search for" }).getAttribute("placeholder")) === "Search the manual, notes and records" && (await mainOf(kale).locator("p.muted.small").last().innerText()) === "Search covers section names, official text, proposals, notes and comments, and the records: to-dos, quotes, vendors, payments, order deadlines and the milestones of the timeline. Amounts are not searched. Documents are added when that part is built.", await mainOf(kale).locator("p.muted.small").last().innerText());
+  check("the search page promises nothing for later: its box and its foot say what is searched", (await kale.getByRole("searchbox", { name: "Search for" }).getAttribute("placeholder")) === "Search the manual, notes and records" && (await mainOf(kale).locator("p.muted.small").last().innerText()) === "Search covers section names, official text, proposals, notes and comments, and the records: to-dos, quotes, vendors, payments, order deadlines, the milestones of the timeline and the names of documents. Amounts are not searched, and neither is what is inside a file.", await mainOf(kale).locator("p.muted.small").last().innerText());
 
   // ------------------------------------------------------------------
   section("28. An Advisor reads to-dos, the timeline and Today, and changes nothing");
@@ -2386,7 +2391,542 @@ async function main() {
   await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
 
   // ------------------------------------------------------------------
-  section("30. Phone");
+  section("30. Documents: the library, uploading, renaming in the row");
+  // The files of this part are made here, from nothing (e2e/sample-files.cjs).
+  const LEASE_FILE = makePdf([["Lease for the shop", "A made-up page for a test"], ["Page two of the lease"]]);
+  const PHOTO_FILE = makePng(320, 200);
+  const sizeOf = (bytes) => (bytes.length < 1024 ? `${bytes.length} bytes` : `${Math.round(bytes.length / 1024)} KB`);
+  const pdfFile = (name, bytes = LEASE_FILE) => ({ name, mimeType: "application/pdf", buffer: bytes });
+  const pngFile = (name, bytes = PHOTO_FILE) => ({ name, mimeType: "image/png", buffer: bytes });
+  const docList = (page) => page.getByRole("list", { name: "Documents", exact: true });
+  const justAdded = (page) => page.getByRole("list", { name: "Files added just now" });
+  const sortNav = (page) => page.getByRole("navigation", { name: "Order of the documents" });
+  const metaOf = (page) => page.locator(".page-head .meta").innerText();
+  const linesOf = async (items) => (await items.allInnerTexts()).map((text) => plainSpaces(text).split(/\n+/).map((line) => line.trim()).filter(Boolean).join(" / "));
+  const openDocuments = async (page, query = "") => {
+    await page.goto(`${BASE_URL}/documents${query}`);
+    await page.getByRole("heading", { level: 1, name: "Documents", exact: true }).waitFor();
+  };
+  const openDocument = async (page, name) => {
+    await docList(page).getByRole("link", { name, exact: true }).click();
+    await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+  };
+  // Pressing a button that opens the computer's or phone's own chooser, and choosing files in it.
+  const chooseFiles = async (page, button, files, press = "click") => {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button[press]()]);
+    await chooser.setFiles(files);
+  };
+  // How many files a page sends while something is done on it (each file is one PUT).
+  const filesSentWhile = async (page, action) => {
+    let sent = 0;
+    const count = (request) => {
+      if (request.method() === "PUT" && request.url().includes("/documents/upload")) sent += 1;
+    };
+    page.on("request", count);
+    await action();
+    page.off("request", count);
+    return sent;
+  };
+  const SEED_SIZES = { plan: sizeOf(seedFiles.floorPlan()), wiring: sizeOf(seedFiles.wiringQuote()), counter: sizeOf(seedFiles.frontCounter()), aprons: sizeOf(seedFiles.apronSizes()), handbook: sizeOf(seedFiles.handbook()) };
+  const D_APRONS = () => `apron sizes.csv / CSV · ${SEED_SIZES.aprons} / Uploaded by Kale · Date added ${addedOn(5)}`;
+  const D_COUNTER = () => `Front counter.png / Photo · ${SEED_SIZES.counter} · Coffee Shop / Uploaded by Casey · Date added ${addedOn(9)}`;
+  const D_PLAN = () => `Greenhouse floor plan.pdf / PDF · ${SEED_SIZES.plan} · Garden Center / Uploaded by Kale · Date added ${addedOn(20)}`;
+  const D_WIRING = () => `Patio wiring quote.pdf / PDF · ${SEED_SIZES.wiring} · Garden Center / Uploaded by Casey · Date added ${addedOn(12)} / Linked records: Quote: ${WIRING_QUOTE}`;
+  const D_HANDBOOK = () => `Staff handbook draft.docx / Word · ${SEED_SIZES.handbook} · Both / Uploaded by Casey · Date added ${addedOn(3)}`;
+
+  await navOf(kale).getByRole("link", { name: "Documents", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Documents", exact: true }).waitFor();
+  rows = await rowsOf(docList(kale));
+  check("the library lists every document A to Z by name: its type as a plain word, its size, its business, who uploaded it and when, and the record it is on", rows.join(" || ") === [D_APRONS(), D_COUNTER(), D_PLAN(), D_WIRING(), D_HANDBOOK()].join(" || ") && (await metaOf(kale)) === "By name, A to Z.", `${await metaOf(kale)} / ${rows.join(" || ")}`);
+  const sortWords = async (page) => (await sortNav(page).locator("p").allInnerTexts()).map((line) => plainSpaces(line).replace(/\s+/g, " ").trim()).join(" / ");
+  check("the six orders are plain choices kept in the address, not tabs", (await sortWords(kale)) === "Sort by: Name A to Z · Name Z to A · Date added · Type · Section · Uploaded by" && (await sortNav(kale).locator("[aria-current]").innerText()) === "Name A to Z" && (await kale.getByRole("tab").count()) === 0, await sortWords(kale));
+  const fileInput = mainOf(kale).locator("input[type=file]");
+  const inputFacts = (input) => input.evaluate((el) => `${el.multiple ? "several" : "one"} / capture ${el.getAttribute("capture")} / ${el.accept}`);
+  const INPUT_FACTS = /^several \/ capture null \/ image\/jpeg,image\/png,image\/webp,application\/pdf,[^*]*\.pdf[^*]*$/;
+  const UPLOAD_INPUT = await inputFacts(fileInput);
+  check("Upload is one file box: several files at once, never straight to the camera, and it names JPEG, PNG, WebP, PDF, Word, Excel, CSV and text, never HEIC or every picture", (await fileInput.count()) === 1 && INPUT_FACTS.test(UPLOAD_INPUT) && !/heic|heif/i.test(UPLOAD_INPUT) && [".docx", ".xlsx", ".csv", ".txt"].every((ending) => UPLOAD_INPUT.includes(ending)), UPLOAD_INPUT);
+  check("the line under Upload says what can be chosen, and that files can be dragged in", plainSpaces(await kale.locator(".upload-hint").innerText()) === "Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word and Excel files, CSV files and plain text files, up to 25 MB each. On a computer you can also drag files onto this page.", await kale.locator(".upload-hint").innerText());
+
+  // Four files chosen at once: a PDF, a photo named by a camera, a web page (never kept) and a file that is too big.
+  const TOO_BIG = Buffer.alloc(25 * 1024 * 1024 + 1, 1);
+  TOO_BIG.write("%PDF-1.4\n");
+  const settledUploads = (page, list, count) => eventually(async () => (await list(page).locator(":scope > li").count()) === count && !/Sending|Waiting for its turn/.test(await list(page).innerText()), 60000);
+  const sentNow = await filesSentWhile(kale, async () => {
+    await chooseFiles(kale, kale.getByRole("button", { name: "Upload", exact: true }), [pdfFile("Lease, signed.pdf"), pngFile("IMG_0001.png"), { name: "page.html", mimeType: "text/html", buffer: Buffer.from("<html><body>Not a document</body></html>") }, pdfFile("Site survey scan.pdf", TOO_BIG)]);
+    await settledUploads(kale, justAdded, 4);
+  });
+  let added = await linesOf(justAdded(kale).locator(":scope > li"));
+  check("chosen files are sent at once, with no second press, and each says how it went under Upload", sentNow === 3 && added[0] === "Lease, signed.pdf Added / Rename" && added[1] === "IMG_0001.png Added / Rename", `${sentNow} sent / ${added.join(" || ")}`);
+  check("a file that is not a kind the app keeps is refused in a sentence that names it", added[2] === 'page.html / "page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.', added[2]);
+  check("a file over 25 MB is refused before a byte is sent", added[3] === 'Site survey scan.pdf / "Site survey scan.pdf" is larger than 25 MB, which is the most the app keeps in one file. Nothing was saved.', added[3]);
+  check("ACCEPTANCE: a PDF uploaded to Documents appears in the library, each file a document of its own", (await eventually(async () => (await namesOf(docList(kale))) === "apron sizes.csv|Front counter.png|Greenhouse floor plan.pdf|IMG_0001.png|Lease, signed.pdf|Patio wiring quote.pdf|Staff handbook draft.docx")) && (await rowsOf(docList(kale)))[4] === `Lease, signed.pdf / PDF · ${sizeOf(LEASE_FILE)} / Uploaded by Kale · Date added ${today()}`, `${await namesOf(docList(kale))} / ${(await rowsOf(docList(kale)))[4]}`);
+  await shot(kale, "p4-desktop-46-documents-uploaded", { fullPage: true });
+
+  // The orders.
+  const sortBy = async (page, choice, address) => {
+    await sortNav(page).getByRole("link", { name: choice, exact: true }).click();
+    await page.waitForURL(`${BASE_URL}/documents${address}`);
+    await eventually(async () => (await sortNav(page).locator("[aria-current]").innerText()) === choice);
+  };
+  await sortBy(kale, "Name Z to A", "?sort=name_desc");
+  check("ACCEPTANCE: the library sorts by name, Z to A as well as A to Z", (await namesOf(docList(kale))) === "Staff handbook draft.docx|Patio wiring quote.pdf|Lease, signed.pdf|IMG_0001.png|Greenhouse floor plan.pdf|Front counter.png|apron sizes.csv" && (await metaOf(kale)) === "By name, Z to A.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
+  await sortBy(kale, "Date added", "?sort=date");
+  check("ACCEPTANCE: and by date added, the newest first: what was uploaded just now stands above what was added days ago", (await namesOf(docList(kale))) === "IMG_0001.png|Lease, signed.pdf|Staff handbook draft.docx|apron sizes.csv|Front counter.png|Patio wiring quote.pdf|Greenhouse floor plan.pdf" && (await metaOf(kale)) === "By the date they were added, the newest first.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
+  await sortBy(kale, "Type", "?sort=type");
+  check("by type: the plain words A to Z, documents of one type by name", (await namesOf(docList(kale))) === "apron sizes.csv|Greenhouse floor plan.pdf|Lease, signed.pdf|Patio wiring quote.pdf|Front counter.png|IMG_0001.png|Staff handbook draft.docx" && (await metaOf(kale)) === "By type, A to Z; documents of the same type by name.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
+  await sortBy(kale, "Uploaded by", "?sort=uploader");
+  check("by who uploaded them", (await namesOf(docList(kale))) === "Front counter.png|Patio wiring quote.pdf|Staff handbook draft.docx|apron sizes.csv|Greenhouse floor plan.pdf|IMG_0001.png|Lease, signed.pdf" && (await metaOf(kale)) === "By who uploaded them, A to Z; one person's documents by name.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
+  await sortBy(kale, "Name A to Z", "");
+
+  // Renaming, right after sending (a phone's camera names every photo alike) and later.
+  const RECEIPT = "Receipt, potting soil.png";
+  await justAdded(kale).getByRole("button", { name: "Rename IMG_0001.png" }).click();
+  const renameNew = kale.getByRole("form", { name: "Rename IMG_0001.png" });
+  const renameBox = renameNew.getByLabel("Name", { exact: true });
+  check("Rename opens one box in the row, with the name selected up to its ending", (await eventually(() => renameBox.evaluate((box) => box === document.activeElement))) && (await renameBox.evaluate((box) => `${box.value} ${box.selectionStart}-${box.selectionEnd}`)) === "IMG_0001.png 0-8", await renameBox.evaluate((box) => `${box.value} ${box.selectionStart}-${box.selectionEnd}`));
+  await kale.keyboard.type("Receipt, potting soil");
+  const docSentByReturn = await sentWhile(kale, () => kale.keyboard.press("Enter"));
+  check("Return alone only puts the keyboard away: nothing is sent", docSentByReturn === 0 && (await renameBox.inputValue()) === RECEIPT, `${docSentByReturn} sent / ${await renameBox.inputValue()}`);
+  await renameNew.getByRole("button", { name: "Save", exact: true }).click();
+  check("the new name shows in the row it was typed in, and in the library", (await eventually(async () => (await linesOf(justAdded(kale).locator(":scope > li")))[1] === `${RECEIPT} Added / Rename`)) && (await eventually(async () => (await namesOf(docList(kale))).includes(`|Patio wiring quote.pdf|${RECEIPT}|`))) && (await renameNew.count()) === 0, `${(await linesOf(justAdded(kale).locator(":scope > li")))[1]} / ${await namesOf(docList(kale))}`);
+  const APRONS = "Apron sizes, staff.csv";
+  await docList(kale).getByRole("button", { name: "Rename apron sizes.csv" }).click();
+  const renameOld = kale.getByRole("form", { name: "Rename apron sizes.csv" });
+  await renameOld.getByLabel("Name", { exact: true }).fill("   ");
+  await renameOld.getByRole("button", { name: "Save", exact: true }).click();
+  check("an empty name is refused in the row, which stays open", (await eventually(async () => (await alertText(renameOld)) === 'Fill in "Name" before saving.')) && (await renameOld.getByLabel("Name", { exact: true }).isVisible()), await alertText(renameOld));
+  await renameOld.getByLabel("Name", { exact: true }).fill("  Apron   sizes,  staff.csv ");
+  await renameOld.getByLabel("Name", { exact: true }).press("Control+Enter");
+  check("a document is renamed in its row later too (Ctrl+Enter saves); the name is kept as one line", (await eventually(async () => (await namesOf(docList(kale))).startsWith(`${APRONS}|Front counter.png|`))) && (await renameOld.count()) === 0, await namesOf(docList(kale)));
+  await docList(kale).getByRole("button", { name: "Rename Front counter.png" }).click();
+  await kale.getByRole("form", { name: "Rename Front counter.png" }).getByLabel("Name", { exact: true }).fill("Something else.png");
+  await kale.getByRole("form", { name: "Rename Front counter.png" }).getByRole("button", { name: "Cancel" }).click();
+  check("Cancel closes the box and changes nothing", (await kale.getByRole("form", { name: /^Rename/ }).count()) === 0 && (await namesOf(docList(kale))).includes("|Front counter.png|"));
+
+  // Dragging a file onto the page (a computer).
+  const carried = await kale.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["Soup of the day\nCoffee of the week\n"], "Menu board.txt", { type: "text/plain" }));
+    return data;
+  });
+  await kale.dispatchEvent("main", "dragenter", { dataTransfer: carried });
+  check("while files are dragged over the page it says that letting go adds them", (await eventually(async () => (await kale.locator(".upload-hint").innerText()) === "Let go to add these files to Documents.")) && (await kale.locator(".upload.upload-dragging").count()) === 1, await kale.locator(".upload-hint").innerText());
+  await kale.dispatchEvent("main", "dragover", { dataTransfer: carried });
+  await kale.dispatchEvent("main", "drop", { dataTransfer: carried });
+  check("a file dropped on the page is added like a chosen one", (await eventually(async () => (await namesOf(docList(kale))).includes("|Menu board.txt|"), 30000)) && (await kale.locator(".upload.upload-dragging").count()) === 0 && (await rowsOf(docList(kale))).includes(`Menu board.txt / Text · 35 bytes / Uploaded by Kale · Date added ${today()}`), (await rowsOf(docList(kale))).join(" || "));
+
+  // The search by name and the filters.
+  const findForm = (page) => page.locator("form.documents-find");
+  const searchDocs = async (page, words) => {
+    await findForm(page).getByRole("searchbox", { name: "Search documents by name" }).fill(words);
+    await findForm(page).getByRole("button", { name: "Search", exact: true }).click();
+    await page.waitForURL(/\/documents\?q=/);
+  };
+  await searchDocs(kale, "PLAN floor");
+  check("the box searches by name: every word must be in it, capitals ignored", (await eventually(async () => (await namesOf(docList(kale))) === "Greenhouse floor plan.pdf")) && (await findForm(kale).getByRole("searchbox").inputValue()) === "PLAN floor", await namesOf(docList(kale)));
+  await searchDocs(kale, "zebra");
+  check("a search that finds nothing says so, and keeps the box and Clear", (await eventually(() => mainOf(kale).getByText('No documents have a name with "zebra" in it.', { exact: true }).isVisible())) && (await docList(kale).count()) === 0 && (await sortNav(kale).count()) === 0 && (await findForm(kale).getByRole("link", { name: "Clear" }).isVisible()));
+  await findForm(kale).getByRole("link", { name: "Clear" }).click();
+  await kale.waitForURL(`${BASE_URL}/documents`);
+  await findForm(kale).locator("details.filters > summary").click();
+  await findForm(kale).getByLabel("Business").selectOption({ label: "Garden Center" });
+  await findForm(kale).getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/business=garden_center/);
+  check("the Business filter also shows what is marked Both", (await eventually(async () => (await namesOf(docList(kale))) === "Greenhouse floor plan.pdf|Patio wiring quote.pdf|Staff handbook draft.docx")) && (await findForm(kale).locator("details.filters > summary").innerText()) === "Filters (in use)", await namesOf(docList(kale)));
+  await sortNav(kale).getByRole("link", { name: "Date added", exact: true }).click();
+  await kale.waitForURL(/sort=date/);
+  check("choosing another order keeps the filter", (await eventually(async () => (await namesOf(docList(kale))) === "Staff handbook draft.docx|Patio wiring quote.pdf|Greenhouse floor plan.pdf")) && new URL(kale.url()).search === "?business=garden_center&sort=date", `${kale.url()} / ${await namesOf(docList(kale))}`);
+  await shot(kale, "p4-desktop-47-documents-filter", { fullPage: true });
+
+  // ------------------------------------------------------------------
+  section("31. A document's page: the file, its facts, Edit, linked sections, Remove and Restore");
+  // Which parts of a file the page asks the app for, while a page is opened.
+  const fileAsks = [];
+  const noteAsks = (response) => {
+    if (/\/documents\/[0-9a-f-]{36}\/file/.test(response.url())) fileAsks.push(`${response.status()} ${response.request().headers().range ? "a part" : "the whole file"}`);
+  };
+  const pdfStatus = (page) => page.locator(".pdf-pages [role=status]");
+  const pageDrawn = (page, words) => eventually(async () => (await pdfStatus(page).innerText()) === words, 30000);
+  // How much of the canvas is dark: nothing at all on a page that was not drawn.
+  const darkDots = (page) =>
+    page.locator("canvas.pdf-page").evaluate((canvas) => {
+      const dots = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      let dark = 0;
+      for (let at = 0; at < dots.length; at += 4) if (dots[at + 3] > 0 && dots[at] < 110 && dots[at + 1] < 130) dark += 1;
+      return dark;
+    });
+  const errorsBefore = errors.length;
+  await openDocuments(kale);
+  kale.on("response", noteAsks);
+  await openDocument(kale, "Lease, signed.pdf");
+  const leaseUrl = kale.url();
+  const leasePath = new URL(leaseUrl).pathname;
+  check("a PDF is drawn on the document's own page: page one first, with how many pages there are", (await pageDrawn(kale, "Page 1 of 2")) && (await darkDots(kale)) > 1000 && (await kale.locator("canvas.pdf-page").getAttribute("aria-label")) === "Page 1 of Lease, signed.pdf", `${await saysOf(pdfStatus(kale))} / ${await darkDots(kale).catch(() => "no canvas")} dark dots`);
+  kale.off("response", noteAsks);
+  check("it is drawn by the page itself, never in a frame, and the file is fetched in parts", (await mainOf(kale).locator("iframe, embed, object").count()) === 0 && fileAsks.length > 0 && fileAsks.every((ask) => ask === "206 a part"), fileAsks.join(", "));
+  const pagesOf = async (page) => `${await page.getByRole("button", { name: "Previous page" }).isDisabled() ? "no previous" : "previous"} / ${await page.getByRole("button", { name: "Next page" }).isDisabled() ? "no next" : "next"}`;
+  const firstPageDots = await darkDots(kale);
+  check("on page one Previous page is grayed out", (await pagesOf(kale)) === "no previous / next", await pagesOf(kale));
+  await kale.getByRole("button", { name: "Next page" }).click();
+  check("Next page draws page two", (await pageDrawn(kale, "Page 2 of 2")) && (await pagesOf(kale)) === "previous / no next" && (await darkDots(kale)) > 1000 && (await darkDots(kale)) !== firstPageDots, `${await saysOf(pdfStatus(kale))} / ${await pagesOf(kale)} / ${await darkDots(kale)} against ${firstPageDots}`);
+  check("showing a PDF reported no error in the browser", errors.length === errorsBefore, errors.slice(errorsBefore).join(" | "));
+  const download = mainOf(kale).getByRole("link", { name: "Download", exact: true });
+  check("Download stands under the preview and leads to the file itself", (await leadsTo(download)) === `${leasePath}/file?download=1`, await leadsTo(download));
+  let served = await kale.request.get(`${BASE_URL}${leasePath}/file?download=1`);
+  check("the download is the file byte for byte, sent as a PDF under the document's name, and never kept by the browser", served.status() === 200 && Buffer.compare(await served.body(), LEASE_FILE) === 0 && served.headers()["content-type"] === "application/pdf" && /^attachment; .*Lease, signed\.pdf/.test(served.headers()["content-disposition"]) && served.headers()["x-content-type-options"] === "nosniff" && served.headers()["cache-control"] === "private, no-store", `${served.status()} ${JSON.stringify(served.headers())}`);
+  check("its facts: type, size, business, who uploaded it and when", (await factsOf(kale)) === `Type: PDF | Size: ${sizeOf(LEASE_FILE)} | Business: None | Uploaded by: Kale | Date added: ${today()}` && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  check("and where it is used: nowhere yet", (await headings(kale)) === "Linked sections (0)|Linked records (0)" && (await mainOf(kale).getByText("This document is not linked to a section of the manual.", { exact: true }).isVisible()) && (await mainOf(kale).getByText("This document was not added to a note, a quote, a payment or a proposal. A file gets onto one of those with “Add file” on its own page.", { exact: true }).isVisible()), await headings(kale));
+  await kale.getByRole("button", { name: "Previous page" }).click();
+  await pageDrawn(kale, "Page 1 of 2");
+  await shot(kale, "p4-desktop-48-document-pdf", { fullPage: true });
+
+  // A picture is shown; a kind the app does not show is a download.
+  await openDocuments(kale);
+  await openDocument(kale, "Front counter.png");
+  const picture = mainOf(kale).locator("img.document-picture");
+  check("a picture is shown on its page", (await eventually(() => picture.evaluate((img) => img.complete && img.naturalWidth === 640))) && (await picture.getAttribute("alt")) === "Front counter.png" && (await mainOf(kale).locator("canvas").count()) === 0 && (await factsOf(kale)).startsWith(`Type: Photo | Size: ${SEED_SIZES.counter} | Business: Coffee Shop | Uploaded by: Casey | Date added: ${addedOn(9)}`), await factsOf(kale));
+  await shot(kale, "p4-desktop-49-document-picture", { fullPage: true });
+  await openDocuments(kale);
+  await openDocument(kale, APRONS);
+  const apronsPath = new URL(kale.url()).pathname;
+  served = await kale.request.get(`${BASE_URL}${apronsPath}/file`);
+  check("a kind of file the app does not show says so, and is always a download", (await saysOf(kale.locator(".document-preview p.muted"))) === "A CSV file is not shown on this page. Download it to open it on your device." && (await mainOf(kale).locator("canvas, img").count()) === 0 && /^attachment; /.test(served.headers()["content-disposition"]) && (await historyOf(kale)) === `Added by Kale, ${addedOn(5)} · Last changed by Kale, ${today()}`, `${await saysOf(kale.locator(".document-preview p.muted"))} / ${served.headers()["content-disposition"]} / ${await historyOf(kale)}`);
+
+  // Edit: the name and the business.
+  const LEASE = "Lease for the shop, signed.pdf";
+  await kale.goto(leaseUrl);
+  await editLink(kale).click();
+  await kale.getByRole("heading", { level: 1, name: "Edit document" }).waitFor();
+  const editDoc = (page) => page.getByRole("form", { name: "Edit document" });
+  const heldByDocForm = async (form) => `${await form.getByLabel("Name", { exact: true }).inputValue()} / ${await chosenIn(form.getByRole("group", { name: "Business" }))}`;
+  check("Edit offers the name and the business, and nothing else", (await heldByDocForm(editDoc(kale))) === "Lease, signed.pdf / None" && (await editDoc(kale).locator("input[type=text], select, textarea, input[type=file]").count()) === 1, await heldByDocForm(editDoc(kale)));
+  await editDoc(kale).getByLabel("Name", { exact: true }).fill("");
+  await editDoc(kale).getByRole("group", { name: "Business" }).getByText("Both", { exact: true }).click();
+  await editDoc(kale).getByRole("button", { name: "Save changes" }).click();
+  check("a document cannot lose its name: the refusal keeps what was chosen", (await eventually(async () => (await alertText(editDoc(kale))) === 'Fill in "Name" before saving.')) && (await heldByDocForm(editDoc(kale))) === " / Both", `${await alertText(editDoc(kale))} / ${await heldByDocForm(editDoc(kale))}`);
+  await editDoc(kale).getByLabel("Name", { exact: true }).fill(LEASE);
+  await editDoc(kale).getByRole("button", { name: "Save changes" }).click();
+  await kale.getByRole("heading", { level: 1, name: LEASE, exact: true }).waitFor();
+  check("after Save changes the page shows the new name and business, and who changed it", kale.url() === leaseUrl && (await factsOf(kale)).includes("| Business: Both |") && (await historyOf(kale)) === `Added by Kale, ${today()} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  // Two people: Casey has the form open while Kale changes the document.
+  await casey.goto(`${leaseUrl}/edit`);
+  await editDoc(casey).getByLabel("Name", { exact: true }).waitFor();
+  await editLink(kale).click();
+  await editDoc(kale).getByLabel("Name", { exact: true }).fill("Shop lease.pdf");
+  await editDoc(kale).getByRole("button", { name: "Save changes" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Shop lease.pdf", exact: true }).waitFor();
+  await editDoc(casey).getByRole("group", { name: "Business" }).getByText("Garden Center", { exact: true }).click();
+  await editDoc(casey).getByRole("button", { name: "Save changes" }).click();
+  check("someone else's change in the meantime is said in a sentence, and the form keeps what was chosen", (await eventually(async () => (await alertText(editDoc(casey))) === "Kale changed this document while you had it open. Press Save again to replace their changes with what is in this form, or leave the page to keep theirs.")) && (await heldByDocForm(editDoc(casey))) === `${LEASE} / Garden Center`, `${await alertText(editDoc(casey))} / ${await heldByDocForm(editDoc(casey))}`);
+  await editDoc(casey).getByRole("button", { name: "Save changes" }).click();
+  await casey.getByRole("heading", { level: 1, name: LEASE, exact: true }).waitFor();
+  check("the second press goes through", (await factsOf(casey)).includes("| Business: Garden Center |") && (await historyOf(casey)) === `Added by Kale, ${today()} · Last changed by Casey, ${today()}`, `${await factsOf(casey)} / ${await historyOf(casey)}`);
+
+  // Link to a section, and Take off.
+  await kale.goto(leaseUrl);
+  await kale.getByRole("heading", { level: 1, name: LEASE, exact: true }).waitFor();
+  const linkForm = (page) => page.getByRole("form", { name: "Link to a section" });
+  const sectionBox = (page) => linkForm(page).getByLabel("Link to a section");
+  const sectionLinks = (page) => page.getByRole("list", { name: "Linked sections" });
+  const linkTo = async (page, name) => {
+    await sectionBox(page).selectOption(await sectionBox(page).locator("option").filter({ hasText: name }).getAttribute("value"));
+    await linkForm(page).getByRole("button", { name: "Link", exact: true }).click();
+  };
+  await linkForm(kale).getByRole("button", { name: "Link", exact: true }).click();
+  check("Link with no section chosen says to choose one", (await eventually(async () => (await alertText(linkForm(kale))) === "Choose a section to link this document to.")) && (await shownIn(sectionBox(kale))) === "Choose a section", await alertText(linkForm(kale)));
+  await linkTo(kale, "5.2 Signage");
+  check("a linked section is named on the document's page, with a link to it, and is no longer offered", (await eventually(async () => (await headings(kale)).startsWith("Linked sections (1)|"))) && (await linksOf(sectionLinks(kale))) === "5.2 Signage" && !(await optionsOf(sectionBox(kale))).includes("5.2 Signage") && (await optionsOf(sectionBox(kale))).includes("5.1 Construction") && (await linkForm(kale).getByRole("alert").count()) === 0, `${await headings(kale)} / ${await linksOf(sectionLinks(kale)).catch(() => "no list")}`);
+  await linkTo(kale, "5.1 Construction");
+  check("a document can be linked to several sections; they stand in the order of the manual", await eventually(async () => (await linksOf(sectionLinks(kale))) === "5.1 Construction|5.2 Signage"), await linksOf(sectionLinks(kale)));
+  await shot(kale, "p4-desktop-50-document-linked", { fullPage: true });
+  await sectionLinks(kale).getByRole("button", { name: "Take off 5.1 Construction" }).click();
+  check("Take off ends one link; the section can be chosen again", (await eventually(async () => (await linksOf(sectionLinks(kale))) === "5.2 Signage")) && (await optionsOf(sectionBox(kale))).includes("5.1 Construction"), await linksOf(sectionLinks(kale)));
+  await goToSection(kale, "Facility and Buildout", "5.2 Signage");
+  const linkedParts = async (page) => (await linked(page).getByRole("heading", { level: 3 }).allInnerTexts()).join("|");
+  rows = await rowsOf(linked(kale).getByRole("list", { name: "Linked documents" }));
+  check("the section's page lists the document under Linked records, without repeating the section", (await linkedParts(kale)).endsWith("|Documents (1)") && rows.join(" || ") === `${LEASE} / PDF · ${sizeOf(LEASE_FILE)} · Garden Center / Uploaded by Kale · Date added ${today()}` && (await linked(kale).getByRole("button").count()) === 0, `${await linkedParts(kale)} / ${rows.join(" || ")}`);
+  await shot(kale, "p4-desktop-51-linked-documents", { fullPage: true });
+  await goToSection(kale, "Facility and Buildout", "5.1 Construction");
+  check("a section it was taken off no longer lists it", !(await linkedParts(kale)).includes("Documents"), await linkedParts(kale));
+  await openDocuments(kale, "?sort=section");
+  check("by section: what is linked stands first, in the order of the manual, and says its sections", (await namesOf(docList(kale))).startsWith(`${LEASE}|${APRONS}|`) && (await rowsOf(docList(kale)))[0] === `${LEASE} / PDF · ${sizeOf(LEASE_FILE)} · Garden Center / Uploaded by Kale · Date added ${today()} / Linked sections: 5.2 Signage` && (await metaOf(kale)) === "By linked section, in the order of the manual; documents linked to no section are last.", `${await metaOf(kale)} / ${(await rowsOf(docList(kale)))[0]}`);
+  await findForm(kale).locator("details.filters > summary").click();
+  await findForm(kale).getByLabel("Section").selectOption(await findForm(kale).getByLabel("Section").locator("option").filter({ hasText: "5 Facility and Buildout" }).getAttribute("value"));
+  await findForm(kale).getByRole("button", { name: "Apply" }).click();
+  await kale.waitForURL(/section=/);
+  check("the Section filter takes a section and everything under it", await eventually(async () => (await namesOf(docList(kale))) === LEASE), await namesOf(docList(kale)));
+
+  // Remove and Restore.
+  await openDocuments(kale);
+  await openDocument(kale, "Menu board.txt");
+  const menuUrl = kale.url();
+  const menuPath = new URL(menuUrl).pathname;
+  await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+  check("Remove asks in place, and says what else it hides", (await kale.locator(".record-remove-question p").innerText()) === "Remove this document? It is hidden, not deleted, and can be restored from the list of documents. Until then it is also hidden on every note, quote, payment, proposal and section it was added to.", await kale.locator(".record-remove-question p").innerText());
+  await kale.getByRole("button", { name: "Remove document", exact: true }).click();
+  const docRemovedNotice = kale.locator(".notice").filter({ hasText: /^Removed by / });
+  await docRemovedNotice.waitFor();
+  check("a removed document's page says so, and offers Restore and nothing else to change", plainSpaces(await docRemovedNotice.locator("p").innerText()) === `Removed by Kale, ${today()}. This document is hidden from the library, from search and from everywhere it was added. Nothing was deleted.` && (await docRemovedNotice.getByRole("button", { name: "Restore" }).isVisible()) && (await editLink(kale).count()) === 0 && (await linkForm(kale).count()) === 0 && (await mainOf(kale).getByRole("button", { name: /^(Remove|Take off)/ }).count()) === 0, await docRemovedNotice.innerText());
+  served = await kale.request.get(`${BASE_URL}${menuPath}/file`);
+  check("an Owner can still get the file, to look at it before restoring", served.status() === 200 && (await served.text()).startsWith("Soup of the day"), `${served.status()}`);
+  await openDocuments(kale);
+  check("it is gone from the library, and in the Removed fold at its foot", !(await namesOf(docList(kale))).includes("Menu board") && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && (await namesOf(fold(kale, "Removed"))) === "Menu board.txt" && (await fold(kale, "Removed").locator("p.muted").first().textContent()) === REMOVED_NOTE("documents"), `${await namesOf(docList(kale))} / ${await saysOf(fold(kale, "Removed").locator("summary"))}`);
+  await fold(kale, "Removed").locator("summary").click();
+  rows = await rowsOf(fold(kale, "Removed"));
+  check("its row there says what it is and who removed it", rows.join(" || ") === `Menu board.txt / Text · 35 bytes · Removed by Kale, ${today()}`, rows.join(" || "));
+  await shot(kale, "p4-desktop-52-documents-removed", { fullPage: true });
+  await fold(kale, "Removed").getByRole("button", { name: "Restore Menu board.txt" }).click();
+  check("Restore puts it back in the library", (await eventually(async () => (await namesOf(docList(kale))).includes("|Menu board.txt|"))) && (await fold(kale, "Removed").count()) === 0, await namesOf(docList(kale)));
+
+  // ------------------------------------------------------------------
+  section("32. Files on a quote, a payment, a proposal and a note");
+  const filesOf = (page) => page.locator("section.record-files");
+  const filesHead = (page) => filesOf(page).getByRole("heading", { level: 2 }).innerText();
+  const fileRows = (page) => rowsOf(filesOf(page).locator("ul.record-list"));
+  const addFile = (page) => filesOf(page).getByRole("button", { name: "Add file", exact: true });
+  // Answering the question a button asks in place.
+  const answer = (page, words) => page.locator(".action-confirm").getByRole("button", { name: words, exact: true }).click();
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Patio wiring", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Patio wiring", exact: true }).waitFor();
+  const wiringQuoteUrl = kale.url();
+  const W_QUOTE_FILE = () => `Patio wiring quote.pdf / PDF · ${SEED_SIZES.wiring} · Added by Casey, ${addedOn(12)}`;
+  check("a quote's page lists its files, each leading to the document", (await filesHead(kale)) === "Files (1)" && (await fileRows(kale)).join(" || ") === W_QUOTE_FILE() && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(filesOf(kale).getByRole("link", { name: "Patio wiring quote.pdf" }))), `${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+  check("Add file is the same file box as Upload, on the quote's page and not in its form", (await filesOf(kale).locator("input[type=file]").count()) === 1 && (await inputFacts(filesOf(kale).locator("input[type=file]"))) === UPLOAD_INPUT, await inputFacts(filesOf(kale).locator("input[type=file]")));
+  await kale.goto(`${wiringQuoteUrl}/edit`);
+  await kale.getByRole("form", { name: "Edit quote" }).getByLabel("Project").waitFor();
+  check("the quote's form has no file box: a phone that reloads the page with its camera open loses nothing typed", (await mainOf(kale).locator("input[type=file]").count()) === 0 && (await mainOf(kale).getByRole("button", { name: /Add file|Upload/ }).count()) === 0);
+  await kale.goto(wiringQuoteUrl);
+  await addFile(kale).waitFor();
+  const sentOnQuote = await filesSentWhile(kale, async () => {
+    await chooseFiles(kale, addFile(kale), [pngFile("Panel photo.png"), { name: "notes.html", mimeType: "text/html", buffer: Buffer.from("<p>no</p>") }]);
+    await eventually(async () => (await filesHead(kale)) === "Files (2)" && !/Sending|Waiting for its turn/.test(await filesOf(kale).innerText()), 60000);
+  });
+  check("a file chosen with Add file is sent at once and listed on the quote", sentOnQuote === 2 && (await filesHead(kale)) === "Files (2)" && (await fileRows(kale)).join(" || ") === `${W_QUOTE_FILE()} || Panel photo.png / Photo · ${sizeOf(PHOTO_FILE)} · Added by Kale, ${today()}`, `${sentOnQuote} sent / ${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+  check("a file that is refused says why right there, and is not added", (await linesOf(filesOf(kale).locator(".upload-list > li"))).join(" || ") === 'notes.html / "notes.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.', (await linesOf(filesOf(kale).locator(".upload-list > li"))).join(" || "));
+  await shot(kale, "p4-desktop-53-quote-files", { fullPage: true });
+  await filesOf(kale).getByRole("link", { name: "Panel photo.png" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Panel photo.png", exact: true }).waitFor();
+  const recordLinks = (page) => page.getByRole("list", { name: "Linked records" });
+  check("the document takes the quote's business, and its page names the quote it is on, with a link back", (await factsOf(kale)).includes("| Business: Garden Center |") && (await headings(kale)) === "Linked sections (0)|Linked records (1)" && (await rowsOf(recordLinks(kale))).join(" || ") === `${WIRING_QUOTE} / Quote` && (await leadsTo(recordLinks(kale).getByRole("link", { name: WIRING_QUOTE }))) === new URL(wiringQuoteUrl).pathname, `${await factsOf(kale)} / ${await headings(kale)} / ${(await rowsOf(recordLinks(kale))).join(" || ")}`);
+  await kale.goto(wiringQuoteUrl);
+  await filesOf(kale).getByRole("button", { name: "Take off Panel photo.png" }).click();
+  check("Take off asks first, in place", (await kale.locator(".action-confirm p").innerText()) === 'Take "Panel photo.png" off this quote? The file stays in Documents. To have it here again, it has to be added again.', await kale.locator(".action-confirm p").innerText());
+  await answer(kale, "Keep it");
+  check("Keep it leaves the file on the quote", (await filesHead(kale)) === "Files (2)" && (await kale.locator(".action-confirm").count()) === 0);
+  await filesOf(kale).getByRole("button", { name: "Take off Panel photo.png" }).click();
+  await answer(kale, "Take off");
+  check("Take off takes the file off the quote", await eventually(async () => (await filesHead(kale)) === "Files (1)" && (await fileRows(kale)).join(" || ") === W_QUOTE_FILE()), `${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+  await openDocuments(kale);
+  check("and the document stays in the library, linked to nothing", (await rowsOf(docList(kale))).includes(`Panel photo.png / Photo · ${sizeOf(PHOTO_FILE)} · Garden Center / Uploaded by Kale · Date added ${today()}`), (await rowsOf(docList(kale))).join(" || "));
+
+  // The quotes for one project, side by side: each with its files.
+  await openList(kale, "/quotes", "Quotes");
+  await quoteList(kale).getByRole("link", { name: "Lighted sign for the coffee window", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Lighted sign for the coffee window", exact: true }).waitFor();
+  await chooseFiles(kale, addFile(kale), [pdfFile("Sign drawing.pdf")]);
+  await eventually(async () => (await filesHead(kale)) === "Files (1)", 60000);
+  await mainOf(kale).getByRole("link", { name: /^Compare \(\d\)$/ }).first().click();
+  await kale.waitForURL(/\/quotes\/compare\?/);
+  await kale.getByRole("heading", { level: 1 }).filter({ hasText: /lighted sign/i }).waitFor();
+  const compareFiles = async (page) => (await page.locator(".record-facts > div").filter({ has: page.locator("dt", { hasText: /^Files$/ }) }).locator("dd").allInnerTexts()).map((text) => plainSpaces(text).replace(/\s+/g, " ").trim()).sort().join(" | ");
+  const comparedUrl = kale.url();
+  const comparedFiles = await compareFiles(kale);
+  check("the side-by-side page lists each quote's files with its long parts, and says None where a quote has none", /^(None \| )+Sign drawing\.pdf \(PDF, \d+ bytes\)$/.test(await compareFiles(kale)) && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(mainOf(kale).getByRole("link", { name: "Sign drawing.pdf" }))) && (await controlsOf(kale)) === "", await compareFiles(kale));
+  await shot(kale, "p4-desktop-54-compare-files", { fullPage: true });
+
+  // A payment: the receipt.
+  await openList(kale, "/payments", "Payments");
+  await paymentList(kale).locator(".title").first().click();
+  await kale.waitForURL(new RegExp(`/payments/${ID}$`));
+  await addFile(kale).waitFor();
+  const paidUrl = kale.url();
+  const paidTitle = await kale.getByRole("heading", { level: 1 }).innerText();
+  const paidBusiness = (await factsOf(kale)).match(/Business: ([^|]+) \|/)[1];
+  check("a payment with no files says so", (await filesHead(kale)) === "Files (0)" && (await filesOf(kale).locator("p.muted").innerText()) === "No files have been added to this payment.", `${await filesHead(kale)} / ${await saysOf(filesOf(kale).locator("p.muted"))}`);
+  await chooseFiles(kale, addFile(kale), [pngFile("Receipt 0042.png")]);
+  check("the receipt is added to the payment from its page", (await eventually(async () => (await filesHead(kale)) === "Files (1)", 60000)) && (await fileRows(kale)).join(" || ") === `Receipt 0042.png / Photo · ${sizeOf(PHOTO_FILE)} · Added by Kale, ${today()}`, `${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+  await shot(kale, "p4-desktop-55-payment-files", { fullPage: true });
+  await filesOf(kale).getByRole("link", { name: "Receipt 0042.png" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Receipt 0042.png", exact: true }).waitFor();
+  check("the receipt's page names the payment, and it has the payment's business", (await rowsOf(recordLinks(kale))).join(" || ") === `${paidTitle} / Payment` && (await factsOf(kale)).includes(`| Business: ${paidBusiness} |`) && (await leadsTo(recordLinks(kale).getByRole("link", { name: paidTitle }))) === new URL(paidUrl).pathname, `${(await rowsOf(recordLinks(kale))).join(" || ")} / ${await factsOf(kale)}`);
+
+  // A note: any Owner adds a file to it, also to a note someone else wrote.
+  const fileLines = async (note) => (await linesOf(note.locator(".note-file"))).join(" | ");
+  await kale.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
+  await signNote(kale).waitFor();
+  check("under a note someone else wrote an Owner has Add file too, beside Sort, Add comment, Propose, To-do and Remove", (await noteActionsOf(signNote(kale))) === "Sort|Add comment|Propose|To-do|Add file|Remove", await noteActionsOf(signNote(kale)));
+  await chooseFiles(kale, signNote(kale).getByRole("button", { name: /^Add file to / }), [pngFile("Bracket photo.png"), { name: "Bracket sizes.txt", mimeType: "text/plain", buffer: Buffer.from("12 inch, black\n") }]);
+  check("files added to a note are listed under it, each a link to the document, with Take off", (await eventually(async () => (await fileLines(signNote(kale))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)}) / Take off | File: Bracket sizes.txt (Text, 15 bytes) / Take off`, 60000)) && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(signNote(kale).getByRole("link", { name: "Bracket photo.png" }))), await fileLines(signNote(kale)));
+  await signNote(kale).getByRole("button", { name: "Take off Bracket sizes.txt" }).click();
+  check("Take off on a note asks first too", (await signNote(kale).locator(".action-confirm p").innerText()) === 'Take "Bracket sizes.txt" off this note? The file stays in Documents. To have it here again, it has to be added again.', await signNote(kale).locator(".action-confirm p").innerText());
+  await answer(kale, "Take off");
+  check("and then takes the file off the note", await eventually(async () => (await fileLines(signNote(kale))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)}) / Take off`), await fileLines(signNote(kale)));
+  await shot(kale, "p4-desktop-56-note-files", { fullPage: true });
+  await signNote(kale).getByRole("link", { name: "Bracket photo.png" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Bracket photo.png", exact: true }).waitFor();
+  check("the document takes the note's business, and its page names the note with a link to its day", (await factsOf(kale)).includes("| Business: Coffee Shop |") && (await rowsOf(recordLinks(kale))).join(" || ") === `Note by Casey, ${addedOn(2)} / Note` && (await leadsTo(recordLinks(kale).locator(".title"))).startsWith(`/daily-log/${signNoteDay}`), `${await factsOf(kale)} / ${(await rowsOf(recordLinks(kale))).join(" || ")} / ${await leadsTo(recordLinks(kale).locator(".title"))}`);
+  await goToSection(kale, "Facility and Buildout", "5.2 Signage");
+  const discussed = (page) => page.locator(".discussion-box").getByRole("article", { name: /^Note by Casey/ }).filter({ hasText: "bracket size" });
+  check("the note's file shows in the Discussion of its section too, where nothing is taken off", (await fileLines(discussed(kale))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)})` && (await discussed(kale).getByRole("button", { name: /Take off|Add file/ }).count()) === 0, await fileLines(discussed(kale)));
+  await navOf(kale).getByRole("link", { name: "Today", exact: true }).click();
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  check("a note's author has seven actions under it, Add file among them", (await noteActionsOf(snowNote(kale))) === "Sort|Add comment|Propose|To-do|Add file|Edit|Remove", await noteActionsOf(snowNote(kale)));
+
+  // A proposal: supporting papers. They can no longer be taken off once it is decided.
+  await kale.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
+  await signNote(kale).getByRole("link", { name: "Bracket size goes on every sign order" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Bracket size goes on every sign order" }).waitFor();
+  const bracketProposalUrl = kale.url();
+  check("a proposal's page has Files too, and shows the files of the notes it was made from", (await filesHead(kale)) === "Files (0)" && (await filesOf(kale).locator("p.muted").innerText()) === "No files have been added to this proposal." && (await fileLines(kale.getByRole("article", { name: /^Note by Casey/ }))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)})`, `${await filesHead(kale)} / ${await fileLines(kale.getByRole("article", { name: /^Note by Casey/ }))}`);
+  const proposalStatus = await mainOf(kale).locator(".page-head").innerText();
+  await chooseFiles(kale, addFile(kale), [pdfFile("Bracket sketch.pdf")]);
+  check("a file added to a proposal is listed there, can be taken off while it is open, and changes nothing about the proposal itself", (await eventually(async () => (await filesHead(kale)) === "Files (1)", 60000)) && (await fileRows(kale)).join(" || ") === `Bracket sketch.pdf / PDF · ${sizeOf(LEASE_FILE)} · Added by Kale, ${today()}` && (await filesOf(kale).getByRole("button", { name: "Take off Bracket sketch.pdf" }).isVisible()) && (await mainOf(kale).locator(".page-head").innerText()) === proposalStatus && (await filesOf(kale).locator(".record-files-note").count()) === 0, `${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+  await kale.getByRole("button", { name: "Approve", exact: true }).click();
+  await eventually(() => kale.getByRole("status").filter({ hasText: "Approved. It is official now." }).isVisible());
+  check("once the proposal is decided its files stay with it: no Take off, and the page says why", (await eventually(async () => (await filesOf(kale).getByRole("button", { name: /^Take off/ }).count()) === 0)) && (await saysOf(filesOf(kale).locator(".record-files-note"))) === "This proposal has been decided, so its files stay with it. A file can no longer be taken off." && (await fileRows(kale)).length === 1 && (await addFile(kale).isVisible()), await saysOf(filesOf(kale).locator(".record-files-note")));
+  await shot(kale, "p4-desktop-57-proposal-files", { fullPage: true });
+  await filesOf(kale).getByRole("link", { name: "Bracket sketch.pdf" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Bracket sketch.pdf", exact: true }).waitFor();
+  check("on the document's page too, the decided proposal is named without Take off", (await rowsOf(recordLinks(kale))).join(" || ") === "Bracket size goes on every sign order / Proposal" && (await recordLinks(kale).getByRole("button").count()) === 0 && (await leadsTo(recordLinks(kale).locator(".title"))) === new URL(bracketProposalUrl).pathname, (await rowsOf(recordLinks(kale))).join(" || "));
+
+  // ------------------------------------------------------------------
+  section("33. Documents in search");
+  await searchFor(kale, "lease shop");
+  const docHits = (page) => page.getByRole("region", { name: "Documents", exact: true });
+  check("search finds a document by its name, says what it is, and leads to it", (await hitsOf(kale, "Documents")) === LEASE && plainSpaces(await saysOf(docHits(kale).locator("li p.muted"))) === `PDF · ${sizeOf(LEASE_FILE)} · Garden Center · Added by Kale, ${today()}` && (await leadsTo(docHits(kale).getByRole("link", { name: LEASE }))) === leasePath, `${await hitsOf(kale, "Documents")} / ${await saysOf(docHits(kale).locator("li p.muted"))}`);
+  await searchFor(kale, "bracket");
+  check("documents stand in a group of their own, after the other records, the newest first", (await hitsOf(kale, "Documents")) === "Bracket sketch.pdf|Bracket sizes.txt|Bracket photo.png" && (await mainOf(kale).getByRole("heading", { level: 2 }).allInnerTexts()).at(-1).startsWith("Documents"), `${await hitsOf(kale, "Documents")} / ${(await mainOf(kale).getByRole("heading", { level: 2 }).allInnerTexts()).join("|")}`);
+  await shot(kale, "p4-desktop-58-search-documents", { fullPage: true });
+  await searchFor(kale, "bracket", "&business=garden_center");
+  check("the Business filter of search narrows documents as well", (await hitsOf(kale, "Documents")) === "no group" || !(await hitsOf(kale, "Documents")).includes("Bracket photo.png"), await hitsOf(kale, "Documents"));
+  await searchFor(kale, "soup of the day");
+  check("what is inside a file is not searched", (await hitsOf(kale, "Documents")) === "no group", await hitsOf(kale, "Documents"));
+  await kale.goto(menuUrl);
+  await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+  await kale.getByRole("button", { name: "Remove document", exact: true }).click();
+  await docRemovedNotice.waitFor();
+  await searchFor(kale, "menu board");
+  check("a removed document is not found", (await hitsOf(kale, "Documents")) === "no group", await hitsOf(kale, "Documents"));
+  check("the foot of the search page says that documents are found by their names", (await mainOf(kale).locator("p.muted.small").last().innerText()) === "Search covers section names, official text, proposals, notes and comments, and the records: to-dos, quotes, vendors, payments, order deadlines, the milestones of the timeline and the names of documents. Amounts are not searched, and neither is what is inside a file.", await mainOf(kale).locator("p.muted.small").last().innerText());
+  // A removed document also leaves every record it was on, and comes back when restored.
+  await kale.goto(paidUrl);
+  await addFile(kale).waitFor();
+  await filesOf(kale).getByRole("link", { name: "Receipt 0042.png" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Receipt 0042.png", exact: true }).waitFor();
+  const receiptUrl = kale.url();
+  await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+  await kale.getByRole("button", { name: "Remove document", exact: true }).click();
+  await docRemovedNotice.waitFor();
+  await kale.goto(paidUrl);
+  await addFile(kale).waitFor();
+  check("a removed document disappears from the record it was on", (await filesHead(kale)) === "Files (0)", await filesHead(kale));
+  await kale.goto(receiptUrl);
+  await docRemovedNotice.getByRole("button", { name: "Restore" }).click();
+  await editLink(kale).waitFor();
+  await kale.goto(paidUrl);
+  await addFile(kale).waitFor();
+  check("and is back there when it is restored", (await filesHead(kale)) === "Files (1)" && (await fileRows(kale))[0].startsWith("Receipt 0042.png / "), `${await filesHead(kale)}`);
+
+  // ------------------------------------------------------------------
+  section("34. An Advisor opens every file and uploads nothing");
+  await navOf(karen).getByRole("link", { name: "Documents", exact: true }).click();
+  await karen.getByRole("heading", { level: 1, name: "Documents", exact: true }).waitFor();
+  await openDocuments(kale);
+  check("an Advisor sees the whole library, with its search box, filters and orders, and no Upload, no Rename and no Removed fold", (await namesOf(docList(karen))) === (await namesOf(docList(kale))) && (await namesOf(docList(karen))).includes(LEASE) && (await controlsOf(karen)) === "input:Search documents by name|button:Search|select:business|select:section|button:Apply" && (await ownerControls(karen)) === 0 && (await mainOf(karen).locator("input[type=file]").count()) === 0 && (await fold(karen, "Removed").count()) === 0 && (await sortWords(karen)) === (await sortWords(kale)), `${await controlsOf(karen)} / ${await namesOf(docList(karen))}`);
+  await shot(karen, "p4-desktop-59-advisor-documents", { fullPage: true });
+  await openDocument(karen, LEASE);
+  check("she opens a document: the PDF is drawn, and Download is there", (await pageDrawn(karen, "Page 1 of 2")) && (await darkDots(karen)) > 1000 && (await leadsTo(mainOf(karen).getByRole("link", { name: "Download", exact: true }))) === `${leasePath}/file?download=1`, `${await saysOf(pdfStatus(karen))}`);
+  served = await karen.request.get(`${BASE_URL}${leasePath}/file?download=1`);
+  check("she can download the file itself", served.status() === 200 && Buffer.compare(await served.body(), LEASE_FILE) === 0, `${served.status()}`);
+  check("its page shows her the facts and where it is used, with nothing to change: no Edit, Remove, Link or Take off", (await controlsOf(karen)) === "button:Previous page|button:Next page" && (await ownerControls(karen)) === 0 && (await linksOf(sectionLinks(karen))) === "5.2 Signage" && (await factsOf(karen)).startsWith("Type: PDF | "), `${await controlsOf(karen)} / ${await factsOf(karen)}`);
+  await shot(karen, "p4-desktop-60-advisor-document", { fullPage: true });
+  landed = await landsOn(`${leaseUrl}/edit`);
+  check("the address of a document's edit form sends her back to its page", landed === `${leasePath} ${LEASE} (0 forms)`, landed);
+  // (Asked for without opening them in her browser: a page that is not there is reported there as an error.)
+  const menuPage = await karen.request.get(menuUrl);
+  served = await karen.request.get(`${BASE_URL}${menuPath}/file`);
+  check("a removed document is not there for her: neither its page nor its file", menuPage.status() === 404 && (await menuPage.text()).includes("Page not found") && !(await menuPage.text()).includes("Menu board") && served.status() === 404 && (await kale.request.get(menuUrl)).status() === 200, `${menuPage.status()} / ${served.status()}`);
+  await karen.goto(wiringQuoteUrl);
+  await karen.getByRole("heading", { level: 1, name: "Patio wiring", exact: true }).waitFor();
+  check("on a quote she sees its files and can open them, with no Add file and no Take off", (await filesHead(karen)) === "Files (1)" && (await fileRows(karen)).join(" || ") === W_QUOTE_FILE() && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await mainOf(karen).locator("input[type=file]").count()) === 0, `${await filesHead(karen)} / ${await controlsOf(karen)}`);
+  await karen.goto(paidUrl);
+  await karen.getByRole("heading", { level: 1, name: paidTitle }).waitFor();
+  check("the same on a payment", (await filesHead(karen)) === "Files (1)" && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await filesHead(karen)} / ${await controlsOf(karen)}`);
+  await karen.goto(comparedUrl);
+  await karen.getByRole("heading", { level: 1 }).filter({ hasText: /lighted sign/i }).waitFor();
+  check("and on the side-by-side page", (await compareFiles(karen)) === comparedFiles && (await controlsOf(karen)) === "", await compareFiles(karen));
+  await karen.goto(bracketProposalUrl);
+  await karen.getByRole("heading", { level: 1, name: "Bracket size goes on every sign order" }).waitFor();
+  check("on a proposal she sees its files, with no Add file", (await filesHead(karen)) === "Files (1)" && (await mainOf(karen).getByRole("button", { name: /Add file|Take off/ }).count()) === 0 && (await mainOf(karen).locator("input[type=file]").count()) === 0 && (await filesOf(karen).locator(".record-files-note").count()) === 0, await filesHead(karen));
+  await karen.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
+  await signNote(karen).waitFor();
+  check("under a note she sees its file, and has no Add file and no Take off", (await fileLines(signNote(karen))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)})` && (await noteActionsOf(signNote(karen))) === "Add comment" && (await mainOf(karen).locator("input[type=file]").count()) === 0, `${await fileLines(signNote(karen))} / ${await noteActionsOf(signNote(karen))}`);
+  await goToSection(karen, "Facility and Buildout", "5.2 Signage");
+  await searchFor(karen, "lease shop");
+  check("search finds documents for her as well", (await hitsOf(karen, "Documents")) === LEASE, await hitsOf(karen, "Documents"));
+  // Her browser sends a file to the app's own address all the same: it is refused.
+  const sendFrom = (page) =>
+    page.evaluate(async () => {
+      const answer = await fetch(`/documents/upload?key=${"a".repeat(32)}`, { method: "PUT", body: new Blob(["%PDF-1.4 not for keeping"]) });
+      return `${answer.status} ${await answer.text()}`;
+    });
+  check("ADVISOR: a file sent from her browser all the same is refused in a sentence, and nothing is kept", (await sendFrom(karen)) === '200 {"ok":false,"error":"You don\'t have permission to do that."}', await sendFrom(karen));
+  const stranger = await browser.newContext();
+  served = await stranger.request.get(`${BASE_URL}${leasePath}/file`);
+  const strangerPage = await stranger.newPage();
+  await strangerPage.goto(leaseUrl);
+  check("nothing is public: someone who is not signed in gets neither the file nor its page", served.status() === 401 && new URL(strangerPage.url()).pathname === "/login", `${served.status()} / ${strangerPage.url()}`);
+  await stranger.close();
+
+  // ------------------------------------------------------------------
+  section("35. Documents in the activity log");
+  await navOf(kale).getByRole("link", { name: "Settings" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  await kale.getByRole("link", { name: "See every change, who made it and when" }).click();
+  await kale.getByRole("heading", { level: 1, name: "Activity log" }).waitFor();
+  const docLines = [];
+  for (let turn = 0; turn < 4; turn += 1) {
+    docLines.push(...(await kale.getByRole("list", { name: "Activity" }).getByRole("listitem").allInnerTexts()));
+    const older = kale.getByRole("link", { name: "Older", exact: true });
+    if ((await older.count()) === 0) break;
+    const from = kale.url();
+    await older.click();
+    await eventually(() => kale.url() !== from);
+    await kale.getByRole("list", { name: "Activity" }).waitFor();
+    await kale.waitForTimeout(400);
+  }
+  const docLogged = (who, sentence) => docLines.some((entry) => new RegExp(`^${DATE_TIME} · ${who}\\n+${escapeRe(sentence)}$`).test(entry));
+  const expectedDocLines = [
+    ["Kale", 'Restored the document "Receipt 0042.png"'],
+    ["Kale", 'Removed the document "Receipt 0042.png"'],
+    ["Kale", 'Added the document "Bracket sketch.pdf" to the proposal: Bracket size goes on every sign order'],
+    ["Kale", `Took the document "Bracket sizes.txt" off a note from ${addedOn(2)}`],
+    ["Kale", `Added the document "Bracket photo.png" to a note from ${addedOn(2)}`],
+    ["Kale", `Added the document "Receipt 0042.png" to the payment of ${paidTitle}`],
+    ["Kale", `Took the document "Panel photo.png" off the quote "Patio wiring" (Sam Ortega, Northside Electric)`],
+    ["Kale", `Added the document "Panel photo.png" to the quote "Patio wiring" (Sam Ortega, Northside Electric)`],
+    ["Kale", 'Restored the document "Menu board.txt"'],
+    ["Kale", 'Removed the document "Menu board.txt"'],
+    ["Kale", `Took the document "${LEASE}" off 5.1 Construction`],
+    ["Kale", `Linked the document "${LEASE}" to 5.2 Signage`],
+    ["Casey", `Renamed the document "Shop lease.pdf" to "${LEASE}", and changed its business`],
+    ["Kale", `Renamed the document "${LEASE}" to "Shop lease.pdf"`],
+    ["Kale", `Renamed the document "Lease, signed.pdf" to "${LEASE}", and changed its business`],
+    ["Kale", 'Added the document "Menu board.txt"'],
+    ["Kale", `Renamed the document "apron sizes.csv" to "${APRONS}"`],
+    ["Kale", `Renamed the document "IMG_0001.png" to "${RECEIPT}"`],
+    ["Kale", 'Added the document "IMG_0001.png"'],
+    ["Kale", 'Added the document "Lease, signed.pdf"'],
+  ];
+  const docNotLogged = expectedDocLines.filter(([who, sentence]) => !docLogged(who, sentence)).map(([, sentence]) => sentence);
+  check("uploading, renaming, changing, linking, taking off, removing and restoring each leave a line that says what happened", docNotLogged.length === 0, `missing: ${docNotLogged.join(" | ")} // newest: ${docLines.slice(0, 30).join(" | ")}`);
+  check("a file that was refused left no line", !docLines.some((entry) => entry.includes("page.html") || entry.includes("Site survey")));
+  await kale.goto(`${BASE_URL}/`);
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+
+  // ------------------------------------------------------------------
+  section("36. Phone");
   // (Casey's phone, signed in since the start.)
   await mobile.getByRole("button", { name: "Open menu" }).tap();
   await goToSection(mobile, "Vendors and Purchasing", "7.1 Vendor Contacts");
@@ -2820,13 +3360,13 @@ async function main() {
   await fits("The to-do form");
   check("on a phone every box and choice of the to-do form is full size", (await tall(mobileTodoForm.locator("input.input, select"))) >= 44 && (await tall(mobileTodoForm.locator("label.check"))) >= 44 && (await height(mobileTodoForm.getByRole("button", { name: "Save changes" }))) >= 44, `${await tall(mobileTodoForm.locator("input.input, select"))} / ${await tall(mobileTodoForm.locator("label.check"))}`);
 
-  // The six actions under a note of her own.
+  // The seven actions under a note of her own (Add file is the seventh, slice 4).
   await mobile.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
   await signNote(mobile).waitFor();
   const phoneNoteActions = await signNote(mobile).locator(".note-actions > *").evaluateAll((items) =>
     items.map((el) => ({ name: el.textContent.trim(), top: Math.round(el.getBoundingClientRect().top), height: el.getBoundingClientRect().height })),
   );
-  check("on a phone a note's author has six actions, To-do among them, each at least 44 pixels tall, on at most two rows", phoneNoteActions.map((action) => action.name).join("|") === "Sort|Add comment|Propose|To-do|Edit|Remove" && phoneNoteActions.every((action) => action.height >= 44) && new Set(phoneNoteActions.map((action) => action.top)).size <= 2, JSON.stringify(phoneNoteActions));
+  check("on a phone a note's author has seven actions, To-do and Add file among them, each at least 44 pixels tall, on at most two rows", phoneNoteActions.map((action) => action.name).join("|") === "Sort|Add comment|Propose|To-do|Add file|Edit|Remove" && phoneNoteActions.every((action) => action.height >= 44) && new Set(phoneNoteActions.map((action) => action.top)).size <= 2, JSON.stringify(phoneNoteActions));
   await phoneShot("p4-phone-31-note-with-to-do");
   await fits("A Daily Log day with To-do on its notes and the to-do made from one");
 
@@ -2897,10 +3437,129 @@ async function main() {
   await phoneOrderNav.getByRole("link", { name: "Date", exact: true }).tap();
   await mobile.waitForURL(`${BASE_URL}/quotes`);
   check("on a phone Date puts the list back in its usual order", await eventually(async () => (await phoneOrderNav.locator("[aria-current]").innerText()) === "Date"));
+
+  // Documents (slice 4). A file to Documents in three taps before the phone's own chooser: the menu, Documents, Upload.
+  await mobile.goto(`${BASE_URL}/`);
+  await mobile.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  let tapsToChooser = 0;
+  await mobile.getByRole("button", { name: "Open menu" }).tap();
+  tapsToChooser += 1;
+  await navOf(mobile).getByRole("link", { name: "Documents", exact: true }).tap();
+  tapsToChooser += 1;
+  await mobile.getByRole("heading", { level: 1, name: "Documents", exact: true }).waitFor();
+  const phoneUpload = mobile.getByRole("button", { name: "Upload", exact: true });
+  await phoneUpload.waitFor();
+  await phoneShot("p4-phone-40-documents");
+  const [phoneChooser] = await Promise.all([mobile.waitForEvent("filechooser"), phoneUpload.tap()]);
+  tapsToChooser += 1;
+  check("TAPS: on a phone a file goes to Documents in three taps before the phone's own chooser (menu, Documents, Upload), and the chooser takes several files", tapsToChooser === 3 && phoneChooser.isMultiple(), `${tapsToChooser} taps`);
+  check("on a phone nothing is said about dragging, and Upload is easy to tap", !(await mobile.locator(".upload-drag-hint").isVisible()) && (await height(phoneUpload)) >= 44, `${await height(phoneUpload)}`);
+  // A photo the phone's camera named like every other.
+  await phoneChooser.setFiles([pngFile("image.png", makePng(900, 1200, [226, 220, 205]))]);
+  await mobile.getByRole("button", { name: "Rename image.png" }).first().waitFor({ timeout: 60000 });
+  await justAdded(mobile).getByRole("button", { name: "Rename image.png" }).tap();
+  const phoneRename = mobile.getByRole("form", { name: "Rename image.png" });
+  await phoneRename.getByLabel("Name", { exact: true }).waitFor();
+  await phoneShot("p4-phone-41-documents-rename");
+  await fits("Documents with a photo just added and its name being changed");
+  check("on a phone the name box, Save and Cancel of Rename are full size", (await tall(phoneRename.locator("input.input, button"))) >= 44, `${await tall(phoneRename.locator("input.input, button"))}`);
+  await phoneRename.getByLabel("Name", { exact: true }).fill("Delivery slip, mulch.png");
+  await phoneRename.getByRole("button", { name: "Save", exact: true }).tap();
+  check("on a phone a photo is given a name of its own right after it is sent", await eventually(async () => (await namesOf(docList(mobile))).includes("Delivery slip, mulch.png") && !(await namesOf(docList(mobile))).includes("image.png")), await namesOf(docList(mobile)));
+  await phoneShot("p4-phone-42-documents-list");
+  await fits("Documents");
+  check("on a phone the orders, Rename in every row, the search box and Filters are easy to tap", (await tall(sortNav(mobile).locator("a, .current"))) >= 44 && (await tall(docList(mobile).getByRole("button", { name: /^Rename / }))) >= 44 && (await tall(findForm(mobile).locator("input.input, button, summary"))) >= 44, `${await tall(sortNav(mobile).locator("a, .current"))} / ${await tall(docList(mobile).getByRole("button", { name: /^Rename / }))} / ${await tall(findForm(mobile).locator("input.input, button, summary"))}`);
+  await findForm(mobile).locator("details.filters > summary").tap();
+  await findForm(mobile).getByLabel("Business").selectOption({ label: "Garden Center" });
+  await findForm(mobile).getByRole("button", { name: "Apply" }).tap();
+  await mobile.waitForURL(/business=garden_center/);
+  await sortNav(mobile).getByRole("link", { name: "Date added", exact: true }).tap();
+  await mobile.waitForURL(/sort=date/);
+  await phoneShot("p4-phone-43-documents-filter");
+  await fits("Documents by date, with a filter in use");
+  check("on a phone the filter boxes and Apply are full size", (await tall(findForm(mobile).locator("select, details .btn"))) >= 44, `${await tall(findForm(mobile).locator("select, details .btn"))}`);
+
+  // A document's page: the PDF drawn to the width of the phone.
+  await openDocument(mobile, LEASE);
+  check("on a phone a PDF is drawn on its page, no wider than the screen", (await pageDrawn(mobile, "Page 1 of 2")) && (await darkDots(mobile)) > 500 && (await mobile.locator("canvas.pdf-page").evaluate((canvas) => canvas.getBoundingClientRect().right <= document.documentElement.clientWidth && canvas.getBoundingClientRect().width > 300)), `${await saysOf(pdfStatus(mobile))}`);
+  await phoneShot("p4-phone-44-document-pdf");
+  await fits("A document's page with a PDF");
+  check("on a phone Download, the page buttons, Edit, Remove, Take off and Link are full size", (await tall(mainOf(mobile).locator(".document-download .btn, .pdf-pages .btn, .record-actions .btn, .link-section .btn, .link-section select"))) >= 44 && (await height(sectionLinks(mobile).getByRole("button", { name: "Take off 5.2 Signage" }))) >= 44, `${await tall(mainOf(mobile).locator(".document-download .btn, .pdf-pages .btn, .record-actions .btn, .link-section .btn, .link-section select"))} / ${await height(sectionLinks(mobile).getByRole("button", { name: "Take off 5.2 Signage" }))}`);
+  await mobile.getByRole("button", { name: "Next page" }).tap();
+  check("on a phone Next page draws the next page", await pageDrawn(mobile, "Page 2 of 2"));
+  await editLink(mobile).tap();
+  await editDoc(mobile).getByLabel("Name", { exact: true }).waitFor();
+  await phoneShot("p4-phone-45-document-edit");
+  await fits("The form that changes a document");
+  check("on a phone the document form's box, choices and button are full size", (await tall(editDoc(mobile).locator("input.input"))) >= 44 && (await tall(editDoc(mobile).locator("label.check"))) >= 44 && (await height(editDoc(mobile).getByRole("button", { name: "Save changes" }))) >= 44);
+  await openDocuments(mobile);
+  await openDocument(mobile, "Delivery slip, mulch.png");
+  await eventually(() => mainOf(mobile).locator("img.document-picture").evaluate((img) => img.complete && img.naturalWidth > 0));
+  await phoneShot("p4-phone-46-document-picture");
+  await fits("A document's page with a tall photo");
+  check("on a phone a tall photo stays inside the screen", await mainOf(mobile).locator("img.document-picture").evaluate((img) => img.getBoundingClientRect().right <= document.documentElement.clientWidth && img.getBoundingClientRect().height <= window.innerHeight));
+  await openDocuments(mobile);
+  await openDocument(mobile, "Staff handbook draft.docx");
+  await phoneShot("p4-phone-47-document-word");
+  await fits("A document's page of a kind that is not shown");
+  check("on a phone a Word file says it is not shown, and Download is full size", (await saysOf(mobile.locator(".document-preview p.muted"))) === "A Word file is not shown on this page. Download it to open it on your device." && (await height(mainOf(mobile).getByRole("link", { name: "Download", exact: true }))) >= 44);
+
+  // A file onto a quote from its page: one tap before the phone's own chooser.
+  await mobile.goto(wiringQuoteUrl);
+  await addFile(mobile).waitFor();
+  const [quoteChooser] = await Promise.all([mobile.waitForEvent("filechooser"), addFile(mobile).tap()]);
+  check("TAPS: on a phone a file goes onto a quote from its page in one tap before the phone's own chooser", quoteChooser.isMultiple() && (await height(addFile(mobile))) >= 44, `${await height(addFile(mobile))}`);
+  await quoteChooser.setFiles([pngFile("Breaker box.png")]);
+  check("and is listed on the quote", await eventually(async () => (await filesHead(mobile)) === "Files (2)", 60000), await filesHead(mobile));
+  await filesOf(mobile).scrollIntoViewIfNeeded();
+  await phoneShot("p4-phone-48-quote-files");
+  await fits("A quote's page with its files");
+  check("on a phone Take off under a file is easy to tap, and stands under the file's words", (await tall(filesOf(mobile).getByRole("button", { name: /^Take off / }))) >= 44 && (await filesOf(mobile).locator("ul.record-list > li").evaluateAll((rows) => rows.every((row) => row.querySelector(".record-row-side").getBoundingClientRect().top >= row.querySelector(".record-row-main").getBoundingClientRect().bottom - 1))), `${await tall(filesOf(mobile).getByRole("button", { name: /^Take off / }))}`);
+  await filesOf(mobile).getByRole("button", { name: "Take off Breaker box.png" }).tap();
+  await mobile.locator(".action-confirm p").waitFor();
+  await phoneShot("p4-phone-49-quote-take-off");
+  await fits("A quote's page asking before a file is taken off");
+  check("on a phone both answers to Take off are full size", (await tall(mobile.locator(".action-confirm button"))) >= 44);
+  await answer(mobile, "Keep it");
+  await mobile.goto(paidUrl);
+  await addFile(mobile).waitFor();
+  await phoneShot("p4-phone-50-payment-files");
+  await fits("A payment's page with its receipt");
+  await mobile.goto(comparedUrl);
+  await mobile.getByRole("heading", { level: 1 }).filter({ hasText: /lighted sign/i }).waitFor();
+  await phoneShot("p4-phone-51-compare-files");
+  await fits("Quotes side by side with their files");
+  await mobile.goto(bracketProposalUrl);
+  await addFile(mobile).waitFor();
+  await phoneShot("p4-phone-52-proposal-files");
+  await fits("A proposal's page with its files");
+
+  // A note with a file.
+  await mobile.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
+  await signNote(mobile).waitFor();
+  check("on a phone Take off beside a note's file is easy to tap", (await height(signNote(mobile).getByRole("button", { name: "Take off Bracket photo.png" }))) >= 44, `${await height(signNote(mobile).getByRole("button", { name: "Take off Bracket photo.png" }))}`);
+  const [noteChooser] = await Promise.all([mobile.waitForEvent("filechooser"), signNote(mobile).getByRole("button", { name: /^Add file to / }).tap()]);
+  await noteChooser.setFiles([pngFile("Sign from the road.png"), { name: "clip.mov", mimeType: "video/quicktime", buffer: Buffer.from("not kept") }]);
+  await eventually(async () => (await signNote(mobile).locator(".note-file").count()) === 2 && (await signNote(mobile).locator(".upload-list .notice").count()) === 1, 60000);
+  await phoneShot("p4-phone-53-note-files");
+  await fits("A Daily Log day with files on a note, one refused");
+  check("on a phone a refused file says why under the note", (await saysOf(signNote(mobile).locator(".upload-list .notice"))) === '"clip.mov" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.', await saysOf(signNote(mobile).locator(".upload-list .notice")));
+
+  // Documents under Linked records, and in search.
+  await mobile.getByRole("button", { name: "Open menu" }).tap();
+  await goToSection(mobile, "Facility and Buildout", "5.2 Signage");
+  await linked(mobile).getByRole("list", { name: "Linked documents" }).scrollIntoViewIfNeeded();
+  await phoneShot("p4-phone-54-linked-documents");
+  await fits("5.2 Signage with a linked document");
+  await mobile.goto(`${BASE_URL}/search?q=bracket`);
+  await mobile.getByRole("heading", { level: 1, name: "Search" }).waitFor();
+  await phoneShot("p4-phone-55-search-documents");
+  await fits("Search with documents among the results");
+  check("on a phone the documents found are in a group of their own", (await hitsOf(mobile, "Documents")).includes("Bracket photo.png"), await hitsOf(mobile, "Documents"));
   await phone.close();
 
   // ------------------------------------------------------------------
-  section("31. Lists with nothing in them");
+  section("37. Lists with nothing in them");
   // Kale confirms every order deadline that is waiting, from the list.
   await openList(kale, "/orders", "Order deadlines");
   for (let turn = 0; turn < 30; turn += 1) {
@@ -2987,6 +3646,22 @@ async function main() {
   const emptyComing = kale.getByRole("region", { name: "Coming up (0)" });
   check("with nothing due and nothing coming up, Today still draws both blocks: each keeps its heading, its links and one muted sentence", (await saysOf(emptyTodos.locator("p.muted"))) === "Nothing is due today, and nothing is overdue." && (await linksOf(emptyTodos)) === "To-do|Add to-do" && (await saysOf(emptyComing.locator("p.muted"))) === "Nothing is overdue, and nothing comes up in the next 14 days." && (await linksOf(emptyComing)) === "Order deadlines|Quotes|Timeline" && (await linksOf(kale.getByRole("navigation", { name: "Lists" }))) === "Order deadlines|Quotes|Payments|Vendors|Timeline", `${await saysOf(emptyTodos.locator("p.muted"))} / ${await saysOf(emptyComing.locator("p.muted"))}`);
   await shot(kale, "p4-desktop-45-today-empty", { fullPage: true });
+  // Then every document (slice 4), each from its own page.
+  for (let turn = 0; turn < 40; turn += 1) {
+    await openDocuments(kale);
+    const names = docList(kale).locator(".title");
+    if ((await names.count()) === 0) break;
+    await names.first().click();
+    await kale.waitForURL(new RegExp(`/documents/${ID}$`));
+    await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
+    await kale.getByRole("button", { name: "Remove document", exact: true }).click();
+    await kale.locator(".notice").filter({ hasText: /^Removed by / }).waitFor();
+  }
+  await openDocuments(kale);
+  check("with every document removed the library says there are none yet: it keeps Upload and the Removed fold, and has no search box and no orders", (await mainOf(kale).getByText("No documents yet.", { exact: true }).isVisible()) && (await kale.getByRole("button", { name: "Upload", exact: true }).isVisible()) && (await findForm(kale).count()) === 0 && (await sortNav(kale).count()) === 0 && /^Removed \(\d+\)$/.test(await fold(kale, "Removed").locator("summary").innerText()), await mainOf(kale).innerText());
+  await shot(kale, "p4-desktop-61-documents-empty", { fullPage: true });
+  await openDocuments(karen);
+  check("an Advisor sees the empty library with no control at all", (await mainOf(karen).getByText("No documents yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
   await goToSection(kale, "Facility and Buildout", "5.2 Signage");
   check("a section whose linked records were all removed shows no Linked records any more", (await headings(kale)) === "Official|Discussion", await headings(kale));
   await navOf(karen).getByRole("link", { name: "Today", exact: true }).click();
