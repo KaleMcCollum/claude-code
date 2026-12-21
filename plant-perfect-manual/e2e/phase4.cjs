@@ -2486,8 +2486,8 @@ async function main() {
   check("Rename opens one box in the row, with the name selected up to its ending", (await eventually(() => renameBox.evaluate((box) => box === document.activeElement))) && (await renameBox.evaluate((box) => `${box.value} ${box.selectionStart}-${box.selectionEnd}`)) === "IMG_0001.png 0-8", await renameBox.evaluate((box) => `${box.value} ${box.selectionStart}-${box.selectionEnd}`));
   await kale.keyboard.type("Receipt, potting soil");
   const docSentByReturn = await sentWhile(kale, () => kale.keyboard.press("Enter"));
-  check("Return alone only puts the keyboard away: nothing is sent", docSentByReturn === 0 && (await renameBox.inputValue()) === RECEIPT, `${docSentByReturn} sent / ${await renameBox.inputValue()}`);
-  await renameNew.getByRole("button", { name: "Save", exact: true }).click();
+  check("Return alone only puts the keyboard away: nothing is sent", docSentByReturn === 0 && (await renameBox.inputValue().catch(() => "the box has closed")) === RECEIPT, `${docSentByReturn} sent`);
+  if ((await renameNew.count()) > 0) await renameNew.getByRole("button", { name: "Save", exact: true }).click();
   check("the new name shows in the row it was typed in, and in the library", (await eventually(async () => (await linesOf(justAdded(kale).locator(":scope > li")))[1] === `${RECEIPT} Added / Rename`)) && (await eventually(async () => (await namesOf(docList(kale))).includes(`|Patio wiring quote.pdf|${RECEIPT}|`))) && (await renameNew.count()) === 0, `${(await linesOf(justAdded(kale).locator(":scope > li")))[1]} / ${await namesOf(docList(kale))}`);
   const APRONS = "Apron sizes, staff.csv";
   await docList(kale).getByRole("button", { name: "Rename apron sizes.csv" }).click();
