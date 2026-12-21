@@ -545,11 +545,20 @@ async function payeeForPayment(
 /**
  * The payment row, removed or not, or a plain-English error if it is
  * missing. For the Remove and Restore buttons, not for the edit form.
+ *
+ * The row is always held until the press is done, so that two presses on
+ * the same payment at the same moment go one after the other: the second
+ * then sees what the first one did (already removed, already restored,
+ * already that status) and quietly changes nothing.
  */
 async function requirePayment(tx: Tx, paymentId: string) {
   if (!isUuid(paymentId)) throw new AppError(goneSentence(THING));
-  const [row] = await tx.select().from(payments).where(eq(payments.id, paymentId));
-  if (!row) throw new AppError(goneSentence(THING));
+  const [row] = await tx.select().from(payments).where(eq(payments.id, paymentId)).for("update");
+  if (!row) {
+    // A row the person may read but not hold is a matter of permission, not a missing record.
+    const [there] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.id, paymentId));
+    throw new AppError(there ? NO_PERMISSION : goneSentence(THING));
+  }
   return row;
 }
 

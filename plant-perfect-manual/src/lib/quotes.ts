@@ -623,11 +623,22 @@ function readQuote(input: QuoteInput) {
   };
 }
 
-/** The quote row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form. */
+/**
+ * The quote row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form.
+ *
+ * The row is always held until the press is done, so that two presses on
+ * the same quote at the same moment go one after the other: the second
+ * then sees what the first one did (already removed, already restored,
+ * already that status) and quietly changes nothing.
+ */
 async function requireQuote(tx: Tx, quoteId: string, options: { allowRemoved?: boolean } = {}) {
   if (!isUuid(quoteId)) throw new AppError(goneSentence(THING));
-  const [row] = await tx.select().from(quotes).where(eq(quotes.id, quoteId));
-  if (!row) throw new AppError(goneSentence(THING));
+  const [row] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for("update");
+  if (!row) {
+    // A row the person may read but not hold is a matter of permission, not a missing record.
+    const [there] = await tx.select({ id: quotes.id }).from(quotes).where(eq(quotes.id, quoteId));
+    throw new AppError(there ? NO_PERMISSION : goneSentence(THING));
+  }
   if (row.removedAt && !options.allowRemoved) throw new AppError(removedSentence(THING));
   return row;
 }

@@ -20,8 +20,8 @@ import {
 import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { addMilestone, listMilestones, loadTimeline, tieValue } from "@/lib/milestones";
 import { approvalLine, listVersions, loadOfficial, saveOfficial } from "@/lib/official";
-import { addOrder, listConfirmedOrders, listOrders, listOrdersOfVendor } from "@/lib/orders";
-import { addPayment, listPayments, listPaymentsOfQuote, listPaymentsOfVendor, paymentTotals } from "@/lib/payments";
+import { addOrder, listConfirmedOrders, listOrders, listOrdersOfVendor, restoreOrder } from "@/lib/orders";
+import { addPayment, listPayments, listPaymentsOfQuote, listPaymentsOfVendor, paymentTotals, removePayment, restorePayment } from "@/lib/payments";
 import type { Actor } from "@/lib/permissions";
 import {
   type ProposalView,
@@ -37,7 +37,7 @@ import {
   loadTextChange,
   waitingText,
 } from "@/lib/proposals";
-import { addQuote, compareQuotes, listQuotes, listQuotesOfVendor, setQuoteStatus } from "@/lib/quotes";
+import { addQuote, compareQuotes, listQuotes, listQuotesOfVendor, removeQuote, restoreQuote, setQuoteStatus } from "@/lib/quotes";
 import { homeSection, loadRecordsHomes } from "@/lib/records";
 import { docToText } from "@/lib/richtext";
 import { search } from "@/lib/search";
@@ -45,7 +45,7 @@ import { archiveSection, flattenTree, loadTree, renameSection, restoreSection } 
 import { loadComingUp, loadTodayTodos } from "@/lib/today";
 import { addTodo, listTodos, tickTodo, todoStartFromNote, todosForNotes } from "@/lib/todos";
 import { addUser, listAssignable, removeUser } from "@/lib/users";
-import { NEW_VENDOR, addVendor, listRemovedVendors, listVendors } from "@/lib/vendors";
+import { NEW_VENDOR, addVendor, listRemovedVendors, listVendors, removeVendor } from "@/lib/vendors";
 import { sampleFile, storeFile, streamOf, testStore, withTestFiles } from "./helpers/files";
 
 // (The last test uploads files: they go into a folder of this test file's own.)
@@ -79,6 +79,11 @@ withTestFiles();
  * 0017), with every kind of record, notes and proposals, and applies the
  * steps for the documents library.
  *
+ * The eighth starts from the database as Phase 4 was first built (step
+ * 0019), with records of every kind, some of them removed, and applies the
+ * step from the review of Phase 4 (a removed record keeps who removed it
+ * and when).
+ *
  * All write their starting data with full database access, which the rule
  * against back-dating does not bind, so they need no `allow_set_time` switch.
  */
@@ -98,6 +103,8 @@ const LAST_RECORDS_SLICE_1_STEP = "0013_records_security";
 const LAST_RECORDS_SLICE_2_STEP = "0015_quotes_payments_security";
 /** The last database step of Phase 4's third slice (to-dos and milestones). */
 const LAST_RECORDS_SLICE_3_STEP = "0017_todos_milestones_security";
+/** The last database step of Phase 4's fourth slice (documents), before the review of the phase. */
+const LAST_RECORDS_SLICE_4_STEP = "0019_documents_security";
 
 type Handle = {
   db: Db;
@@ -1669,5 +1676,177 @@ describe("a database with every kind of record that gets the steps for the docum
     for (const kind of ["vendors", "orders", "quotes", "payments", "todos", "milestones", "sections", "proposals", "approvals", "versions", "notes", "filings", "users", "roles"] as const) {
       expect(after[kind], kind).toEqual(before[kind]);
     }
+  });
+});
+
+describe("a database with Phase 4 as first built that gets the step from its review", () => {
+  it("keeps every record exactly as it was, removed ones with who removed them and when, and from then on a removal is never re-written", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_RECORDS_SLICE_4_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    const casey = await person("Casey", "casey@example.com", "owner");
+
+    // One record of every kind that is in use, and one of every kind that was removed (by Kale, two days ago).
+    const REMOVED = sql`now() - interval '2 days'`;
+    const signs = (
+      await one<{ id: string }>(sql`
+        insert into vendors (company, created_by, updated_by, created_at, updated_at)
+        values ('Prairie Sign Works', ${kale}, ${kale}, now() - interval '9 days', now() - interval '9 days') returning id`)
+    ).id;
+    const oldVendor = (
+      await one<{ id: string }>(sql`
+        insert into vendors (company, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Northside Electric', ${casey}, ${kale}, now() - interval '9 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    const posts = (
+      await one<{ id: string }>(sql`
+        insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at)
+        values (${signs}, 'Sign posts', '2026-12-03', 'submitted', now() - interval '3 days', ${casey}, ${kale}, ${casey}, now() - interval '7 days', now() - interval '3 days') returning id`)
+    ).id;
+    const oldOrder = (
+      await one<{ id: string }>(sql`
+        insert into order_deadlines (vendor_id, what, due_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values (${signs}, 'Banner', '2026-12-05', 'not_started', now() - interval '7 days', ${kale}, ${kale}, ${kale}, now() - interval '7 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    const frontSign = (
+      await one<{ id: string }>(sql`
+        insert into quotes (project, vendor_id, amount_cents, status, status_at, status_by, business_tag, created_by, updated_by, created_at, updated_at)
+        values ('Front sign', ${signs}, 420050, 'approved', now() - interval '3 days', ${casey}, 'garden_center', ${kale}, ${casey}, now() - interval '6 days', now() - interval '3 days') returning id`)
+    ).id;
+    const oldQuote = (
+      await one<{ id: string }>(sql`
+        insert into quotes (project, vendor_id, status, status_at, status_by, business_tag, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Patio pots', ${signs}, 'received', now() - interval '4 days', ${casey}, 'both', ${casey}, ${kale}, now() - interval '4 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    const deposit = (
+      await one<{ id: string }>(sql`
+        insert into payments (paid_on, vendor_id, amount_cents, method, business_tag, quote_id, created_by, updated_by, created_at, updated_at)
+        values ('2026-11-28', ${signs}, 210000, 'check', 'garden_center', ${frontSign}, ${casey}, ${casey}, now() - interval '3 days', now() - interval '3 days') returning id`)
+    ).id;
+    const oldPayment = (
+      await one<{ id: string }>(sql`
+        insert into payments (paid_on, paid_to, amount_cents, method, business_tag, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('2026-11-29', 'County permit office', 8550, 'card', 'both', ${casey}, ${kale}, now() - interval '3 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    await db.execute(sql`
+      insert into todos (title, status, status_at, status_by, created_by, updated_by, created_at, updated_at)
+      values ('File the sign permit', 'in_progress', now() - interval '3 days', ${casey}, ${kale}, ${casey}, now() - interval '5 days', now() - interval '3 days')`);
+    const oldTodo = (
+      await one<{ id: string }>(sql`
+        insert into todos (title, status, status_at, status_by, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Neon sign idea', 'open', now() - interval '5 days', ${casey}, ${casey}, ${kale}, now() - interval '5 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    await db.execute(sql`insert into milestones (name, tied_quote_id, created_by, updated_by, created_at, updated_at) values ('Front sign up', ${frontSign}, ${kale}, ${kale}, now() - interval '3 days', now() - interval '3 days')`);
+    const oldMilestone = (
+      await one<{ id: string }>(sql`
+        insert into milestones (name, target_date, status, status_at, status_by, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Soft opening', '2027-02-20', 'not_started', now() - interval '5 days', ${casey}, ${casey}, ${kale}, now() - interval '5 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    const scan = (
+      await one<{ id: string }>(sql`
+        insert into documents (name, kind, size_bytes, storage_key, created_by, updated_by, created_at, updated_at)
+        values ('Front sign quote.pdf', 'pdf', 1200, '0123456789abcdef0123456789abcdef', ${kale}, ${kale}, now() - interval '4 days', now() - interval '4 days') returning id`)
+    ).id;
+    await db.execute(sql`insert into document_links (document_id, quote_id, created_by, created_at) values (${scan}, ${frontSign}, ${kale}, now() - interval '4 days')`);
+    const oldDocument = (
+      await one<{ id: string }>(sql`
+        insert into documents (name, kind, size_bytes, storage_key, created_by, updated_by, created_at, updated_at, removed_at, removed_by)
+        values ('Blurry photo.jpg', 'jpeg', 900, 'fedcba9876543210fedcba9876543210', ${casey}, ${kale}, now() - interval '4 days', ${REMOVED}, ${REMOVED}, ${kale}) returning id`)
+    ).id;
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'payment.removed', 'payment', ${oldPayment}, 'Removed the payment of $85.50 to County permit office')`);
+
+    const whole = async (table: ReturnType<typeof sql>) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    const everything = async () => ({
+      vendors: await whole(sql`vendors`),
+      orders: await whole(sql`order_deadlines`),
+      quotes: await whole(sql`quotes`),
+      payments: await whole(sql`payments`),
+      todos: await whole(sql`todos`),
+      milestones: await whole(sql`milestones`),
+      documents: await whole(sql`documents`),
+      links: await whole(sql`document_links`),
+      users: await whole(sql`users`),
+      log: await whole(sql`activity_log`),
+    });
+    const before = await everything();
+    expect(Object.values(before).map((rows) => rows.length)).toEqual([2, 2, 2, 2, 2, 2, 2, 1, 2, 1]);
+    const removedOnes = [
+      ["vendors", oldVendor],
+      ["order_deadlines", oldOrder],
+      ["quotes", oldQuote],
+      ["payments", oldPayment],
+      ["todos", oldTodo],
+      ["milestones", oldMilestone],
+      ["documents", oldDocument],
+    ] as const;
+    /** As the app's limited role, in that person's name: put a new time and that person's name on a removal. */
+    const restamp = (table: string, id: string, by: string) =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('app.user_id', ${by}, true)`);
+        await tx.execute(sql`set local role ppf_app`);
+        return rowsOf<{ id: string }>(await tx.execute(sql`update ${sql.identifier(table)} set removed_at = now(), removed_by = ${by} where id = ${id} returning id`));
+      });
+    // Before the step, the database took that from a second Owner: tried on one record, and put back by hand.
+    const [paymentBefore] = rowsOf<{ at: string }>(await db.execute(sql`select removed_at::text as at from payments where id = ${oldPayment}`));
+    expect(await restamp("payments", oldPayment, casey)).toHaveLength(1);
+    expect(await one<{ by: string }>(sql`select removed_by as by from payments where id = ${oldPayment}`)).toEqual({ by: casey });
+    await db.execute(sql`update payments set removed_at = ${paymentBefore.at}::timestamptz, removed_by = ${kale}, updated_at = ${paymentBefore.at}::timestamptz, updated_by = ${kale} where id = ${oldPayment}`);
+    expect(await everything()).toEqual(before);
+
+    // Now the step from the review.
+    await handle.migrate(REAL_FOLDER);
+
+    // Not one row changed, and no line was written into the activity log.
+    expect(await everything()).toEqual(before);
+    // A record removed before the step keeps who removed it and when: the other Owner cannot put their name on it.
+    for (const [table, id] of removedOnes) {
+      const refused = await restamp(table, id, casey).then(
+        () => "accepted",
+        (error: unknown) => sqlErrorText(error),
+      );
+      expect(refused, table).toMatch(/that is removed keeps when it was removed/);
+    }
+    expect(await everything()).toEqual(before);
+
+    // And people carry on: what was removed is restored, what is in use is removed, each in the name of whoever pressed.
+    useAsTheAppDatabase(handle);
+    const actor = async (email: string): Promise<Actor> => {
+      const [row] = await db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          email: schema.users.email,
+          roleKey: schema.users.roleKey,
+          roleName: schema.roles.name,
+          permissions: schema.roles.permissions,
+        })
+        .from(schema.users)
+        .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+        .where(eq(schema.users.email, email));
+      return row;
+    };
+    const [kaleNow, caseyNow] = [await actor("kale@example.com"), await actor("casey@example.com")];
+    await restorePayment(caseyNow, oldPayment);
+    await restoreQuote(caseyNow, oldQuote);
+    await restoreOrder(caseyNow, oldOrder);
+    expect((await listPayments(db)).rows).toHaveLength(2);
+    expect((await listQuotes(db)).rows.map((quote) => quote.project).sort()).toEqual(["Front sign", "Patio pots"]);
+    await removePayment(caseyNow, deposit);
+    await removePayment(kaleNow, deposit);
+    expect(await one<{ by: string }>(sql`select removed_by as by from payments where id = ${deposit}`)).toEqual({ by: casey });
+    await removeQuote(kaleNow, oldQuote);
+    expect(await one<{ by: string }>(sql`select removed_by as by from quotes where id = ${oldQuote}`)).toEqual({ by: kale });
+    await removeVendor(caseyNow, signs);
+    expect((await listRemovedVendors(db)).map((vendor) => vendor.company).sort()).toEqual(["Northside Electric", "Prairie Sign Works"]);
+    await removeDocument(caseyNow, scan);
+    expect(await one<{ by: string }>(sql`select removed_by as by from documents where id = ${scan}`)).toEqual({ by: casey });
+    // What nobody pressed is as it was.
+    expect(await one<{ by: string; status: string }>(sql`select status_by as by, status::text as status from order_deadlines where id = ${posts}`)).toEqual({ by: casey, status: "submitted" });
   });
 });

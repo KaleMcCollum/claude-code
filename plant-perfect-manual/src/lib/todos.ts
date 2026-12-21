@@ -827,7 +827,7 @@ export async function tickTodo(actor: Actor, todoId: string, done: unknown): Pro
 export async function removeTodo(actor: Actor, todoId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireTodo(tx, todoId, { allowRemoved: true });
+    const row = await requireTodo(tx, todoId, { allowRemoved: true, lock: true });
     if (row.removedAt) return;
     const now = new Date();
     requireChanged(
@@ -850,7 +850,7 @@ export async function removeTodo(actor: Actor, todoId: string): Promise<void> {
 export async function restoreTodo(actor: Actor, todoId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireTodo(tx, todoId, { allowRemoved: true });
+    const row = await requireTodo(tx, todoId, { allowRemoved: true, lock: true });
     if (!row.removedAt) return;
     requireChanged(
       await tx

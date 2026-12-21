@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -197,6 +197,43 @@ describe("the folder that keeps uploaded files", () => {
     expect(await told(store.receive(raced, overtaken, null))).toBe(UPLOAD_ALREADY_USED);
     expect(await readFile(path.join(folder(), raced), "utf8")).toBe("the copy that got there first");
     expect((await readdir(folder())).filter((name) => name.startsWith(raced)).sort()).toEqual([raced, `${raced}.upload`]);
+  });
+
+  it("a second send of a key whose file is still arriving is refused before a byte is read, and leaves the first alone", async () => {
+    const store = testStore();
+    const key = newStorageKey();
+    await store.startUpload(key, 1000);
+    const whole = sampleFile.pdf("the one that was sent first");
+    // The first send, held up halfway.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    let piece = 0;
+    const slow = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        piece += 1;
+        if (piece === 1) controller.enqueue(whole.subarray(0, 10));
+        else if (piece === 2) {
+          await held;
+          controller.enqueue(whole.subarray(10));
+        } else controller.close();
+      },
+    });
+    const first = store.receive(key, slow, whole.length);
+    const partFile = path.join(folder(), `${key}.part`);
+    while (!(await readdir(folder())).includes(`${key}.part`)) await new Promise((resolve) => setTimeout(resolve, 5));
+    // A second send of the same key, larger than the upload allows and without saying how large it is.
+    const second = unread();
+    expect(await told(store.receive(key, second.stream, null))).toBe(UPLOAD_ALREADY_USED);
+    expect(second.wasRead()).toBe(false);
+    expect(await told(store.receive(key, streamOf(new Uint8Array(2000).fill(65)), null))).toBe(UPLOAD_ALREADY_USED);
+    // The first one's half-written file is still there, and the first one arrives whole.
+    expect((await stat(partFile)).isFile()).toBe(true);
+    letGo();
+    expect(await first).toEqual({ size: whole.length });
+    expect(await bytesOf(await store.open(key))).toEqual(whole);
+    expect((await readdir(folder())).filter((name) => name.startsWith(key)).sort()).toEqual([key, `${key}.upload`]);
   });
 
   it("cuts a file off at the size its upload was started with, and keeps nothing of it", async () => {
@@ -520,6 +557,17 @@ describe("how a stored file is sent", () => {
     expect(downloadName("Line one\r\nline two\u0000\u007f\u0085.txt", "text")).toBe("Line one line two .txt");
     // A name that is cut does not end in a space.
     expect(downloadName(`${"x".repeat(149)} and the rest`, "pdf")).toBe(`${"x".repeat(149)}.pdf`);
+    // Nor in half a character: a small picture is kept as two halves, and a cut between them leaves no half behind.
+    const leaf = String.fromCodePoint(0x1f33f);
+    expect(leaf).toHaveLength(2);
+    expect(downloadName(`${"a".repeat(148)}${leaf}.pdf`, "pdf")).toBe(`${"a".repeat(148)}${leaf}.pdf`);
+    expect(downloadName(`${"a".repeat(149)}${leaf}.pdf`, "pdf")).toBe(`${"a".repeat(149)}.pdf`);
+    expect(downloadName(`${"a".repeat(150)}${leaf}.pdf`, "pdf")).toBe(`${"a".repeat(150)}.pdf`);
+    for (const letters of [147, 148, 149, 150]) {
+      const cut = downloadName(`${"a".repeat(letters)}${leaf}${leaf}.pdf`, "pdf");
+      expect(cut.isWellFormed(), `${letters} letters`).toBe(true);
+      expect(() => contentDisposition("attachment", cut), `${letters} letters`).not.toThrow();
+    }
   });
 
   it("a Word or Excel file whose name lost its ending gets the one its container goes with", () => {
@@ -542,6 +590,12 @@ describe("how a stored file is sent", () => {
     expect(contentDisposition("inline", `Caf${String.fromCodePoint(0xe9)} menu.pdf`)).toBe(`inline; filename="Caf_ menu.pdf"; filename*=UTF-8''Caf%C3%A9%20menu.pdf`);
     expect(contentDisposition("attachment", `a"b\\c\r\nSet-Cookie: x=1.txt`)).toBe(`attachment; filename="a_b_c__Set-Cookie: x=1.txt"; filename*=UTF-8''a%22b%5Cc%0D%0ASet-Cookie%3A%20x%3D1.txt`);
     expect(contentDisposition("attachment", "it's (a) *file*.txt")).toBe(`attachment; filename="it's (a) *file*.txt"; filename*=UTF-8''it%27s%20%28a%29%20%2Afile%2A.txt`);
+    // Half a character never stops the header from being made: it travels as the sign for "not a character".
+    const leaf = String.fromCodePoint(0x1f33f);
+    const [firstHalf, secondHalf] = [leaf.charAt(0), leaf.charAt(1)];
+    expect(contentDisposition("inline", `Fern ${firstHalf}.pdf`)).toBe(`inline; filename="Fern _.pdf"; filename*=UTF-8''Fern%20%EF%BF%BD.pdf`);
+    expect(contentDisposition("inline", `Fern ${secondHalf}.pdf`)).toBe(`inline; filename="Fern _.pdf"; filename*=UTF-8''Fern%20%EF%BF%BD.pdf`);
+    expect(contentDisposition("inline", `Fern ${firstHalf}${secondHalf}.pdf`)).toBe(`inline; filename="Fern __.pdf"; filename*=UTF-8''Fern%20%F0%9F%8C%BF.pdf`);
   });
 });
 

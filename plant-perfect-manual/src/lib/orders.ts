@@ -298,11 +298,22 @@ function readOrder(input: OrderInput) {
   };
 }
 
-/** The order row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form. */
+/**
+ * The order row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form.
+ *
+ * The row is always held until the press is done, so that two presses on
+ * the same order deadline at the same moment go one after the other: the second
+ * then sees what the first one did (already removed, already restored,
+ * already that status) and quietly changes nothing.
+ */
 async function requireOrder(tx: Tx, orderId: string, options: { allowRemoved?: boolean } = {}) {
   if (!isUuid(orderId)) throw new AppError(goneSentence(THING));
-  const [row] = await tx.select().from(orderDeadlines).where(eq(orderDeadlines.id, orderId));
-  if (!row) throw new AppError(goneSentence(THING));
+  const [row] = await tx.select().from(orderDeadlines).where(eq(orderDeadlines.id, orderId)).for("update");
+  if (!row) {
+    // A row the person may read but not hold is a matter of permission, not a missing record.
+    const [there] = await tx.select({ id: orderDeadlines.id }).from(orderDeadlines).where(eq(orderDeadlines.id, orderId));
+    throw new AppError(there ? NO_PERMISSION : goneSentence(THING));
+  }
   if (row.removedAt && !options.allowRemoved) throw new AppError(removedSentence(THING));
   return row;
 }

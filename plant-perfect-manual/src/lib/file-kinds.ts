@@ -195,6 +195,9 @@ export function downloadName(name: string, kind: DocKind, start?: Uint8Array | n
     // (No dots or spaces at the start: a name that starts with a dot is a hidden file on some computers.)
     .replace(/^[.\s]+/, "")
     .slice(0, 150)
+    // (The cut can fall in the middle of a character that is stored as two halves, a small picture for one:
+    // the half that is left is no character at all, and is dropped.)
+    .replace(/[\ud800-\udbff]$/, "")
     .trim();
   const base = cleaned === "" ? DOC_KIND_WORDS[kind].toLowerCase() : cleaned;
   return hasEndingOf(kind, base) ? base : `${base.replace(/\.+$/, "")}.${endingFor(kind, start)}`;
@@ -204,9 +207,13 @@ export function downloadName(name: string, kind: DocKind, start?: Uint8Array | n
  * The `Content-Disposition` header for a file: shown in the page
  * (`inline`) or saved (`attachment`), with its name in the two forms
  * browsers read (a plain one without unusual letters, and the full one).
+ * Half a character (one half of a pair, without the other) cannot be put
+ * into the full form at all, so it goes as the sign for "not a character":
+ * a name never stops a file from being sent.
  */
 export function contentDisposition(how: "inline" | "attachment", fileName: string): string {
   const plain = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const full = encodeURIComponent(fileName).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`);
+  const whole = fileName.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
+  const full = encodeURIComponent(whole).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${how}; filename="${plain}"; filename*=UTF-8''${full}`;
 }

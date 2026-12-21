@@ -1,7 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem } from "@/db/client";
-import { activityLog, documentLinks, documents, orderDeadlines, payments, proposals, sections, vendors } from "@/db/schema";
+import { activityLog, documentLinks, documents, milestones, orderDeadlines, payments, proposals, quotes, sections, todos, vendors } from "@/db/schema";
 import {
   DECIDED_KEEPS_FILES,
   editDocument,
@@ -13,15 +13,33 @@ import {
   restoreDocument,
   takeOffDocument,
 } from "@/lib/documents";
-import { type MilestoneInput, addMilestone, editMilestone, loadMilestone, setMilestoneStatus, tieValue } from "@/lib/milestones";
-import { addOrder, loadOrder, setOrderStatus } from "@/lib/orders";
-import { type PaymentInput, addPayment, editPayment, listPaymentsOfQuote, loadPayment, paymentTotals, removePayment } from "@/lib/payments";
+import {
+  type MilestoneInput,
+  addMilestone,
+  editMilestone,
+  loadMilestone,
+  removeMilestone,
+  restoreMilestone,
+  setMilestoneStatus,
+  tieValue,
+} from "@/lib/milestones";
+import { addOrder, loadOrder, removeOrder, restoreOrder, setOrderStatus } from "@/lib/orders";
+import {
+  type PaymentInput,
+  addPayment,
+  editPayment,
+  listPaymentsOfQuote,
+  loadPayment,
+  paymentTotals,
+  removePayment,
+  restorePayment,
+} from "@/lib/payments";
 import { type Actor, AppError } from "@/lib/permissions";
 import { approveProposal, createProposal } from "@/lib/proposals";
-import { type QuoteInput, addQuote, editQuote, loadQuote, setQuoteStatus } from "@/lib/quotes";
+import { type QuoteInput, addQuote, editQuote, loadQuote, removeQuote, restoreQuote, setQuoteStatus } from "@/lib/quotes";
 import { flattenTree, loadTree } from "@/lib/sections";
-import { type TodoInput, addTodo, editTodo, loadTodo, removeTodo, setTodoStatus, tickTodo } from "@/lib/todos";
-import { type VendorInput, addVendor, editVendor, loadVendor, removeVendor } from "@/lib/vendors";
+import { type TodoInput, addTodo, editTodo, loadTodo, removeTodo, restoreTodo, setTodoStatus, tickTodo } from "@/lib/todos";
+import { type VendorInput, addVendor, editVendor, loadVendor, removeVendor, restoreVendor } from "@/lib/vendors";
 import { actorFor, withTestDatabase } from "./helpers/db";
 import { sampleFile, storeFile, withTestFiles } from "./helpers/files";
 
@@ -728,4 +746,146 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
     expect(after.removedAt).toBeNull();
     expect((await linesOf(id)).map((line) => line.action)).toEqual(["document.added"]);
   });
+
+  /**
+   * The buttons that hold nothing typed: Remove, Restore and a status. Two
+   * people pressing the same one at the same moment is one change, written
+   * down once, in the name of whoever came first; the other press finds it
+   * done and quietly changes nothing. Nobody is shown an error.
+   */
+  type Press = (by: Actor, id: string) => Promise<void>;
+  type Kind = {
+    name: string;
+    words: string;
+    make: () => Promise<string>;
+    remove: Press;
+    restore: Press;
+    removedBy: (id: string) => Promise<{ removedAt: Date | null; removedBy: string | null }>;
+    /** Where the kind has a status: how it is set, the one each round starts from, and another one. */
+    status?: { set: (by: Actor, id: string, status: string) => Promise<void>; start: string; other: string };
+  };
+  const supplierId = async () => (await addVendor(kale, form({ company: "Lakeside Lumber" }))).id;
+  const kinds: Kind[] = [
+    {
+      name: "vendor",
+      words: "vendor",
+      make: supplierId,
+      remove: removeVendor,
+      restore: restoreVendor,
+      removedBy: async (id) => (await asSystem((db) => db.select().from(vendors).where(eq(vendors.id, id))))[0],
+    },
+    {
+      name: "order",
+      words: "order deadline",
+      make: async () => (await addOrder(kale, { vendorId: await supplierId(), what: "Fence boards", dueDate: "2026-12-10", businessTag: "" })).id,
+      remove: removeOrder,
+      restore: restoreOrder,
+      removedBy: async (id) => (await asSystem((db) => db.select().from(orderDeadlines).where(eq(orderDeadlines.id, id))))[0],
+      status: { set: setOrderStatus, start: "not_started", other: "submitted" },
+    },
+    {
+      name: "quote",
+      words: "quote",
+      make: async () => (await addQuote(kale, quoteForm(await supplierId(), { project: "Back fence" }))).id,
+      remove: removeQuote,
+      restore: restoreQuote,
+      removedBy: async (id) => (await asSystem((db) => db.select().from(quotes).where(eq(quotes.id, id))))[0],
+      status: { set: setQuoteStatus, start: "requested", other: "approved" },
+    },
+    {
+      name: "payment",
+      words: "payment",
+      make: async () => (await addPayment(kale, paymentForm(await supplierId(), { amount: "75" }))).id,
+      remove: removePayment,
+      restore: restorePayment,
+      removedBy: async (id) => (await asSystem((db) => db.select().from(payments).where(eq(payments.id, id))))[0],
+    },
+    {
+      name: "todo",
+      words: "to-do",
+      make: async () => (await addTodo(kale, todoForm({ title: "Order fence boards" }))).id,
+      remove: removeTodo,
+      restore: restoreTodo,
+      removedBy: async (id) => (await asSystem((db) => db.select().from(todos).where(eq(todos.id, id))))[0],
+      status: { set: setTodoStatus, start: "open", other: "in_progress" },
+    },
+    {
+      name: "milestone",
+      words: "milestone",
+      make: async () => (await addMilestone(kale, milestoneForm({ name: "Fence up" }))).id,
+      remove: removeMilestone,
+      restore: restoreMilestone,
+      removedBy: async (id) => (await asSystem((db) => db.select().from(milestones).where(eq(milestones.id, id))))[0],
+      status: { set: setMilestoneStatus, start: "not_started", other: "in_progress" },
+    },
+  ];
+
+  it.each(kinds)(
+    "two people remove the same $name, and restore it, at the same moment: one change each time, written down once, in the first one's name",
+    async (kind) => {
+      const id = await kind.make();
+      for (let round = 0; round < 12; round += 1) {
+        const before = (await linesOf(id)).length;
+        const [byKale, byCasey] = await together(
+          () => kind.remove(kale, id),
+          () => kind.remove(casey, id),
+          round % 3,
+        );
+        // Neither is shown an error, the general one least of all.
+        expect([byKale.ok, byCasey.ok]).toEqual([true, true]);
+        const removed = (await linesOf(id)).slice(before);
+        expect(removed.map((line) => line.action)).toEqual([`${kind.name}.removed`]);
+        // "Removed by" is whoever the log says removed it: the second press did not put its own name over it.
+        const row = await kind.removedBy(id);
+        expect(row.removedAt).not.toBeNull();
+        expect(row.removedBy).toBe(removed[0].userId);
+
+        const [backByKale, backByCasey] = await together(
+          () => kind.restore(kale, id),
+          () => kind.restore(casey, id),
+          round % 3,
+        );
+        expect([backByKale.ok, backByCasey.ok]).toEqual([true, true]);
+        expect((await kind.removedBy(id)).removedAt).toBeNull();
+        expect((await linesOf(id)).slice(before).map((line) => line.action)).toEqual([`${kind.name}.removed`, `${kind.name}.restored`]);
+      }
+    },
+  );
+
+  it.each(kinds.filter((kind) => kind.status))(
+    "two people set a $name to the same status at the same moment: one change, written down once; and a status never lands on one that was removed in that moment",
+    async (kind) => {
+      const status = kind.status!;
+      const id = await kind.make();
+      for (let round = 0; round < 12; round += 1) {
+        await status.set(kale, id, status.start);
+        const before = (await linesOf(id)).length;
+        const [byKale, byCasey] = await together(
+          () => status.set(kale, id, status.other),
+          () => status.set(casey, id, status.other),
+          round % 3,
+        );
+        expect([byKale.ok, byCasey.ok]).toEqual([true, true]);
+        expect((await linesOf(id)).slice(before).map((line) => line.action)).toEqual([`${kind.name}.status_set`]);
+
+        // Remove against a status press: the status came first, or it is refused because the record was removed.
+        await status.set(kale, id, status.start);
+        const start = (await linesOf(id)).length;
+        const [removal, press] = await together(
+          () => kind.remove(kale, id),
+          () => status.set(casey, id, status.other),
+          round % 3,
+        );
+        expect(removal.ok).toBe(true);
+        const lines = (await linesOf(id)).slice(start).map((line) => line.action);
+        if (press.ok) {
+          expect(lines).toEqual([`${kind.name}.status_set`, `${kind.name}.removed`]);
+        } else {
+          expect(shown(press)).toBe(`That ${kind.words} was removed. Restore it first.`);
+          expect(lines).toEqual([`${kind.name}.removed`]);
+        }
+        await kind.restore(kale, id);
+      }
+    },
+  );
 });

@@ -161,8 +161,9 @@ describe("database rules: vendors", () => {
     // Who removed it cannot be re-written afterwards.
     expect(await refusal(change(made.id, { removedBy: casey.id }))).toMatch(/Who removed a vendor is set only when it is removed/);
     expect(await refusal(change(made.id, { removedBy: null }))).toMatch(/Who removed a vendor is set only when it is removed/);
-    // Re-dating the removal makes it yours.
-    expect(await refusal(change(made.id, { removedAt: new Date(Date.now() + 1000), removedBy: kale.id }, casey))).toMatch(/A vendor can only be removed in your own name/);
+    // Nor can when: a vendor that is removed is not removed a second time (the cases for every kind of
+    // record are in tests/db-security-removed-once.test.ts).
+    expect(await refusal(change(made.id, { removedAt: new Date(Date.now() + 1000), removedBy: kale.id }, casey))).toMatch(/A vendor that is removed keeps when it was removed/);
     // Restored: "removed by" goes with "removed at", even when a name is sent.
     const [back] = await change(made.id, { removedAt: null, removedBy: casey.id });
     expect(back).toMatchObject({ removedAt: null, removedBy: null });

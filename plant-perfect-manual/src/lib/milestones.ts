@@ -974,7 +974,7 @@ export async function setMilestoneStatus(actor: Actor, milestoneId: string, stat
 export async function removeMilestone(actor: Actor, milestoneId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireMilestone(tx, milestoneId, { allowRemoved: true });
+    const row = await requireMilestone(tx, milestoneId, { allowRemoved: true, lock: true });
     if (row.removedAt) return;
     const now = new Date();
     requireChanged(
@@ -997,7 +997,7 @@ export async function removeMilestone(actor: Actor, milestoneId: string): Promis
 export async function restoreMilestone(actor: Actor, milestoneId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireMilestone(tx, milestoneId, { allowRemoved: true });
+    const row = await requireMilestone(tx, milestoneId, { allowRemoved: true, lock: true });
     if (!row.removedAt) return;
     requireChanged(
       await tx

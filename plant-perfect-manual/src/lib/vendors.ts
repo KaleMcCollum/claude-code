@@ -303,11 +303,22 @@ function readVendor(input: VendorInput) {
   return { values, notes: readLongText(input.notes) };
 }
 
-/** The vendor row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form. */
+/**
+ * The vendor row, or a plain-English error if it is missing (or removed). For buttons, not for the edit form.
+ *
+ * The row is always held until the press is done, so that two presses on
+ * the same vendor at the same moment go one after the other: the second
+ * then sees what the first one did (already removed, already restored,
+ * already that status) and quietly changes nothing.
+ */
 async function requireVendor(tx: Tx, vendorId: string, options: { allowRemoved?: boolean } = {}) {
   if (!isUuid(vendorId)) throw new AppError(goneSentence(THING));
-  const [row] = await tx.select().from(vendors).where(eq(vendors.id, vendorId));
-  if (!row) throw new AppError(goneSentence(THING));
+  const [row] = await tx.select().from(vendors).where(eq(vendors.id, vendorId)).for("update");
+  if (!row) {
+    // A row the person may read but not hold is a matter of permission, not a missing record.
+    const [there] = await tx.select({ id: vendors.id }).from(vendors).where(eq(vendors.id, vendorId));
+    throw new AppError(there ? NO_PERMISSION : goneSentence(THING));
+  }
   if (row.removedAt && !options.allowRemoved) throw new AppError(removedSentence(THING));
   return row;
 }

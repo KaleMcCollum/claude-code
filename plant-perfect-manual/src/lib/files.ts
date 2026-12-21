@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { type FileHandle, link, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -147,11 +147,19 @@ export class LocalFileStore implements FileStore {
         }
       },
     });
+    // ("wx": fail if bytes for this key are already arriving. Asked before a byte is read: from here on the
+    // half-written file is this request's own, and only its own is ever thrown away. Another request for
+    // the same key that fails, for whatever reason, leaves it alone.)
+    let arriving: FileHandle;
     try {
-      // ("wx": fail if bytes for this key are already arriving. `flush`: on the disk before it is called stored.)
-      await pipeline(Readable.fromWeb(body as unknown as NodeReadableStream), counting, createWriteStream(part, { flags: "wx", flush: true }));
+      arriving = await open(part, "wx");
     } catch (error) {
-      if (hasCode(error, "EEXIST")) throw new AppError(UPLOAD_ALREADY_USED);
+      throw hasCode(error, "EEXIST") ? new AppError(UPLOAD_ALREADY_USED) : error;
+    }
+    try {
+      // (`flush`: on the disk before it is called stored. The stream closes the file when it ends or fails.)
+      await pipeline(Readable.fromWeb(body as unknown as NodeReadableStream), counting, arriving.createWriteStream({ flush: true }));
+    } catch (error) {
       await rm(part, { force: true });
       if (tooLarge) throw new AppError(fileTooLarge());
       throw error;
