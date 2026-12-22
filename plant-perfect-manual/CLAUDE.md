@@ -352,7 +352,10 @@ review of Phase 4; the next carry-over case starts from it.)
   for two people editing one record (`parseSeen`, `requireNotChangedSince`),
   the quiet history line (`recordHistory`, `historyLine`,
   `statusSetLine` for a record with a status, `removedLine` for one that
-  was removed), the shared refusal sentences, the list cap (`LIST_SHOWN`, `cutList`), A to Z
+  was removed; the first two are drawn on a record's own page only and
+  say the time with the day, "Nov 3, 2026, 2:15 PM", and `removedLine`
+  does so when asked with `"time"`, which a record's own page does, while
+  the "Removed" fold of a list keeps the day), the shared refusal sentences, the list cap (`LIST_SHOWN`, `cutList`), A to Z
   the same on every database (`aToZ`), a business that is required
   (`requireBusinessTag`: quotes and payments), the manual section a
   record is linked to (`parseSectionPick`, `sectionForRecord`,
@@ -663,9 +666,9 @@ review of Phase 4; the next carry-over case starts from it.)
     the type and the day it was added, because phone photos are often
     all called alike), and the action a screen calls is
     `linkDocumentToRecordAction(documentId, attachTo)` in the documents
-    action file. (The rule, the reader and the action exist and are
-    tested in `tests/document-choose.test.ts`; no screen offers the
-    control yet.) A section is linked from the document's own page. Removing a
+    action file. (They are tested in `tests/document-choose.test.ts`; the
+    screen is `ChooseDocument`, under the files of a quote, a payment and
+    a proposal. Nothing offers it under a note yet.) A section is linked from the document's own page. Removing a
     document never touches its links: it disappears from the library,
     from search and from every record it was on, and restoring brings
     all of it back. A file can be added to a proposal in any state, and
@@ -773,7 +776,9 @@ onto them.
 - Choices that live in the address (how a list is ordered, what it shows,
   which view of the timeline) are drawn with `AddressChoices`: plain words
   in a row, the current one bold and not a link, as the Discussion's are.
-  Never tabs. The usual choice is left out of the address. A choice stays
+  Never tabs. The words before a row of orders are "Sort by" on every
+  page; "Order by" is only ever the day an order has to be placed by.
+  The usual choice is left out of the address. A choice stays
   whole on its line with the dot after it (`TIED_DOT` in `words.ts`).
 - Quotes for one project: a row and the quote's page offer `CompareLink`
   ("Compare (n)") when `quote.sameProject` is 2 or more; it leads to
@@ -846,6 +851,15 @@ onto them.
   (`takeOffQuestion`), except for a section on the document's own page,
   which is linked again with one press; a file says for itself whether it
   can be taken off (`canTakeOff`: not from a decided proposal).
+  `RecordFiles` also draws `ChooseDocument` ("Choose from Documents": a
+  plain box of the library's documents that are not on the record, and
+  "Add") when the page hands it `choices` (`listDocumentChoices`, asked
+  for only when the person may add files there): the document is put on
+  the record with no upload and no second copy. The block has the id
+  `files`; on a quote's page it stands before the payments, and a quote
+  that has just been added opens at it (`/quotes/<id>#files`), so that
+  "Add file" is on a phone's screen for the photo of the paper. The New
+  quote form says so in one line above its button (`QUOTE_HINTS.files`).
 - The library (`/documents`): `DocumentRow` for a row, `RenameDocument`
   as the one thing that can be changed in a row, the six orders with
   `AddressChoices` (`?sort=`), the search by name (`?q=`) and the Business
@@ -854,8 +868,12 @@ onto them.
   (which loads `PdfPreview` in the browser only; pdf.js draws one page at a
   time on a canvas, fetching the file in parts from the file route with
   the size the document has, since the route's answer carries no length;
-  the worker is the package's own file, the "legacy" build), a picture as
-  a plain `<img>` on the file route, every other kind as one sentence
+  the worker is the package's own file, the "legacy" build; a page is
+  drawn with up to three dots for each point of the screen, `MAX_DENSE`,
+  so small print stays sharp when a phone zooms in), a picture as
+  a plain `<img>` on the file route (inside `.document-picture-frame`,
+  which has its height before the picture arrives, so that nothing under
+  it moves), every other kind as one sentence
   (`noPreviewWords`); "Download" is a plain link to `downloadPath`. Then
   the facts, Edit (`DocumentForm`: the name and the business), Remove,
   the linked sections with `LinkSection`, and the records it was added
@@ -864,6 +882,13 @@ onto them.
   quotes lists each quote's files with its long parts; "Linked records"
   has a third part for documents; the search page draws documents with
   `RecordHits` like every other record.
+- Words on screen: a file's size is "Under 1 KB", "340 KB" or "1.2 MB",
+  never bytes; its type is a plain word ("Photo", "Spreadsheet"), and no
+  sentence names a file format beyond PDF, Word and Excel; a sentence
+  about what a milestone is tied to says "what it is tied to", not "that
+  record". On a phone a row's name and every link inside a row's lines of
+  facts are 44 pixels tall (`records.css`; the lists of Phase 3 follow in
+  `decisions.css`).
 - Pages decide who sees what with `can(user, "manage_records")` and
   `canEditRecord`, and send anyone else away from a form's address
   (`redirect`). They never work out a rule or write a refusal.
@@ -902,6 +927,9 @@ page); `totalsOf` reads the four totals of the payments page and
 `heldByMilestoneForm` read everything a form holds; `weeksOf` reads the
 "By week" view of the timeline (`weeksFor` says what it should read),
 `lineOf` the "Timeline" view, and `hitsOf` one group of search results.
+`historyOf` and `removedSays` hand back a record page's quiet lines with
+the times taken out (`daysOnly`), and mark a day that stands there
+without its time, so every check of those lines also checks the time.
 One thing to know: what sits in a fold that is closed has no `innerText`;
 read it with `textContent` (as `namesOf` does) or open the fold first.
 Another: the parts build on one another. A part that adds a vendor, a

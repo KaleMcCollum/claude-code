@@ -874,6 +874,16 @@ a.upload-name:hover {
   margin: 8px 0 0;
 }
 
+/* "Choose from Documents" under a record's files: a document with a long name does not widen the page. */
+.choose-document .field {
+  min-width: 0;
+}
+
+.choose-document .select {
+  width: 100%;
+  max-width: 100%;
+}
+
 /* "Files" on a quote, a payment and a proposal. (A page can open right at it.) */
 .record-files {
   scroll-margin-top: calc(var(--topbar-height) + 12px);

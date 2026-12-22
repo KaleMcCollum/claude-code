@@ -102,9 +102,11 @@ const FROM_SNOW_NOTE = "Mark where the snow goes";
 const WIRING_QUOTE = "Patio wiring (Sam Ortega, Northside Electric)";
 const CUPS_ORDER = "Paper cups, first order (Lena Brandt, Brandt Paper Goods)";
 const REMOVE_TODO = "Remove this to-do? It is hidden, not deleted, and can be restored from the To-do page.";
-const REMOVE_MILESTONE = "Remove this milestone? It is hidden, not deleted, and can be restored from the timeline. The record it is tied to, if any, is not touched.";
-const TIED_HINT = "A milestone that is tied takes its date and its status from that record.";
+const REMOVE_MILESTONE = "Remove this milestone? It is hidden, not deleted, and can be restored from the timeline. What it is tied to, if anything, is not touched.";
+const TIED_HINT = "A milestone that is tied takes its date and its status from what it is tied to.";
 const NOT_TIED = "Nothing (it has its own date and status)";
+const FILES_NEXT = "A photo or PDF of the quote is added on the next page, with “Add file”.";
+const TIMELINE_SAYS = "The milestones on the way to opening day. A milestone that is tied to a to-do, an order deadline or a quote takes its date and its status from it.";
 // The app's three colours for words: near-black, gray, and the one teal.
 const INK = "rgb(17, 17, 17)";
 const GRAY = "rgb(92, 97, 102)";
@@ -157,6 +159,11 @@ function inView(locator) {
 }
 
 const height = (locator) => locator.evaluate((el) => el.getBoundingClientRect().height);
+/** The least height of the links inside the lines of facts of a list (0 when it has none, so that such a check cannot pass on nothing). */
+const factLinks = async (list, where = ".record-row-main > p a") => {
+  const heights = await list.locator(where).evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+  return heights.length > 0 ? Math.min(...heights) : 0;
+};
 const navOf = (page) => page.getByRole("navigation", { name: "Main" });
 const mainOf = (page) => page.getByRole("main");
 // (The sidebar has an "Edit" link of its own, for the sections.)
@@ -186,7 +193,7 @@ async function openList(page, address, heading) {
  * anywhere. Every new one is added here.
  */
 const OWNER_CONTROLS =
-  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*|Upload|Add file.*|Rename.*|Take off.*|Link|Link to a section)$/;
+  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*|Upload|Add file.*|Rename.*|Take off.*|Link|Link to a section|Choose from Documents|Add)$/;
 async function ownerControls(page) {
   const main = mainOf(page);
   return (
@@ -285,8 +292,23 @@ function factsOf(page) {
 }
 /** The quiet lines under the facts: who added it, who last changed it, who set the status. */
 async function historyOf(page) {
-  return plainSpaces((await page.locator(".record-history").allInnerTexts()).join(" | "));
+  return daysOnly(plainSpaces((await page.locator(".record-history").allInnerTexts()).join(" | ")));
 }
+/**
+ * A record's own page says the time with every day ("Dec 3, 2026, 2:15
+ * PM"). The checks compare the days, which the test knows; this takes the
+ * times out for them, and marks a day that stands there without its time,
+ * so that such a check fails when the time is missing.
+ */
+function daysOnly(text) {
+  const timed = new RegExp(String.raw`([A-Z][a-z]{2} \d{1,2}, \d{4}), ${TIME}`, "g");
+  const days = text.replace(timed, "$1");
+  const all = (text.match(/[A-Z][a-z]{2} \d{1,2}, \d{4}/g) || []).length;
+  const withTime = (text.match(timed) || []).length;
+  return all === withTime ? days : `${days} [a day without its time]`;
+}
+/** What the notice on a removed record's own page says, read the same way. */
+const removedSays = async (notice) => daysOnly(plainSpaces(await notice.locator("p").innerText()));
 
 /** What a part of the page says, or "missing" when it is not there (so that a check fails, instead of the test stopping). */
 const saysOf = async (part) => ((await part.count()) > 0 ? part.first().innerText() : "missing");
@@ -785,7 +807,7 @@ async function main() {
   check("Keep it leaves the vendor as it is", (await eventually(async () => (await mainOf(casey).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove")) && (await casey.locator(".notice").count()) === 0);
   await removeHere(casey, "Remove vendor");
   const removedNotice = (page) => page.locator(".notice").filter({ hasText: /^Removed by / });
-  check("the removed vendor's page says who removed it and when, and offers Restore instead of Edit and Remove", (await removedNotice(casey).locator("p").innerText()) === `Removed by Casey, ${today()}. This vendor is hidden from the list and can no longer be chosen on a form. Nothing was deleted.` && (await removedNotice(casey).getByRole("button").allInnerTexts()).join("|") === "Restore" && (await casey.locator(".record-actions").count()) === 0, await removedNotice(casey).innerText());
+  check("the removed vendor's page says who removed it and when, and offers Restore instead of Edit and Remove", (await removedSays(removedNotice(casey))) === `Removed by Casey, ${today()}. This vendor is hidden from the list and can no longer be chosen on a form. Nothing was deleted.` && (await removedNotice(casey).getByRole("button").allInnerTexts()).join("|") === "Restore" && (await casey.locator(".record-actions").count()) === 0, await removedNotice(casey).innerText());
   await saveVendor.click();
   check("Save on a vendor that was removed meanwhile says who removed it, and that what was typed is still there", await eventually(async () => (await alertText(editVendor)) === removedBy("Casey", "vendor")), await alertText(editVendor));
   check("the form stays, with everything typed", (await heldByVendorForm(editVendor)) === mikeTyped && kale.url() === `${mikeUrl}/edit` && (await saveVendor.isVisible()), await heldByVendorForm(editVendor));
@@ -943,7 +965,7 @@ async function main() {
   check("saving something else (with Ctrl+Enter in the notes) leaves that vendor as it is", (await eventually(async () => (await factsOf(kale)) === `Vendor: Old Mill Pottery (removed) | Order by: ${fullDay(day(6))} | Status: [Not started] | Business: None | Notes: Not filled in`)) && (await historyOf(kale)) === `Added by Kale, ${addedOn(20)} · Last changed by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
   await kale.locator(".record-facts").getByRole("link", { name: "Old Mill Pottery (removed)" }).click();
   await kale.getByRole("heading", { level: 1, name: "Old Mill Pottery", exact: true }).waitFor();
-  check("the link leads to the removed vendor's page, which lists the order", (await removedNotice(kale).locator("p").innerText()).startsWith(`Removed by Kale, ${addedOn(0)}.`) && (await namesOf(kale.getByRole("region", { name: "Order deadlines (1)" }))) === "Clay pots for the patio");
+  check("the link leads to the removed vendor's page, which lists the order", (await removedSays(removedNotice(kale))).startsWith(`Removed by Kale, ${addedOn(0)}.`) && (await namesOf(kale.getByRole("region", { name: "Order deadlines (1)" }))) === "Clay pots for the patio");
   await shot(kale, "p4-desktop-11-removed-vendor", { fullPage: true });
 
   // Two people: Casey sets the status in her list while Kale has the edit form open.
@@ -984,7 +1006,7 @@ async function main() {
   check("removing an order deadline asks first, in place", (await casey.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_ORDER && (await casey.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove order deadline|Keep it" && (await casey.getByRole("dialog").count()) === 0);
   await casey.getByRole("button", { name: "Remove order deadline" }).click();
   await removedNotice(casey).waitFor();
-  check("its page then says who removed it, and has Restore in place of every other control", (await removedNotice(casey).locator("p").innerText()) === `Removed by Casey, ${today()}. This order deadline is hidden from the list. Nothing was deleted.` && (await controlsOf(casey)) === "button:Restore" && (await factsOf(casey)).includes("Status: Submitted"), `${await removedNotice(casey).innerText()} / ${await controlsOf(casey)}`);
+  check("its page then says who removed it, and has Restore in place of every other control", (await removedSays(removedNotice(casey))) === `Removed by Casey, ${today()}. This order deadline is hidden from the list. Nothing was deleted.` && (await controlsOf(casey)) === "button:Restore" && (await factsOf(casey)).includes("Status: Submitted"), `${await removedNotice(casey).innerText()} / ${await controlsOf(casey)}`);
   await saveOrder.click();
   check("Save on an order deadline that was removed meanwhile says who removed it", await eventually(async () => (await alertText(editOrder)) === removedBy("Casey", "order deadline")), await alertText(editOrder));
   check("the form stays, with everything typed", (await heldByOrderForm(editOrder)) === lightsTyped && kale.url() === `${lightsUrl}/edit`, await heldByOrderForm(editOrder));
@@ -1058,7 +1080,7 @@ async function main() {
   await karen.goto(potsUrl);
   await karen.locator(".record-facts").getByRole("link", { name: "Old Mill Pottery (removed)" }).click();
   await karen.getByRole("heading", { level: 1, name: "Old Mill Pottery", exact: true }).waitFor();
-  check("a removed vendor that an order still names can be read by her, without Restore", (await removedNotice(karen).locator("p").innerText()).startsWith("Removed by Kale, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+  check("a removed vendor that an order still names can be read by her, without Restore", (await removedSays(removedNotice(karen))).startsWith("Removed by Kale, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
   await goToSection(karen, "Vendors and Purchasing", "7.2 Order Deadlines");
   check("on 7.2 she gets the list and Open the full list, and no Add order deadline", (await linksOf(karen.getByRole("region", { name: "Order deadlines", exact: true }).locator(".block-head"))) === "Open the full list" && (await ownerControls(karen)) === 0);
 
@@ -1164,6 +1186,7 @@ async function main() {
   const addQuote = newQuote.getByRole("button", { name: "Add quote" });
   const projectBox = newQuote.getByLabel("Project", { exact: true });
   check("the form starts as Requested, with no business chosen: a quote has to say which business it is for", (await heldByQuoteForm(newQuote)) === JSON.stringify({ project: "", vendor: "Choose a vendor", newVendor: null, amount: "", receivedOn: "", validUntil: "", workDate: "", status: "Requested", business: "nothing chosen", section: "No section", notes: "" }) && (await newQuote.getByRole("group", { name: "Business" }).locator("label").allInnerTexts()).join("|") === "Garden Center|Coffee Shop|Both", await heldByQuoteForm(newQuote));
+  check("the New quote form says, right above its button, where the photo or PDF of the quote goes: on the next page", (await newQuote.getByText(FILES_NEXT, { exact: true }).isVisible()) && (await newQuote.locator("input[type=file]").count()) === 0, await newQuote.locator(".record-form-next").innerText().catch(() => "no such line"));
   const offeredProjects = await projectBox.evaluate((box) => (box.list ? [...box.list.options].map((option) => option.value).join("|") : "no list"));
   check("the Project box offers the project names in use, A to Z, each once, without the removed quote's", offeredProjects === "Clay planters for the entrance|Lighted sign for the coffee window|Paper cups, 10 cases|Patio wiring|Spring hanging baskets, 60", offeredProjects);
   check("the Linked section box offers No section and every section in use, with its number, and not the archived one", (await optionsOf(newQuote.getByLabel("Linked section"))).startsWith("No section|1 Company Overview|1.1 Ownership and Roles|") && (await optionsOf(newQuote.getByLabel("Linked section"))).includes("|5.2 Signage|6 Equipment and Technology|") && !(await optionsOf(newQuote.getByLabel("Linked section"))).includes("Offices and Finishing"), await optionsOf(newQuote.getByLabel("Linked section")));
@@ -1201,14 +1224,17 @@ async function main() {
   check("a refused press adds no vendor", (await vendorList(casey).getByText("Red Valley Neon").count()) === 0);
   await newQuote.getByRole("radio", { name: "Coffee Shop", exact: true }).check();
   await addQuote.click();
-  await kale.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await kale.waitForURL(new RegExp(`/quotes/${ID}(#files)?$`));
   await kale.getByRole("heading", { level: 1, name: NEON_PROJECT }).waitFor();
-  const neonUrl = kale.url();
+  check("a quote that was just added opens at its files, so Add file is on screen for the photo of the paper", kale.url().endsWith("#files") && (await eventually(() => inView(mainOf(kale).getByRole("button", { name: "Add file", exact: true })))), kale.url());
+  const neonUrl = kale.url().split("#")[0];
+  check("a record's own page says the time as well as the day it was added", new RegExp(`^Added by Kale, ${DATE_TIME}$`).test(plainSpaces(await kale.locator(".record-history").innerText())), await kale.locator(".record-history").innerText());
+  check("its files stand before its payments", (await headings(kale)) === "Files (0)|Payments (0)", await headings(kale));
   check("saving opens the quote's page: the amount is shown as dollars and cents however it was typed, the dates in words, the notes as typed", (await factsOf(kale)) === `Vendor: Red Valley Neon | Amount: $1,975.50 | Date received: ${fullDay(day(-1))} | Valid until: ${fullDay(day(30))} | Work date: ${fullDay(day(21))} | Status: [Received] | Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES}`, await factsOf(kale));
   check("the quiet line says who added it, and the copy of the notes on the device is gone", (await historyOf(kale)) === `Added by Kale, ${today()}` && (await draftKeys(kale, "quote:")).length === 0, `${await historyOf(kale)} / ${(await draftKeys(kale)).join(", ")}`);
   check("the vendor and the linked section are links", /^\/vendors\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "Red Valley Neon" }))) && /^\/sections\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "5.2 Signage" }))));
   check("its page says the project now has three quotes, and offers Compare (3)", plainSpaces(await saysOf(kale.locator(".record-compare"))) === "There are 3 quotes for this project. Compare (3)", await saysOf(kale.locator(".record-compare")));
-  check("an Owner has the status in a box, Edit, Remove, Add payment and Add file there", (await controlsOf(kale)) === "select:Status|button:Remove|button:Add file|input:files" && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await linksOf(kale.getByRole("region", { name: "Payments (0)" }))) === "Add payment" && (await kale.getByRole("region", { name: "Payments (0)" }).locator("p.muted").innerText()) === "No payments have been recorded for this quote.", await controlsOf(kale));
+  check("an Owner has the status in a box, Edit, Remove, Add payment and Add file there", (await controlsOf(kale)) === "select:Status|button:Remove|button:Add file|input:files|select:|button:Add" && (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await linksOf(kale.getByRole("region", { name: "Payments (0)" }))) === "Add payment" && (await kale.getByRole("region", { name: "Payments (0)" }).locator("p.muted").innerText()) === "No payments have been recorded for this quote.", await controlsOf(kale));
 
   // A second new quote, for both businesses, with as little as the form allows.
   await kale.goto(`${BASE_URL}/quotes/new`);
@@ -1219,7 +1245,7 @@ async function main() {
   await newQuote.getByLabel("Amount", { exact: true }).fill("3,600");
   await newQuote.getByRole("radio", { name: "Both", exact: true }).check();
   await addQuote.click();
-  await kale.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await kale.waitForURL(new RegExp(`/quotes/${ID}(#files)?$`));
   await kale.getByRole("heading", { level: 1, name: "Parking lot striping" }).waitFor();
   check("a quote can be saved with a project, a vendor and a business only; what was left empty says so", (await factsOf(kale)) === "Vendor: Valley Line Painting | Amount: $3,600.00 | Date received: Not filled in | Valid until: Not filled in | Work date: Not filled in | Status: [Requested] | Business: Both | Linked section: No section | Notes: Not filled in" && (await kale.locator(".record-compare").count()) === 0, await factsOf(kale));
   await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Quotes" }).click();
@@ -1251,7 +1277,7 @@ async function main() {
   check("one column per quote, the cheapest first, and one row per short fact, with the fact's name on a line above its row", (await compareOf(kale)) === SIDE_BY_SIDE(), await compareOf(kale));
   const orderChoices = async (page) => plainSpaces(await saysOf(page.getByRole("navigation", { name: "Order of the quotes" }))).replace(/\s+/g, " ").trim();
   const currentOrder = (page) => page.getByRole("navigation", { name: "Order of the quotes" }).locator("[aria-current]").innerText();
-  check("plain choices above the table say it is ordered by Price, and offer Date", (await orderChoices(kale)) === "Order by: Date · Price" && (await currentOrder(kale)) === "Price" && (await linksOf(kale.getByRole("navigation", { name: "Order of the quotes" }))) === "Date" && (await kale.getByRole("tab").count()) === 0, `${await orderChoices(kale)} / ${await currentOrder(kale)}`);
+  check("plain choices above the table say it is ordered by Price, and offer Date", (await orderChoices(kale)) === "Sort by: Date · Price" && (await currentOrder(kale)) === "Price" && (await linksOf(kale.getByRole("navigation", { name: "Order of the quotes" }))) === "Date" && (await kale.getByRole("tab").count()) === 0, `${await orderChoices(kale)} / ${await currentOrder(kale)}`);
   const comparedQuotes = kale.locator("section.block");
   check("the long parts follow below, quote by quote, each under its vendor and amount", plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|")) === `${PRAIRIE} · $1,850.00|Red Valley Neon · $1,975.50|Sam Ortega, Northside Electric · $2,140.00` && (await factsOf(comparedQuotes.nth(0))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${SIGN_NOTES} | Files: None` && (await factsOf(comparedQuotes.nth(1))) === `Business: Coffee Shop | Linked section: 5.2 Signage | Notes: ${NEON_NOTES} | Files: None` && (await factsOf(comparedQuotes.nth(2))) === "Business: Coffee Shop | Linked section: No section | Notes: Not filled in | Files: None", `${plainSpaces((await comparedQuotes.getByRole("heading", { level: 2 }).allInnerTexts()).join("|"))} / ${await factsOf(comparedQuotes.nth(0))} / ${await factsOf(comparedQuotes.nth(1))} / ${await factsOf(comparedQuotes.nth(2))}`);
   const compareBox = kale.getByRole("region", { name: "Quotes side by side" });
@@ -1363,7 +1389,7 @@ async function main() {
   check("removing a quote asks first, in place, and says that nothing is deleted", (await casey.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_QUOTE && (await casey.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove quote|Keep it" && (await casey.getByRole("dialog").count()) === 0, await casey.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
   await casey.getByRole("button", { name: "Remove quote" }).click();
   await removedNotice(casey).waitFor();
-  check("its page then says who removed it, and has Restore in place of every other control", (await removedNotice(casey).locator("p").innerText()) === `Removed by Casey, ${today()}. This quote is hidden from the list and can no longer be chosen on a payment. Nothing was deleted.` && (await controlsOf(casey)) === "button:Restore" && (await factsOf(casey)).includes("Status: Declined") && (await casey.getByRole("link", { name: "Add payment" }).count()) === 0, `${await removedNotice(casey).innerText()} / ${await controlsOf(casey)}`);
+  check("its page then says who removed it, and has Restore in place of every other control", (await removedSays(removedNotice(casey))) === `Removed by Casey, ${today()}. This quote is hidden from the list and can no longer be chosen on a payment. Nothing was deleted.` && (await controlsOf(casey)) === "button:Restore" && (await factsOf(casey)).includes("Status: Declined") && (await casey.getByRole("link", { name: "Add payment" }).count()) === 0, `${await removedNotice(casey).innerText()} / ${await controlsOf(casey)}`);
   await saveQuote.click();
   check("Save on a quote that was removed meanwhile says who removed it, and the form stays with everything typed", (await eventually(async () => (await alertText(editQuote)) === removedBy("Casey", "quote"))) && (await heldByQuoteForm(editQuote)) === cupsTyped && kale.url() === `${cupsQuoteUrl}/edit`, await alertText(editQuote));
   await kale.goto(`${cupsQuoteUrl}/edit`);
@@ -1378,7 +1404,7 @@ async function main() {
   if (!(await fold(kale, "Removed").evaluate((el) => el.open))) await fold(kale, "Removed").locator("summary").click();
   await fold(kale, "Removed").getByRole("link", { name: "Snow removal, whole season" }).click();
   await kale.getByRole("heading", { level: 1, name: "Snow removal, whole season" }).waitFor();
-  check("a removed quote's page keeps its payments, and offers no Add payment", (await removedNotice(kale).locator("p").innerText()).startsWith(`Removed by Kale, ${addedOn(0)}.`) && (await controlsOf(kale)) === "button:Restore" && (await namesOf(kale.getByRole("region", { name: "Payments (1)" }))) === "$150.00 to Mike" && (await kale.getByRole("link", { name: "Add payment" }).count()) === 0, await controlsOf(kale));
+  check("a removed quote's page keeps its payments, and offers no Add payment", (await removedSays(removedNotice(kale))).startsWith(`Removed by Kale, ${addedOn(0)}.`) && (await controlsOf(kale)) === "button:Restore" && (await namesOf(kale.getByRole("region", { name: "Payments (1)" }))) === "$150.00 to Mike" && (await kale.getByRole("link", { name: "Add payment" }).count()) === 0, await controlsOf(kale));
 
   // ------------------------------------------------------------------
   section("16. Payments: the list, the four totals, the filters");
@@ -1435,12 +1461,12 @@ async function main() {
   check("a restored payment is back in the list at its date, and in the totals", (await eventually(async () => (await totalsOf(kale)) === "Totals for all dates: Garden Center $4,690.00 | Coffee Shop $687.40 | Both $235.50 | All $5,612.90")) && (await namesOf(paymentList(kale))).includes("$900.00 to Sam Ortega, Northside Electric|$75.00 to Lena Brandt, Brandt Paper Goods|$612.40 to Red River Roasters") && (await fold(kale, "Removed").count()) === 0 && (await kale.locator(".totals-note").innerText()).startsWith("Over 8 payments. "), `${await totalsOf(kale)} / ${await namesOf(paymentList(kale))}`);
   await paymentList(kale).getByRole("link", { name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).click();
   await kale.getByRole("heading", { level: 1, name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
-  check("a payment's page shows every field; who was paid is a link to the vendor", (await factsOf(kale)) === `Paid on: ${fullDay(day(-5))} | Paid to: Lena Brandt, Brandt Paper Goods | Amount: $75.00 | Payment method: Card | Purpose: Sample cups | Business: Coffee Shop | Quote: No quote` && /^\/vendors\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "Lena Brandt, Brandt Paper Goods" }))) && (await controlsOf(kale)) === "button:Remove|button:Add file|input:files", `${await factsOf(kale)} / ${await controlsOf(kale)}`);
+  check("a payment's page shows every field; who was paid is a link to the vendor", (await factsOf(kale)) === `Paid on: ${fullDay(day(-5))} | Paid to: Lena Brandt, Brandt Paper Goods | Amount: $75.00 | Payment method: Card | Purpose: Sample cups | Business: Coffee Shop | Quote: No quote` && /^\/vendors\//.test(await leadsTo(kale.locator(".record-facts").getByRole("link", { name: "Lena Brandt, Brandt Paper Goods" }))) && (await controlsOf(kale)) === "button:Remove|button:Add file|input:files|select:|button:Add", `${await factsOf(kale)} / ${await controlsOf(kale)}`);
   await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
   check("removing a payment asks first, in place, and says it will no longer be counted", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_PAYMENT && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove payment|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
   await kale.getByRole("button", { name: "Remove payment" }).click();
   await removedNotice(kale).waitFor();
-  check("a removed payment's page says who removed it and that it is not counted, with Restore only", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This payment is hidden from the list and is not counted in any total. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  check("a removed payment's page says who removed it and that it is not counted, with Restore only", (await removedSays(removedNotice(kale))) === `Removed by Kale, ${today()}. This payment is hidden from the list and is not counted in any total. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
   const sampleCupsUrl = kale.url();
   await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Payments" }).click();
   await kale.getByRole("heading", { level: 1, name: "Payments", exact: true }).waitFor();
@@ -1479,7 +1505,7 @@ async function main() {
   await kale.waitForURL(new RegExp(`/payments/${ID}$`));
   await kale.getByRole("heading", { level: 1, name: "$2,100.50 to Sam Ortega, Northside Electric" }).waitFor();
   check("saving opens the payment's page, named by its amount and who was paid", (await factsOf(kale)) === `Paid on: ${fullDay(paidOnStart)} | Paid to: Sam Ortega, Northside Electric | Amount: $2,100.50 | Payment method: Check | Purpose: Final payment | Business: Garden Center | Quote: Patio wiring (Sam Ortega, Northside Electric)` && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
-  check("an Owner has Edit, Remove and Add file on a payment's page", (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await controlsOf(kale)) === "button:Remove|button:Add file|input:files", await controlsOf(kale));
+  check("an Owner has Edit, Remove and Add file on a payment's page", (await mainOf(kale).locator(".record-actions").locator("a, button").allInnerTexts()).join("|") === "Edit|Remove" && (await controlsOf(kale)) === "button:Remove|button:Add file|input:files|select:|button:Add", await controlsOf(kale));
   await shot(kale, "p4-desktop-24-payment", { fullPage: true });
   await kale.locator(".record-facts").getByRole("link", { name: "Patio wiring (Sam Ortega, Northside Electric)" }).click();
   await kale.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
@@ -1652,7 +1678,7 @@ async function main() {
   check("and the address of the New quote form sends her to the list", landed === "/quotes Quotes (1 forms)" && (await controlsOf(karen)) === "select:business|select:status|button:Apply", landed);
   await karen.goto(cupsQuoteUrl);
   await karen.getByRole("heading", { level: 1, name: "Paper cups, 10 cases" }).waitFor();
-  check("a removed quote can be read by her at its address, without Restore", (await removedNotice(karen).locator("p").innerText()).startsWith("Removed by Casey, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+  check("a removed quote can be read by her at its address, without Restore", (await removedSays(removedNotice(karen))).startsWith("Removed by Casey, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
 
   await goToSection(karen, "Finance", "8.3 Payments Log");
   const karenPayments = karen.getByRole("region", { name: "Payments", exact: true });
@@ -1667,7 +1693,7 @@ async function main() {
   check("a payment's page shows her every field and the history, with no control at all", (await factsOf(karen)) === `Paid on: ${fullDay(day(-1))} | Paid to: State licensing office | Amount: $54.00 | Payment method: Other | Purpose: License renewal | Business: Both | Quote: No quote` && (await historyOf(karen)).startsWith(`Added by Kale, ${today()} · Last changed by `) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await historyOf(karen)} / ${await controlsOf(karen)}`);
   await karen.goto(sampleCupsUrl);
   await karen.getByRole("heading", { level: 1, name: "$75.00 to Lena Brandt, Brandt Paper Goods" }).waitFor();
-  check("a removed payment can be read by her at its address, without Restore", (await removedNotice(karen).locator("p").innerText()).startsWith("Removed by Kale, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+  check("a removed payment can be read by her at its address, without Restore", (await removedSays(removedNotice(karen))).startsWith("Removed by Kale, ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
   landed = await landsOn(`${officeUrl}/edit`);
   check("the address of a payment's edit form sends her back to its page", landed === `${new URL(officeUrl).pathname} $54.00 to State licensing office (0 forms)`, landed);
   landed = await landsOn(`${BASE_URL}/payments/new?quote=${wiringUrl.split("/").pop()}`);
@@ -1729,7 +1755,7 @@ async function main() {
   section("21. Quotes: ordered by date or by price, and a status changed from the list");
   await openList(kale, "/quotes", "Quotes");
   const orderNav = (page) => page.getByRole("navigation", { name: "Order of the quotes" });
-  check("plain choices above the list say it is ordered by Date, and offer Price", (await orderChoices(kale)) === "Order by: Date · Price" && (await currentOrder(kale)) === "Date" && (await linksOf(orderNav(kale))) === "Price" && (await kale.getByRole("tab").count()) + (await kale.getByRole("tablist").count()) === 0, `${await orderChoices(kale)} / ${await currentOrder(kale)}`);
+  check("plain choices above the list say it is ordered by Date, and offer Price", (await orderChoices(kale)) === "Sort by: Date · Price" && (await currentOrder(kale)) === "Date" && (await linksOf(orderNav(kale))) === "Price" && (await kale.getByRole("tab").count()) + (await kale.getByRole("tablist").count()) === 0, `${await orderChoices(kale)} / ${await currentOrder(kale)}`);
   const byDate = await namesOf(quoteList(kale));
   check("by Date the newest date received is first, and a quote with no date received stands at the day it was added", byDate === `Parking lot striping|${NEON_PROJECT}|Lighted Sign for the Coffee Window|Spring hanging baskets, 60|Lighted sign for the coffee window|Patio wiring|Clay planters for the entrance`, byDate);
   await orderNav(kale).getByRole("link", { name: "Price", exact: true }).click();
@@ -1795,7 +1821,7 @@ async function main() {
   check("the page says how the list is ordered, and that a tick marks a to-do done", (await kale.locator(".page-head .meta").innerText()) === "By due date, the soonest first; to-dos with no due date are last. Tick a box to mark a to-do done.", await kale.locator(".page-head .meta").innerText());
   const todoChoices = async (page) => (await page.getByRole("navigation", { name: "Order and filter of the to-dos" }).locator("p").allInnerTexts()).map((line) => plainSpaces(line).replace(/\s+/g, " ").trim()).join(" / ");
   const currentChoices = async (page) => (await page.getByRole("navigation", { name: "Order and filter of the to-dos" }).locator("[aria-current]").allInnerTexts()).join("|");
-  check("the order and what is shown are plain choices, not tabs", (await todoChoices(kale)) === "Order by: Due date · Assigned to · Section / Show: Not done · Open · In progress · Done · All" && (await currentChoices(kale)) === "Due date|Not done" && (await kale.getByRole("tab").count()) === 0, `${await todoChoices(kale)} / ${await currentChoices(kale)}`);
+  check("the order and what is shown are plain choices, not tabs", (await todoChoices(kale)) === "Sort by: Due date · Assigned to · Section / Show: Not done · Open · In progress · Done · All" && (await currentChoices(kale)) === "Due date|Not done" && (await kale.getByRole("tab").count()) === 0, `${await todoChoices(kale)} / ${await currentChoices(kale)}`);
   const ticks = async (page) => (await mainOf(page).getByRole("checkbox", { name: /^Done: / }).evaluateAll((boxes) => boxes.map((box) => `${box.getAttribute("aria-label")}${box.checked ? " (ticked)" : ""}`))).join("|");
   check("an Owner has a checkbox in front of each to-do, named after it", (await ticks(kale)) === "Done: Call the electrician about the patio|Done: Renew the seed license|Done: Confirm the espresso machine delivery|Done: Order sign brackets|Done: Hang the hours sign|Done: Pick paint colors for the coffee bar|Done: Book the opening band|Done: Walk the lot with the plow driver", await ticks(kale));
   await shot(kale, "p4-desktop-30-todo", { fullPage: true });
@@ -1867,12 +1893,12 @@ async function main() {
   await showLink(kale, "Assigned to").click();
   await kale.waitForURL(`${BASE_URL}/todo?order=assigned`);
   const groupNames = async (page) => (await mainOf(page).locator("section.todo-group > h2").allInnerTexts()).join("|");
-  check("Order by: Assigned to puts the to-dos under each person's name, A to Z, then Unassigned; within a person by due date", (await eventually(async () => (await groupNames(kale)) === "Casey|Kale|Unassigned")) && (await rowsOf(todoList(kale, "Casey"))).join(" || ") === ["Confirm the espresso machine delivery / Due today · High priority", "Order sign brackets / Due today · Coffee Shop · 5.2 Signage", `Pick paint colors for the coffee bar / Due ${nearDay(day(4))} · In progress · Low priority · Coffee Shop`].join(" || ") && (await namesOf(todoList(kale, "Kale"))) === "Call the electrician about the patio|Hang the hours sign|Book the opening band" && (await namesOf(todoList(kale, "Unassigned"))) === "Renew the seed license|Water the display plants|Buy a second cash drawer|Walk the lot with the plow driver|Buy stamps", `${await groupNames(kale)} / ${(await rowsOf(todoList(kale, "Casey"))).join(" || ")} / ${await namesOf(todoList(kale, "Kale"))} / ${await namesOf(todoList(kale, "Unassigned"))}`);
+  check("Sort by: Assigned to puts the to-dos under each person's name, A to Z, then Unassigned; within a person by due date", (await eventually(async () => (await groupNames(kale)) === "Casey|Kale|Unassigned")) && (await rowsOf(todoList(kale, "Casey"))).join(" || ") === ["Confirm the espresso machine delivery / Due today · High priority", "Order sign brackets / Due today · Coffee Shop · 5.2 Signage", `Pick paint colors for the coffee bar / Due ${nearDay(day(4))} · In progress · Low priority · Coffee Shop`].join(" || ") && (await namesOf(todoList(kale, "Kale"))) === "Call the electrician about the patio|Hang the hours sign|Book the opening band" && (await namesOf(todoList(kale, "Unassigned"))) === "Renew the seed license|Water the display plants|Buy a second cash drawer|Walk the lot with the plow driver|Buy stamps", `${await groupNames(kale)} / ${(await rowsOf(todoList(kale, "Casey"))).join(" || ")} / ${await namesOf(todoList(kale, "Kale"))} / ${await namesOf(todoList(kale, "Unassigned"))}`);
   check("that page says how it is ordered", (await kale.locator(".page-head .meta").innerText()).startsWith("By the person each is assigned to; within a person, by due date."));
   await shot(kale, "p4-desktop-31-todo-by-person", { fullPage: true });
   await showLink(kale, "Section").click();
   await kale.waitForURL(`${BASE_URL}/todo?order=section`);
-  check("Order by: Section puts them under their linked sections, in the order of the manual, then No section", (await eventually(async () => (await groupNames(kale)) === "5.1 Construction|5.2 Signage|No section")) && (await rowsOf(todoList(kale, "5.1 Construction"))).join(" || ") === `Call the electrician about the patio / Overdue, was due ${nearDay(day(-3))} / Kale · High priority · Garden Center` && (await rowsOf(todoList(kale, "5.2 Signage"))).join(" || ") === "Order sign brackets / Due today · Casey · Coffee Shop" && (await namesOf(todoList(kale, "No section"))) === "Renew the seed license|Confirm the espresso machine delivery|Hang the hours sign|Water the display plants|Buy a second cash drawer|Pick paint colors for the coffee bar|Book the opening band|Walk the lot with the plow driver|Buy stamps", `${await groupNames(kale)} / ${(await rowsOf(todoList(kale, "5.1 Construction"))).join(" || ")} / ${await namesOf(todoList(kale, "No section"))}`);
+  check("Sort by: Section puts them under their linked sections, in the order of the manual, then No section", (await eventually(async () => (await groupNames(kale)) === "5.1 Construction|5.2 Signage|No section")) && (await rowsOf(todoList(kale, "5.1 Construction"))).join(" || ") === `Call the electrician about the patio / Overdue, was due ${nearDay(day(-3))} / Kale · High priority · Garden Center` && (await rowsOf(todoList(kale, "5.2 Signage"))).join(" || ") === "Order sign brackets / Due today · Casey · Coffee Shop" && (await namesOf(todoList(kale, "No section"))) === "Renew the seed license|Confirm the espresso machine delivery|Hang the hours sign|Water the display plants|Buy a second cash drawer|Pick paint colors for the coffee bar|Book the opening band|Walk the lot with the plow driver|Buy stamps", `${await groupNames(kale)} / ${(await rowsOf(todoList(kale, "5.1 Construction"))).join(" || ")} / ${await namesOf(todoList(kale, "No section"))}`);
   await showLink(kale, "Done").click();
   await kale.waitForURL(`${BASE_URL}/todo?order=section&show=done`);
   check("both choices live in the address together", (await eventually(async () => (await namesOf(todoList(kale, "No section"))) === "Send the menu to the printer")) && (await currentChoices(kale)) === "Section|Done", await currentChoices(kale));
@@ -1951,7 +1977,7 @@ async function main() {
   check("removing a to-do asks first, in place, and says that nothing is deleted", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_TODO && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove to-do|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
   await kale.getByRole("button", { name: "Remove to-do" }).click();
   await removedNotice(kale).waitFor();
-  check("its page then says who removed it, and has Restore in place of every other control", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This to-do is hidden from the list and from Today. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore" && (await factsOf(kale)).startsWith("Status: Open | "), `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  check("its page then says who removed it, and has Restore in place of every other control", (await removedSays(removedNotice(kale))) === `Removed by Kale, ${today()}. This to-do is hidden from the list and from Today. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore" && (await factsOf(kale)).startsWith("Status: Open | "), `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
   await kale.goto(`${priceSignsUrl}/edit`);
   await kale.getByRole("heading", { level: 1 }).waitFor();
   check("the edit form of a removed to-do cannot be opened: its address leads to the to-do's page", kale.url() === priceSignsUrl && (await mainOf(kale).locator("form").count()) === 0, kale.url());
@@ -2054,6 +2080,7 @@ async function main() {
   // The other view: one line down the page.
   await viewNav(kale).getByRole("link", { name: "Timeline", exact: true }).click();
   await kale.waitForURL(`${BASE_URL}/timeline?view=line`);
+  check("the timeline says in plain words where a tied milestone's date and status come from", plainSpaces(await kale.locator(".page-head .meta").innerText()) === TIMELINE_SAYS, await kale.locator(".page-head .meta").innerText());
   const LINE_STAFF = () => `Staff hired / Next · ${nearDay(day(8))} · In progress · Casey`;
   const LINE_SOFT = () => `Soft opening for friends / ${nearDay(day(54))} · Not started`;
   const LINE_OPENING = () => `Opening day / ${nearDay(day(60))}`;
@@ -2083,7 +2110,7 @@ async function main() {
   await addMilestone.click();
   check("tied to nothing, it needs a date of its own", await eventually(async () => (await alertText(newMilestone)) === 'Choose a date for "Target date".'), await alertText(newMilestone));
   await tiedBox.selectOption({ label: WIRING_QUOTE });
-  check("once it is tied to a record the form offers neither a date nor a status, and says where they will come from", (await heldByMilestoneForm(newMilestone)) === JSON.stringify({ name: "  Wiring   finished ", tiedTo: WIRING_QUOTE, targetDate: null, status: null, assignedTo: "Unassigned" }) && (await saysOf(newMilestone.locator(".milestone-tied-note"))) === "The date and status will come from the record chosen above. Change them there.", `${await heldByMilestoneForm(newMilestone)} / ${await saysOf(newMilestone.locator(".milestone-tied-note"))}`);
+  check("once it is tied to a record the form offers neither a date nor a status, and says where they will come from", (await heldByMilestoneForm(newMilestone)) === JSON.stringify({ name: "  Wiring   finished ", tiedTo: WIRING_QUOTE, targetDate: null, status: null, assignedTo: "Unassigned" }) && (await saysOf(newMilestone.locator(".milestone-tied-note"))) === "The date and status will come from what is chosen above. Change them there.", `${await heldByMilestoneForm(newMilestone)} / ${await saysOf(newMilestone.locator(".milestone-tied-note"))}`);
   await eventually(() => addMilestone.isEnabled());
   await shot(kale, "p4-desktop-38-new-milestone-tied", { fullPage: true });
   await addMilestone.click();
@@ -2192,7 +2219,7 @@ async function main() {
   check("removing a milestone asks first, in place", (await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText()) === REMOVE_MILESTONE && (await kale.getByRole("group", { name: "Remove" }).getByRole("button").allInnerTexts()).join("|") === "Remove milestone|Keep it" && (await kale.getByRole("dialog").count()) === 0, await kale.getByRole("group", { name: "Remove" }).locator("p").first().innerText());
   await kale.getByRole("button", { name: "Remove milestone" }).click();
   await removedNotice(kale).waitFor();
-  check("its page then says who removed it, with Restore only", (await removedNotice(kale).locator("p").innerText()) === `Removed by Kale, ${today()}. This milestone is hidden from the timeline and from Today. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
+  check("its page then says who removed it, with Restore only", (await removedSays(removedNotice(kale))) === `Removed by Kale, ${today()}. This milestone is hidden from the timeline and from Today. Nothing was deleted.` && (await controlsOf(kale)) === "button:Restore", `${await removedNotice(kale).innerText()} / ${await controlsOf(kale)}`);
   await kale.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Timeline" }).click();
   await kale.getByRole("heading", { level: 1, name: "Timeline", exact: true }).waitFor();
   await fold(kale, "Removed").locator("summary").click();
@@ -2307,7 +2334,7 @@ async function main() {
   await todayTodos(karen).getByRole("link", { name: "To-do", exact: true }).click();
   await karen.getByRole("heading", { level: 1, name: "To-do", exact: true }).waitFor();
   check("her To-do page has no quick-add line, no checkbox and no Removed fold, and does not speak of ticking", (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await fold(karen, "Removed").count()) === 0 && (await karen.locator(".page-head .meta").innerText()) === "By due date, the soonest first; to-dos with no due date are last." && (await namesOf(todoList(karen))) === `${PRICE_SIGNS}|Renew the seed license|Confirm the espresso machine delivery|Sweep the entry|${BRACKETS_NOW}|Water the display plants|Buy a second cash drawer|Pick paint colors for the coffee bar|Book the opening band|Walk the lot with the plow driver|Buy stamps|${FROM_SIGN_NOTE}`, `${await controlsOf(karen)} / ${await karen.locator(".page-head .meta").innerText()} / ${await namesOf(todoList(karen))}`);
-  check("she can order and filter the list", (await todoChoices(karen)) === "Order by: Due date · Assigned to · Section / Show: Not done · Open · In progress · Done · All");
+  check("she can order and filter the list", (await todoChoices(karen)) === "Sort by: Due date · Assigned to · Section / Show: Not done · Open · In progress · Done · All");
   await todoList(karen).getByRole("link", { name: BRACKETS_NOW }).click();
   await karen.getByRole("heading", { level: 1, name: BRACKETS_NOW }).waitFor();
   check("a to-do's page shows her every field, the status as a word, and no control at all", (await factsOf(karen)).startsWith("Status: In progress | Assigned to: Casey | ") && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, `${await factsOf(karen)} / ${await controlsOf(karen)}`);
@@ -2395,7 +2422,7 @@ async function main() {
   // The files of this part are made here, from nothing (e2e/sample-files.cjs).
   const LEASE_FILE = makePdf([["Lease for the shop", "A made-up page for a test"], ["Page two of the lease"]]);
   const PHOTO_FILE = makePng(320, 200);
-  const sizeOf = (bytes) => (bytes.length < 1024 ? `${bytes.length} bytes` : `${Math.round(bytes.length / 1024)} KB`);
+  const sizeOf = (bytes) => (bytes.length < 1024 ? "Under 1 KB" : `${Math.round(bytes.length / 1024)} KB`);
   const pdfFile = (name, bytes = LEASE_FILE) => ({ name, mimeType: "application/pdf", buffer: bytes });
   const pngFile = (name, bytes = PHOTO_FILE) => ({ name, mimeType: "image/png", buffer: bytes });
   const docList = (page) => page.getByRole("list", { name: "Documents", exact: true });
@@ -2428,7 +2455,7 @@ async function main() {
     return sent;
   };
   const SEED_SIZES = { plan: sizeOf(seedFiles.floorPlan()), wiring: sizeOf(seedFiles.wiringQuote()), counter: sizeOf(seedFiles.frontCounter()), aprons: sizeOf(seedFiles.apronSizes()), handbook: sizeOf(seedFiles.handbook()) };
-  const D_APRONS = () => `apron sizes.csv / CSV · ${SEED_SIZES.aprons} / Uploaded by Kale · Date added ${addedOn(5)}`;
+  const D_APRONS = () => `apron sizes.csv / Spreadsheet · ${SEED_SIZES.aprons} / Uploaded by Kale · Date added ${addedOn(5)}`;
   const D_COUNTER = () => `Front counter.png / Photo · ${SEED_SIZES.counter} · Coffee Shop / Uploaded by Casey · Date added ${addedOn(9)}`;
   const D_PLAN = () => `Greenhouse floor plan.pdf / PDF · ${SEED_SIZES.plan} · Garden Center / Uploaded by Kale · Date added ${addedOn(20)}`;
   const D_WIRING = () => `Patio wiring quote.pdf / PDF · ${SEED_SIZES.wiring} · Garden Center / Uploaded by Casey · Date added ${addedOn(12)} / Linked records: Quote: ${WIRING_QUOTE}`;
@@ -2445,7 +2472,7 @@ async function main() {
   const INPUT_FACTS = /^several \/ capture null \/ image\/jpeg,image\/png,image\/webp,application\/pdf,[^*]*\.pdf[^*]*$/;
   const UPLOAD_INPUT = await inputFacts(fileInput);
   check("Upload is one file box: several files at once, never straight to the camera, and it names JPEG, PNG, WebP, PDF, Word, Excel, CSV and text, never HEIC or every picture", (await fileInput.count()) === 1 && INPUT_FACTS.test(UPLOAD_INPUT) && !/heic|heif/i.test(UPLOAD_INPUT) && [".docx", ".xlsx", ".csv", ".txt"].every((ending) => UPLOAD_INPUT.includes(ending)), UPLOAD_INPUT);
-  check("the line under Upload says what can be chosen, and that files can be dragged in", plainSpaces(await kale.locator(".upload-hint").innerText()) === "Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word and Excel files, CSV files and plain text files, up to 25 MB each. On a computer you can also drag files onto this page.", await kale.locator(".upload-hint").innerText());
+  check("the line under Upload says what can be chosen, and that files can be dragged in", plainSpaces(await kale.locator(".upload-hint").innerText()) === "Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files, up to 25 MB each. On a computer you can also drag files onto this page.", await kale.locator(".upload-hint").innerText());
 
   // Four files chosen at once: a PDF, a photo named by a camera, a web page (never kept) and a file that is too big.
   const TOO_BIG = Buffer.alloc(25 * 1024 * 1024 + 1, 1);
@@ -2457,7 +2484,7 @@ async function main() {
   });
   let added = await linesOf(justAdded(kale).locator(":scope > li"));
   check("chosen files are sent at once, with no second press, and each says how it went under Upload", sentNow === 3 && added[0] === "Lease, signed.pdf Added / Rename" && added[1] === "IMG_0001.png Added / Rename", `${sentNow} sent / ${added.join(" || ")}`);
-  check("a file that is not a kind the app keeps is refused in a sentence that names it", added[2] === 'page.html / "page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.', added[2]);
+  check("a file that is not a kind the app keeps is refused in a sentence that names it", added[2] === 'page.html / "page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.', added[2]);
   check("a file over 25 MB is refused before a byte is sent", added[3] === 'Site survey scan.pdf / "Site survey scan.pdf" is larger than 25 MB, which is the most the app keeps in one file. Nothing was saved.', added[3]);
   check("ACCEPTANCE: a PDF uploaded to Documents appears in the library, each file a document of its own", (await eventually(async () => (await namesOf(docList(kale))) === "apron sizes.csv|Front counter.png|Greenhouse floor plan.pdf|IMG_0001.png|Lease, signed.pdf|Patio wiring quote.pdf|Staff handbook draft.docx")) && (await rowsOf(docList(kale)))[4] === `Lease, signed.pdf / PDF · ${sizeOf(LEASE_FILE)} / Uploaded by Kale · Date added ${today()}`, `${await namesOf(docList(kale))} / ${(await rowsOf(docList(kale)))[4]}`);
   await shot(kale, "p4-desktop-46-documents-uploaded", { fullPage: true });
@@ -2473,7 +2500,7 @@ async function main() {
   await sortBy(kale, "Date added", "?sort=date");
   check("ACCEPTANCE: and by date added, the newest first: what was uploaded just now stands above what was added days ago", (await namesOf(docList(kale))) === "IMG_0001.png|Lease, signed.pdf|Staff handbook draft.docx|apron sizes.csv|Front counter.png|Patio wiring quote.pdf|Greenhouse floor plan.pdf" && (await metaOf(kale)) === "By the date they were added, the newest first.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
   await sortBy(kale, "Type", "?sort=type");
-  check("by type: the plain words A to Z, documents of one type by name", (await namesOf(docList(kale))) === "apron sizes.csv|Greenhouse floor plan.pdf|Lease, signed.pdf|Patio wiring quote.pdf|Front counter.png|IMG_0001.png|Staff handbook draft.docx" && (await metaOf(kale)) === "By type, A to Z; documents of the same type by name.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
+  check("by type: the plain words A to Z, documents of one type by name", (await namesOf(docList(kale))) === "Greenhouse floor plan.pdf|Lease, signed.pdf|Patio wiring quote.pdf|Front counter.png|IMG_0001.png|apron sizes.csv|Staff handbook draft.docx" && (await metaOf(kale)) === "By type, A to Z; documents of the same type by name.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
   await sortBy(kale, "Uploaded by", "?sort=uploader");
   check("by who uploaded them", (await namesOf(docList(kale))) === "Front counter.png|Patio wiring quote.pdf|Staff handbook draft.docx|apron sizes.csv|Greenhouse floor plan.pdf|IMG_0001.png|Lease, signed.pdf" && (await metaOf(kale)) === "By who uploaded them, A to Z; one person's documents by name.", `${await metaOf(kale)} / ${await namesOf(docList(kale))}`);
   await sortBy(kale, "Name A to Z", "");
@@ -2513,7 +2540,7 @@ async function main() {
   check("while files are dragged over the page it says that letting go adds them", (await eventually(async () => (await kale.locator(".upload-hint").innerText()) === "Let go to add these files to Documents.")) && (await kale.locator(".upload.upload-dragging").count()) === 1, await kale.locator(".upload-hint").innerText());
   await kale.dispatchEvent("main", "dragover", { dataTransfer: carried });
   await kale.dispatchEvent("main", "drop", { dataTransfer: carried });
-  check("a file dropped on the page is added like a chosen one", (await eventually(async () => (await namesOf(docList(kale))).includes("|Menu board.txt|"), 30000)) && (await kale.locator(".upload.upload-dragging").count()) === 0 && (await rowsOf(docList(kale))).includes(`Menu board.txt / Text · 35 bytes / Uploaded by Kale · Date added ${today()}`), (await rowsOf(docList(kale))).join(" || "));
+  check("a file dropped on the page is added like a chosen one", (await eventually(async () => (await namesOf(docList(kale))).includes("|Menu board.txt|"), 30000)) && (await kale.locator(".upload.upload-dragging").count()) === 0 && (await rowsOf(docList(kale))).includes(`Menu board.txt / Text · Under 1 KB / Uploaded by Kale · Date added ${today()}`), (await rowsOf(docList(kale))).join(" || "));
 
   // The search by name and the filters.
   const findForm = (page) => page.locator("form.documents-find");
@@ -2574,8 +2601,8 @@ async function main() {
   check("Download stands under the preview and leads to the file itself", (await leadsTo(download)) === `${leasePath}/file?download=1`, await leadsTo(download));
   let served = await kale.request.get(`${BASE_URL}${leasePath}/file?download=1`);
   check("the download is the file byte for byte, sent as a PDF under the document's name, and never kept by the browser", served.status() === 200 && Buffer.compare(await served.body(), LEASE_FILE) === 0 && served.headers()["content-type"] === "application/pdf" && /^attachment; .*Lease, signed\.pdf/.test(served.headers()["content-disposition"]) && served.headers()["x-content-type-options"] === "nosniff" && served.headers()["cache-control"] === "private, no-store", `${served.status()} ${JSON.stringify(served.headers())}`);
-  check("its facts: type, size, business, who uploaded it and when", (await factsOf(kale)) === `Type: PDF | Size: ${sizeOf(LEASE_FILE)} | Business: None | Uploaded by: Kale | Date added: ${today()}` && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
-  check("and where it is used: nowhere yet", (await headings(kale)) === "Linked sections (0)|Linked records (0)" && (await mainOf(kale).getByText("This document is not linked to a section of the manual.", { exact: true }).isVisible()) && (await mainOf(kale).getByText("This document was not added to a note, a quote, a payment or a proposal. A file gets onto one of those with “Add file” on its own page.", { exact: true }).isVisible()), await headings(kale));
+  check("its facts: type, size, business, who uploaded it and when", daysOnly(await factsOf(kale)) === `Type: PDF | Size: ${sizeOf(LEASE_FILE)} | Business: None | Uploaded by: Kale | Date added: ${today()}` && (await historyOf(kale)) === `Added by Kale, ${today()}`, `${await factsOf(kale)} / ${await historyOf(kale)}`);
+  check("and where it is used: nowhere yet", (await headings(kale)) === "Linked sections (0)|Linked records (0)" && (await mainOf(kale).getByText("This document is not linked to a section of the manual.", { exact: true }).isVisible()) && (await mainOf(kale).getByText("This document was not added to a note, a quote, a payment or a proposal. To put it on a quote, a payment or a proposal, open that one and use “Choose from Documents” under its files.", { exact: true }).isVisible()), await headings(kale));
   await kale.getByRole("button", { name: "Previous page" }).click();
   await pageDrawn(kale, "Page 1 of 2");
   await shot(kale, "p4-desktop-48-document-pdf", { fullPage: true });
@@ -2584,13 +2611,38 @@ async function main() {
   await openDocuments(kale);
   await openDocument(kale, "Front counter.png");
   const picture = mainOf(kale).locator("img.document-picture");
-  check("a picture is shown on its page", (await eventually(() => picture.evaluate((img) => img.complete && img.naturalWidth === 640))) && (await picture.getAttribute("alt")) === "Front counter.png" && (await mainOf(kale).locator("canvas").count()) === 0 && (await factsOf(kale)).startsWith(`Type: Photo | Size: ${SEED_SIZES.counter} | Business: Coffee Shop | Uploaded by: Casey | Date added: ${addedOn(9)}`), await factsOf(kale));
+  check("a picture is shown on its page", (await eventually(() => picture.evaluate((img) => img.complete && img.naturalWidth === 640))) && (await picture.getAttribute("alt")) === "Front counter.png" && (await mainOf(kale).locator("canvas").count()) === 0 && daysOnly(await factsOf(kale)).startsWith(`Type: Photo | Size: ${SEED_SIZES.counter} | Business: Coffee Shop | Uploaded by: Casey | Date added: ${addedOn(9)}`), await factsOf(kale));
   await shot(kale, "p4-desktop-49-document-picture", { fullPage: true });
+  // The picture's room is there before the picture is: the page is opened again with the picture held back.
+  {
+    let letThrough;
+    const held = new Promise((resolve) => (letThrough = resolve));
+    const pictureFile = /\/documents\/[0-9a-f-]{36}\/file$/;
+    await kale.route(pictureFile, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await kale.goto(kale.url(), { waitUntil: "domcontentloaded" });
+    const download = mainOf(kale).getByRole("link", { name: "Download", exact: true });
+    await download.waitFor();
+    const topOf = (part) => part.evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
+    const waiting = { arrived: await picture.evaluate((img) => img.complete && img.naturalWidth > 0), download: await topOf(download), facts: await topOf(kale.locator(".record-facts")) };
+    letThrough();
+    await eventually(() => picture.evaluate((img) => img.complete && img.naturalWidth === 640));
+    const shown = { download: await topOf(download), facts: await topOf(kale.locator(".record-facts")) };
+    await kale.unroute(pictureFile);
+    const inFrame = await picture.evaluate((img) => {
+      const frame = img.parentElement.getBoundingClientRect();
+      const box = img.getBoundingClientRect();
+      return box.bottom <= frame.bottom + 1 && box.right <= frame.right + 1 && Math.abs(img.clientWidth / img.clientHeight - img.naturalWidth / img.naturalHeight) < 0.02;
+    });
+    check("a picture does not push the page down as it arrives: Download and the facts stand where they stood while it was on its way, and the picture keeps its shape", !waiting.arrived && waiting.download === shown.download && waiting.facts === shown.facts && inFrame, `${JSON.stringify(waiting)} / ${JSON.stringify(shown)} / in its frame: ${inFrame}`);
+  }
   await openDocuments(kale);
   await openDocument(kale, APRONS);
   const apronsPath = new URL(kale.url()).pathname;
   served = await kale.request.get(`${BASE_URL}${apronsPath}/file`);
-  check("a kind of file the app does not show says so, and is always a download", (await saysOf(kale.locator(".document-preview p.muted"))) === "A CSV file is not shown on this page. Download it to open it on your device." && (await mainOf(kale).locator("canvas, img").count()) === 0 && /^attachment; /.test(served.headers()["content-disposition"]) && (await historyOf(kale)) === `Added by Kale, ${addedOn(5)} · Last changed by Kale, ${today()}`, `${await saysOf(kale.locator(".document-preview p.muted"))} / ${served.headers()["content-disposition"]} / ${await historyOf(kale)}`);
+  check("a kind of file the app does not show says so, and is always a download", (await saysOf(kale.locator(".document-preview p.muted"))) === "This kind of spreadsheet file is not shown on this page. Download it to open it on your device." && (await mainOf(kale).locator("canvas, img").count()) === 0 && /^attachment; /.test(served.headers()["content-disposition"]) && (await historyOf(kale)) === `Added by Kale, ${addedOn(5)} · Last changed by Kale, ${today()}`, `${await saysOf(kale.locator(".document-preview p.muted"))} / ${served.headers()["content-disposition"]} / ${await historyOf(kale)}`);
 
   // Edit: the name and the business.
   const LEASE = "Lease for the shop, signed.pdf";
@@ -2666,14 +2718,14 @@ async function main() {
   await kale.getByRole("button", { name: "Remove document", exact: true }).click();
   const docRemovedNotice = kale.locator(".notice").filter({ hasText: /^Removed by / });
   await docRemovedNotice.waitFor();
-  check("a removed document's page says so, and offers Restore and nothing else to change", plainSpaces(await docRemovedNotice.locator("p").innerText()) === `Removed by Kale, ${today()}. This document is hidden from the library, from search and from everywhere it was added. Nothing was deleted.` && (await docRemovedNotice.getByRole("button", { name: "Restore" }).isVisible()) && (await editLink(kale).count()) === 0 && (await linkForm(kale).count()) === 0 && (await mainOf(kale).getByRole("button", { name: /^(Remove|Take off)/ }).count()) === 0, await docRemovedNotice.innerText());
+  check("a removed document's page says so, and offers Restore and nothing else to change", (await removedSays(docRemovedNotice)) === `Removed by Kale, ${today()}. This document is hidden from the library, from search and from everywhere it was added. Nothing was deleted.` && (await docRemovedNotice.getByRole("button", { name: "Restore" }).isVisible()) && (await editLink(kale).count()) === 0 && (await linkForm(kale).count()) === 0 && (await mainOf(kale).getByRole("button", { name: /^(Remove|Take off)/ }).count()) === 0, await docRemovedNotice.innerText());
   served = await kale.request.get(`${BASE_URL}${menuPath}/file`);
   check("an Owner can still get the file, to look at it before restoring", served.status() === 200 && (await served.text()).startsWith("Soup of the day"), `${served.status()}`);
   await openDocuments(kale);
   check("it is gone from the library, and in the Removed fold at its foot", !(await namesOf(docList(kale))).includes("Menu board") && (await fold(kale, "Removed").locator("summary").innerText()) === "Removed (1)" && (await namesOf(fold(kale, "Removed"))) === "Menu board.txt" && (await fold(kale, "Removed").locator("p.muted").first().textContent()) === REMOVED_NOTE("documents"), `${await namesOf(docList(kale))} / ${await saysOf(fold(kale, "Removed").locator("summary"))}`);
   await fold(kale, "Removed").locator("summary").click();
   rows = await rowsOf(fold(kale, "Removed"));
-  check("its row there says what it is and who removed it", rows.join(" || ") === `Menu board.txt / Text · 35 bytes · Removed by Kale, ${today()}`, rows.join(" || "));
+  check("its row there says what it is and who removed it", rows.join(" || ") === `Menu board.txt / Text · Under 1 KB · Removed by Kale, ${today()}`, rows.join(" || "));
   await shot(kale, "p4-desktop-52-documents-removed", { fullPage: true });
   await fold(kale, "Removed").getByRole("button", { name: "Restore Menu board.txt" }).click();
   check("Restore puts it back in the library", (await eventually(async () => (await namesOf(docList(kale))).includes("|Menu board.txt|"))) && (await fold(kale, "Removed").count()) === 0, await namesOf(docList(kale)));
@@ -2695,7 +2747,7 @@ async function main() {
   check("Add file is the same file box as Upload, on the quote's page and not in its form", (await filesOf(kale).locator("input[type=file]").count()) === 1 && (await inputFacts(filesOf(kale).locator("input[type=file]"))) === UPLOAD_INPUT, await inputFacts(filesOf(kale).locator("input[type=file]")));
   await kale.goto(`${wiringQuoteUrl}/edit`);
   await kale.getByRole("form", { name: "Edit quote" }).getByLabel("Project").waitFor();
-  check("the quote's form has no file box: a phone that reloads the page with its camera open loses nothing typed", (await mainOf(kale).locator("input[type=file]").count()) === 0 && (await mainOf(kale).getByRole("button", { name: /Add file|Upload/ }).count()) === 0);
+  check("the quote's form has no file box: a phone that reloads the page with its camera open loses nothing typed", (await mainOf(kale).locator("input[type=file]").count()) === 0 && (await mainOf(kale).getByRole("button", { name: /Add file|Upload/ }).count()) === 0 && (await mainOf(kale).getByText(FILES_NEXT, { exact: true }).count()) === 0);
   await kale.goto(wiringQuoteUrl);
   await addFile(kale).waitFor();
   const sentOnQuote = await filesSentWhile(kale, async () => {
@@ -2703,7 +2755,7 @@ async function main() {
     await eventually(async () => (await filesHead(kale)) === "Files (2)" && !/Sending|Waiting for its turn/.test(await filesOf(kale).innerText()), 60000);
   });
   check("a file chosen with Add file is sent at once and listed on the quote", sentOnQuote === 2 && (await filesHead(kale)) === "Files (2)" && (await fileRows(kale)).join(" || ") === `${W_QUOTE_FILE()} || Panel photo.png / Photo · ${sizeOf(PHOTO_FILE)} · Added by Kale, ${today()}`, `${sentOnQuote} sent / ${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
-  check("a file that is refused says why right there, and is not added", (await linesOf(filesOf(kale).locator(".upload-list > li"))).join(" || ") === 'notes.html / "notes.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.', (await linesOf(filesOf(kale).locator(".upload-list > li"))).join(" || "));
+  check("a file that is refused says why right there, and is not added", (await linesOf(filesOf(kale).locator(".upload-list > li"))).join(" || ") === 'notes.html / "notes.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.', (await linesOf(filesOf(kale).locator(".upload-list > li"))).join(" || "));
   await shot(kale, "p4-desktop-53-quote-files", { fullPage: true });
   await filesOf(kale).getByRole("link", { name: "Panel photo.png" }).click();
   await kale.getByRole("heading", { level: 1, name: "Panel photo.png", exact: true }).waitFor();
@@ -2720,6 +2772,35 @@ async function main() {
   await openDocuments(kale);
   check("and the document stays in the library, linked to nothing", (await rowsOf(docList(kale))).includes(`Panel photo.png / Photo · ${sizeOf(PHOTO_FILE)} · Garden Center / Uploaded by Kale · Date added ${today()}`), (await rowsOf(docList(kale))).join(" || "));
 
+  // "Choose from Documents": a file that is already in the library is put on the quote, with no second upload.
+  await kale.goto(wiringQuoteUrl);
+  const chooseForm = (page) => filesOf(page).getByRole("form", { name: "Choose from Documents" });
+  const chooseBox = (page) => chooseForm(page).getByLabel("Choose from Documents");
+  const chooseAdd = (page) => chooseForm(page).getByRole("button", { name: "Add", exact: true });
+  const offeredDocuments = async (page) => (await chooseBox(page).locator("option").allInnerTexts()).map(plainSpaces);
+  await chooseBox(kale).waitFor();
+  const PANEL_CHOICE = () => `Panel photo.png (Photo, added ${today()})`;
+  let offeredNow = await offeredDocuments(kale);
+  check("under a quote's files Choose from Documents offers the documents of the library, A to Z, each with its type and the day it was added: the file that was taken off is among them, the one still on the quote is not", offeredNow[0] === "Choose a document" && offeredNow.includes(PANEL_CHOICE()) && offeredNow.includes(`Front counter.png (Photo, added ${addedOn(9)})`) && !offeredNow.some((line) => line.startsWith("Patio wiring quote.pdf")) && offeredNow.slice(1).join("|") === [...offeredNow.slice(1)].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })).join("|"), offeredNow.join(" | "));
+  await chooseAdd(kale).click();
+  check("Add with no document chosen says what to do, right there", await eventually(async () => (await saysOf(chooseForm(kale).getByRole("alert"))) === "Choose a document to add."), await saysOf(chooseForm(kale).getByRole("alert")));
+  const sentChoosing = await filesSentWhile(kale, async () => {
+    await chooseBox(kale).selectOption({ label: PANEL_CHOICE() });
+    await chooseAdd(kale).click();
+    await eventually(async () => (await filesHead(kale)) === "Files (2)");
+  });
+  offeredNow = await offeredDocuments(kale);
+  check("a document chosen there is on the quote again with nothing uploaded: this is how a file taken off by mistake is put back", sentChoosing === 0 && (await filesHead(kale)) === "Files (2)" && (await fileRows(kale)).join(" || ") === `${W_QUOTE_FILE()} || Panel photo.png / Photo · ${sizeOf(PHOTO_FILE)} · Added by Kale, ${today()}` && (await chooseForm(kale).getByRole("alert").count()) === 0, `${sentChoosing} sent / ${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+  check("the box is empty again and no longer offers it", (await chooseBox(kale).inputValue()) === "" && !offeredNow.some((line) => line.startsWith("Panel photo.png")), offeredNow.join(" | "));
+  await shot(kale, "p4-desktop-62-choose-from-documents", { fullPage: true });
+  await openDocuments(kale);
+  check("it is still one document in the library, not a second copy, and its row names the quote", (await namesOf(docList(kale))).split("|").filter((name) => name === "Panel photo.png").length === 1 && (await rowsOf(docList(kale))).includes(`Panel photo.png / Photo · ${sizeOf(PHOTO_FILE)} · Garden Center / Uploaded by Kale · Date added ${today()} / Linked records: Quote: ${WIRING_QUOTE}`), (await rowsOf(docList(kale))).join(" || "));
+  // (Taken off again, as the parts that follow expect the quote.)
+  await kale.goto(wiringQuoteUrl);
+  await filesOf(kale).getByRole("button", { name: "Take off Panel photo.png" }).click();
+  await answer(kale, "Take off");
+  check("a chosen file is taken off like one that was added there", await eventually(async () => (await filesHead(kale)) === "Files (1)" && (await fileRows(kale)).join(" || ") === W_QUOTE_FILE() && (await offeredDocuments(kale)).includes(PANEL_CHOICE())), `${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
+
   // The quotes for one project, side by side: each with its files.
   await openList(kale, "/quotes", "Quotes");
   await quoteList(kale).getByRole("link", { name: "Lighted sign for the coffee window", exact: true }).click();
@@ -2732,7 +2813,7 @@ async function main() {
   const compareFiles = async (page) => (await page.locator(".record-facts > div").filter({ has: page.locator("dt", { hasText: /^Files$/ }) }).locator("dd").allInnerTexts()).map((text) => plainSpaces(text).replace(/\s+/g, " ").trim()).sort().join(" | ");
   const comparedUrl = kale.url();
   const comparedFiles = await compareFiles(kale);
-  check("the side-by-side page lists each quote's files with its long parts, and says None where a quote has none", /^(None \| )+Sign drawing\.pdf \(PDF, \d+ bytes\)$/.test(await compareFiles(kale)) && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(mainOf(kale).getByRole("link", { name: "Sign drawing.pdf" }))) && (await controlsOf(kale)) === "", await compareFiles(kale));
+  check("the side-by-side page lists each quote's files with its long parts, and says None where a quote has none", /^(None \| )+Sign drawing\.pdf \(PDF, Under 1 KB\)$/.test(await compareFiles(kale)) && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(mainOf(kale).getByRole("link", { name: "Sign drawing.pdf" }))) && (await controlsOf(kale)) === "", await compareFiles(kale));
   await shot(kale, "p4-desktop-54-compare-files", { fullPage: true });
 
   // A payment: the receipt.
@@ -2757,7 +2838,7 @@ async function main() {
   await signNote(kale).waitFor();
   check("under a note someone else wrote an Owner has Add file too, beside Sort, Add comment, Propose, To-do and Remove", (await noteActionsOf(signNote(kale))) === "Sort|Add comment|Propose|To-do|Add file|Remove", await noteActionsOf(signNote(kale)));
   await chooseFiles(kale, signNote(kale).getByRole("button", { name: /^Add file to / }), [pngFile("Bracket photo.png"), { name: "Bracket sizes.txt", mimeType: "text/plain", buffer: Buffer.from("12 inch, black\n") }]);
-  check("files added to a note are listed under it, each a link to the document, with Take off", (await eventually(async () => (await fileLines(signNote(kale))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)}) / Take off | File: Bracket sizes.txt (Text, 15 bytes) / Take off`, 60000)) && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(signNote(kale).getByRole("link", { name: "Bracket photo.png" }))), await fileLines(signNote(kale)));
+  check("files added to a note are listed under it, each a link to the document, with Take off", (await eventually(async () => (await fileLines(signNote(kale))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)}) / Take off | File: Bracket sizes.txt (Text, Under 1 KB) / Take off`, 60000)) && /^\/documents\/[0-9a-f-]{36}$/.test(await leadsTo(signNote(kale).getByRole("link", { name: "Bracket photo.png" }))), await fileLines(signNote(kale)));
   await signNote(kale).getByRole("button", { name: "Take off Bracket sizes.txt" }).click();
   check("Take off on a note asks first too", (await saysOf(signNote(kale).locator(".action-confirm p"))) === 'Take "Bracket sizes.txt" off this note? The file stays in Documents. To have it here again, it has to be added again.', await saysOf(signNote(kale).locator(".action-confirm p")));
   await answer(kale, "Take off");
@@ -2779,6 +2860,7 @@ async function main() {
   await kale.getByRole("heading", { level: 1, name: "Bracket size goes on every sign order" }).waitFor();
   const bracketProposalUrl = kale.url();
   check("a proposal's page has Files too, and shows the files of the notes it was made from", (await filesHead(kale)) === "Files (0)" && (await filesOf(kale).locator("p.muted").innerText()) === "No files have been added to this proposal." && (await fileLines(kale.getByRole("article", { name: /^Note by Casey/ }))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)})`, `${await filesHead(kale)} / ${await fileLines(kale.getByRole("article", { name: /^Note by Casey/ }))}`);
+  check("a proposal's files have Choose from Documents too", (await chooseForm(kale).count()) === 1 && (await offeredDocuments(kale)).includes(PANEL_CHOICE()), (await offeredDocuments(kale).catch(() => ["no such box"])).join(" | "));
   const proposalStatus = await mainOf(kale).locator(".page-head").innerText();
   await chooseFiles(kale, addFile(kale), [pdfFile("Bracket sketch.pdf")]);
   check("a file added to a proposal is listed there, can be taken off while it is open, and changes nothing about the proposal itself", (await eventually(async () => (await filesHead(kale)) === "Files (1)", 60000)) && (await fileRows(kale)).join(" || ") === `Bracket sketch.pdf / PDF · ${sizeOf(LEASE_FILE)} · Added by Kale, ${today()}` && (await filesOf(kale).getByRole("button", { name: "Take off Bracket sketch.pdf" }).isVisible()) && (await mainOf(kale).locator(".page-head").innerText()) === proposalStatus && (await filesOf(kale).locator(".record-files-note").count()) === 0, `${await filesHead(kale)} / ${(await fileRows(kale)).join(" || ")}`);
@@ -2859,6 +2941,7 @@ async function main() {
   await karen.goto(bracketProposalUrl);
   await karen.getByRole("heading", { level: 1, name: "Bracket size goes on every sign order" }).waitFor();
   check("on a proposal she sees its files, with no Add file", (await filesHead(karen)) === "Files (1)" && (await mainOf(karen).getByRole("button", { name: /Add file|Take off/ }).count()) === 0 && (await mainOf(karen).locator("input[type=file]").count()) === 0 && (await filesOf(karen).locator(".record-files-note").count()) === 0, await filesHead(karen));
+  check("and no Choose from Documents, as on a quote and a payment", (await chooseForm(karen).count()) === 0 && (await ownerControls(karen)) === 0);
   await karen.goto(`${BASE_URL}/daily-log/${signNoteDay}`);
   await signNote(karen).waitFor();
   check("under a note she sees its file, and has no Add file and no Take off", (await fileLines(signNote(karen))) === `File: Bracket photo.png (Photo, ${sizeOf(PHOTO_FILE)})` && (await noteActionsOf(signNote(karen))) === "Add comment" && (await mainOf(karen).locator("input[type=file]").count()) === 0, `${await fileLines(signNote(karen))} / ${await noteActionsOf(signNote(karen))}`);
@@ -2942,7 +3025,7 @@ async function main() {
   await phoneShot("p4-phone-02-vendors");
   await fits("Vendors");
   const titleHeights = await vendorList(mobile).locator(".title").evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
-  check("on a phone every vendor's name, Add vendor and Filters are easy to tap", titleHeights.every((tall) => tall >= 36) && (await height(mobile.getByRole("link", { name: "Add vendor" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44, `${Math.min(...titleHeights)} / ${await height(mobile.getByRole("link", { name: "Add vendor" }))} / ${await height(mobile.locator("details.filters-plain summary"))}`);
+  check("on a phone every vendor's name, Add vendor and Filters are easy to tap", titleHeights.every((tall) => tall >= 44) && (await height(mobile.getByRole("link", { name: "Add vendor" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44, `${Math.min(...titleHeights)} / ${await height(mobile.getByRole("link", { name: "Add vendor" }))} / ${await height(mobile.locator("details.filters-plain summary"))}`);
   await mobile.locator("details.filters-plain summary").tap();
   await mobile.locator("details.filters-plain").getByLabel("Business").selectOption({ label: "Coffee Shop" });
   await mobile.locator("details.filters-plain").getByRole("button", { name: "Apply" }).tap();
@@ -3009,6 +3092,7 @@ async function main() {
   check("on a phone no line of a row can start with the dot that stands between two facts", dotsTied);
   const mobileStatus = mobile.getByRole("combobox", { name: "Status of Coffee beans for opening week" });
   const statusHeights = await orderList(mobile).getByRole("combobox").evaluateAll((boxes) => boxes.map((box) => box.getBoundingClientRect().height));
+  check("on a phone the vendor in a row of order deadlines is as tall to tap as a button", (await factLinks(orderList(mobile))) >= 44, `${await factLinks(orderList(mobile))}`);
   check("on a phone each status box sits under its row's words, full size", statusHeights.every((tall) => tall >= 44) && (await mobileStatus.evaluate((box) => box.getBoundingClientRect().top > box.closest("li").querySelector(".record-row-main").getBoundingClientRect().bottom - 1)), `${Math.min(...statusHeights)}`);
   // Two taps: one on the box, which opens the phone's own list of choices, one on the choice.
   let taps = 0;
@@ -3122,7 +3206,8 @@ async function main() {
   await mobile.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
   await phoneShot("p4-phone-14-quotes");
   await fits("Quotes");
-  check("on a phone every quote's name, Add quote and Filters are easy to tap", (await tall(quoteList(mobile).locator(".title"))) >= 36 && (await height(mobile.getByRole("link", { name: "Add quote" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44, `${await tall(quoteList(mobile).locator(".title"))} / ${await height(mobile.getByRole("link", { name: "Add quote" }))}`);
+  check("on a phone every quote's name, Add quote and Filters are easy to tap", (await tall(quoteList(mobile).locator(".title"))) >= 44 && (await height(mobile.getByRole("link", { name: "Add quote" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44, `${await tall(quoteList(mobile).locator(".title"))} / ${await height(mobile.getByRole("link", { name: "Add quote" }))}`);
+  check("on a phone the vendor in a row of quotes is as tall to tap as a button", (await factLinks(quoteList(mobile))) >= 44, `${await factLinks(quoteList(mobile))}`);
   const compareUnder = await quoteList(mobile).getByRole("link", { name: /^Compare/ }).evaluateAll((links) => links.every((link) => link.getBoundingClientRect().height >= 44 && link.getBoundingClientRect().top > link.closest("li").querySelector(".record-row-main").getBoundingClientRect().bottom - 1));
   check("on a phone Compare sits under its quote's words, full size", compareUnder);
   const quoteDotsTied = await mainOf(mobile).evaluate((main) => {
@@ -3178,12 +3263,14 @@ async function main() {
   await eventually(() => mobileAddQuote.isEnabled());
   await phoneShot("p4-phone-17-new-quote");
   await fits("The quote form with a refusal");
+  check("on a phone the New quote form says where the photo of the quote goes, right above Add quote", (await mobileQuote.getByText(FILES_NEXT, { exact: true }).isVisible()) && (await mobileQuote.getByText(FILES_NEXT, { exact: true }).evaluate((line) => line.getBoundingClientRect().bottom)) <= (await mobileAddQuote.evaluate((button) => button.getBoundingClientRect().top)));
   check("on a phone the quote form's boxes, choices, Formatting, Add quote and Cancel are full size", (await tall(mobileQuote.locator("input.input, select.select"))) >= 44 && (await tall(mobileQuote.locator("label.check"))) >= 44 && (await height(mobileQuote.getByRole("button", { name: "Formatting" }))) >= 44 && (await height(mobileAddQuote)) >= 44 && (await height(mobileQuote.getByRole("link", { name: "Cancel" }))) >= 44, `${await tall(mobileQuote.locator("input.input, select.select"))} / ${await tall(mobileQuote.locator("label.check"))}`);
   await mobileQuote.getByRole("radio", { name: "Coffee Shop", exact: true }).check();
   await mobileAddQuote.tap();
-  await mobile.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await mobile.waitForURL(new RegExp(`/quotes/${ID}(#files)?$`));
   await mobile.getByRole("heading", { level: 1, name: "lighted sign for the coffee window", exact: true }).waitFor();
   check("on a phone the quote is saved, and its page says the project now has four", (await factsOf(mobile)).startsWith(`Vendor: ${JO} | Amount: $2,300.00 | `) && plainSpaces(await saysOf(mobile.locator(".record-compare"))) === "There are 4 quotes for this project. Compare (4)" && (await historyOf(mobile)) === `Added by Casey, ${today()}`, `${await factsOf(mobile)} / ${await saysOf(mobile.locator(".record-compare"))}`);
+  check("on a phone a quote that was just added opens at its files: Add file is on screen without scrolling, for the photo of the paper", mobile.url().endsWith("#files") && (await eventually(() => inView(mainOf(mobile).getByRole("button", { name: "Add file", exact: true })))), `${mobile.url()} / Add file at ${await mainOf(mobile).getByRole("button", { name: "Add file", exact: true }).evaluate((el) => Math.round(el.getBoundingClientRect().top))} of ${await mobile.evaluate(() => window.innerHeight)}`);
   await fits("A quote's page with the line about its project");
   check("on a phone Compare on a quote's page is full size", (await height(mobile.locator(".record-compare").getByRole("link"))) >= 44);
   await mobile.locator(".record-compare").getByRole("link", { name: "Compare (4)" }).tap();
@@ -3205,8 +3292,9 @@ async function main() {
   await mobile.getByRole("heading", { level: 1, name: "Patio wiring" }).waitFor();
   await phoneShot("p4-phone-19-quote");
   await fits("A quote's page with its payments");
+  check("on a phone the files of a quote stand before its payments, however many payments there are", (await headings(mobile)) === "Files (1)|Payments (3)" && (await mainOf(mobile).getByRole("button", { name: "Add file", exact: true }).evaluate((button) => button.getBoundingClientRect().top)) < (await mobile.getByRole("region", { name: "Payments (3)" }).evaluate((block) => block.getBoundingClientRect().top)), await headings(mobile));
   const wiringOnPhone = mobile.getByRole("region", { name: "Payments (3)" });
-  check("on a phone the status box, Edit, Remove and Add payment on a quote's page are full size", (await height(mobile.getByRole("combobox", { name: "Status" }))) >= 44 && (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44 && (await height(wiringOnPhone.getByRole("link", { name: "Add payment" }))) >= 44 && (await tall(wiringOnPhone.locator(".title"))) >= 36);
+  check("on a phone the status box, Edit, Remove and Add payment on a quote's page are full size", (await height(mobile.getByRole("combobox", { name: "Status" }))) >= 44 && (await height(mobileActions.getByRole("link", { name: "Edit" }))) >= 44 && (await height(mobileActions.getByRole("button", { name: "Remove" }))) >= 44 && (await height(wiringOnPhone.getByRole("link", { name: "Add payment" }))) >= 44 && (await tall(wiringOnPhone.locator(".title"))) >= 44);
   await wiringOnPhone.getByRole("link", { name: "Add payment" }).tap();
   await mobile.getByRole("heading", { level: 1, name: "New payment" }).waitFor();
   const mobilePayment = mobile.getByRole("form", { name: "New payment" });
@@ -3251,7 +3339,8 @@ async function main() {
   await fits("Payments");
   const totalsInside = await mobile.locator("dl.totals > div").evaluateAll((rows) => rows.length === 4 && rows.every((row) => row.querySelector("dd").getBoundingClientRect().right <= document.documentElement.clientWidth && row.querySelector("dd").getBoundingClientRect().top < row.querySelector("dt").getBoundingClientRect().bottom));
   check("on a phone the four totals are one under the other, each with its amount on the same line", totalsInside && (await totalsOf(mobile)) === "Totals for all dates: Garden Center $7,090.50 | Coffee Shop $712.40 | Both $289.50 | All $8,092.40", await totalsOf(mobile));
-  check("on a phone every payment's name, Add payment and Filters are easy to tap", (await tall(paymentList(mobile).locator(".title"))) >= 36 && (await height(mobile.getByRole("link", { name: "Add payment" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44);
+  check("on a phone every payment's name, Add payment and Filters are easy to tap", (await tall(paymentList(mobile).locator(".title"))) >= 44 && (await height(mobile.getByRole("link", { name: "Add payment" }))) >= 44 && (await height(mobile.locator("details.filters-plain summary"))) >= 44);
+  check("on a phone the quote named in a row of payments is as tall to tap as a button", (await factLinks(paymentList(mobile))) >= 44, `${await factLinks(paymentList(mobile))}`);
   await mobile.locator("details.filters-plain summary").tap();
   await mobile.locator("details.filters-plain").getByLabel("From", { exact: true }).fill(day(-14));
   await mobile.locator("details.filters-plain").getByLabel("To", { exact: true }).fill(day(-3));
@@ -3272,9 +3361,9 @@ async function main() {
   await mobileQuote.getByRole("textbox", { name: "Notes" }).tap();
   await mobile.keyboard.type(`${LONG_NAME}${LONG_NAME}`);
   await mobileAddQuote.tap();
-  await mobile.waitForURL(new RegExp(`/quotes/${ID}$`));
+  await mobile.waitForURL(new RegExp(`/quotes/${ID}(#files)?$`));
   await mobile.getByRole("heading", { level: 1 }).waitFor();
-  const longQuoteUrl = mobile.url();
+  const longQuoteUrl = mobile.url().split("#")[0];
   await fits("A quote's page with a project that is one long word and the largest amount");
   await mobile.goto(`${BASE_URL}/quotes`);
   await mobile.getByRole("heading", { level: 1, name: "Quotes", exact: true }).waitFor();
@@ -3311,7 +3400,7 @@ async function main() {
   const mobileTodos = mobile.getByRole("region", { name: /^To-dos \(\d+\)$/ });
   const tapAreas = async (locators) => (await locators.evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map((box) => Math.min(box.width, box.height)))).reduce((least, side) => Math.min(least, side), 999);
   check("on a phone each to-do's checkbox has a tap area of 44 pixels, and the links in the heads of the two blocks are full size", (await tapAreas(mobileTodos.locator(".todo-tick"))) >= 44 && (await tall(mobileTodos.locator(".block-head").getByRole("link"))) >= 44 && (await tall(mobile.getByRole("region", { name: /^Coming up/ }).locator(".block-head").getByRole("link"))) >= 44, `${await tapAreas(mobileTodos.locator(".todo-tick"))} / ${await tall(mobileTodos.locator(".block-head").getByRole("link"))}`);
-  check("on a phone the names in both blocks and the links to the five lists are easy to tap", (await tall(mobileTodos.locator(".title"))) >= 36 && (await tall(mobile.getByRole("list", { name: "Coming up" }).locator(".title"))) >= 36 && (await tall(mobile.getByRole("navigation", { name: "Lists" }).getByRole("link"))) >= 44, `${await tall(mobileTodos.locator(".title"))} / ${await tall(mobile.getByRole("navigation", { name: "Lists" }).getByRole("link"))}`);
+  check("on a phone the names in both blocks and the links to the five lists are easy to tap", (await tall(mobileTodos.locator(".title"))) >= 44 && (await tall(mobile.getByRole("list", { name: "Coming up" }).locator(".title"))) >= 44 && (await tall(mobile.getByRole("navigation", { name: "Lists" }).getByRole("link"))) >= 44, `${await tall(mobileTodos.locator(".title"))} / ${await tall(mobile.getByRole("navigation", { name: "Lists" }).getByRole("link"))}`);
   const todayDotsTied = await mainOf(mobile).evaluate((main) => {
     const dots = [...main.querySelectorAll(".record-row-main p, .today-lists")].flatMap((line) => [...line.innerText.matchAll(/(.)·/g)].map((found) => found[1]));
     return dots.length > 0 && dots.every((before) => before === " ");
@@ -3334,7 +3423,8 @@ async function main() {
   await fits("To-do");
   check("on a phone the quick-add boxes and Save are full size, and the date box is the phone's own", (await height(mobileQuick.getByLabel("New to-do"))) >= 44 && (await height(mobileQuick.getByLabel("Due", { exact: true }))) >= 44 && (await height(mobileQuick.getByRole("button", { name: "Save", exact: true }))) >= 44 && (await mobileQuick.getByLabel("Due", { exact: true }).getAttribute("type")) === "date", `${await height(mobileQuick.getByLabel("New to-do"))} / ${await height(mobileQuick.getByLabel("Due", { exact: true }))} / ${await height(mobileQuick.getByRole("button", { name: "Save", exact: true }))}`);
   const mobileChoices = mobile.getByRole("navigation", { name: "Order and filter of the to-dos" });
-  check("on a phone every choice of order and of what is shown is full size, as is each checkbox's tap area and each name", (await tall(mobileChoices.locator("a, .current"))) >= 44 && (await tapAreas(mobileTodoList.locator(".todo-tick"))) >= 44 && (await tall(mobileTodoList.locator(".title"))) >= 36 && (await height(mainOf(mobile).getByRole("link", { name: "Add a to-do with every field" }))) >= 44, `${await tall(mobileChoices.locator("a, .current"))} / ${await tapAreas(mobileTodoList.locator(".todo-tick"))} / ${await tall(mobileTodoList.locator(".title"))}`);
+  check("on a phone every choice of order and of what is shown is full size, as is each checkbox's tap area and each name", (await tall(mobileChoices.locator("a, .current"))) >= 44 && (await tapAreas(mobileTodoList.locator(".todo-tick"))) >= 44 && (await tall(mobileTodoList.locator(".title"))) >= 44 && (await height(mainOf(mobile).getByRole("link", { name: "Add a to-do with every field" }))) >= 44, `${await tall(mobileChoices.locator("a, .current"))} / ${await tapAreas(mobileTodoList.locator(".todo-tick"))} / ${await tall(mobileTodoList.locator(".title"))}`);
+  check("on a phone the section named in a row of to-dos is as tall to tap as a button", (await factLinks(mobileTodoList)) >= 44, `${await factLinks(mobileTodoList)}`);
   const tickBesideName = await mobileTodoList.locator("li").evaluateAll((rows) => rows.every((row) => {
     const tick = row.querySelector(".todo-tick").getBoundingClientRect();
     const name = row.querySelector(".title").getBoundingClientRect();
@@ -3376,7 +3466,8 @@ async function main() {
   await phoneShot("p4-phone-32-timeline-by-week");
   await fits("The timeline, by week");
   const mobileView = mobile.getByRole("navigation", { name: "View of the timeline" });
-  check("on a phone the two views, Add milestone, each milestone's name and each status box are easy to tap", (await tall(mobileView.locator("a, .current"))) >= 44 && (await height(mobile.getByRole("link", { name: "Add milestone" }))) >= 44 && (await tall(mainOf(mobile).locator("section.timeline-week .title"))) >= 36 && (await tall(mainOf(mobile).locator("select.status-select"))) >= 44, `${await tall(mobileView.locator("a, .current"))} / ${await tall(mainOf(mobile).locator("section.timeline-week .title"))} / ${await tall(mainOf(mobile).locator("select.status-select"))}`);
+  check("on a phone the two views, Add milestone, each milestone's name and each status box are easy to tap", (await tall(mobileView.locator("a, .current"))) >= 44 && (await height(mobile.getByRole("link", { name: "Add milestone" }))) >= 44 && (await tall(mainOf(mobile).locator("section.timeline-week .title"))) >= 44 && (await tall(mainOf(mobile).locator("select.status-select"))) >= 44, `${await tall(mobileView.locator("a, .current"))} / ${await tall(mainOf(mobile).locator("section.timeline-week .title"))} / ${await tall(mainOf(mobile).locator("select.status-select"))}`);
+  check("on a phone what a milestone is tied to is as tall to tap as a button", (await factLinks(mainOf(mobile).locator("section.timeline-week"))) >= 44, `${await factLinks(mainOf(mobile).locator("section.timeline-week"))}`);
   // The status of a milestone, changed in two taps: the box, then the choice.
   const tapsForStatus = await sentWhile(mobile, () => mobile.getByRole("combobox", { name: "Status of Soft opening for friends" }).selectOption({ label: "In progress" }));
   check("on a phone a milestone's status is changed from the timeline in two taps: its box, then the choice", tapsForStatus === 1 && (await eventually(async () => (await mobile.getByRole("combobox", { name: "Status of Soft opening for friends" }).inputValue()) === "in_progress")), `${tapsForStatus} sent`);
@@ -3387,9 +3478,10 @@ async function main() {
   await fits("The timeline, as a line");
   const lineFits = await mobile.locator("ol.timeline-line").evaluate((list) => {
     const edge = document.documentElement.clientWidth;
-    return [...list.querySelectorAll("li")].every((mark) => mark.getBoundingClientRect().right <= edge && mark.getBoundingClientRect().left > list.getBoundingClientRect().left) && [...list.querySelectorAll(".title")].every((name) => name.getBoundingClientRect().height >= 36);
+    return [...list.querySelectorAll("li")].every((mark) => mark.getBoundingClientRect().right <= edge && mark.getBoundingClientRect().left > list.getBoundingClientRect().left) && [...list.querySelectorAll(".title")].every((name) => name.getBoundingClientRect().height >= 44);
   });
   check("on a phone every mark's words stand to the right of the line, inside the screen, and each name is easy to tap", lineFits);
+  check("on the line too, each name and what it is tied to are 44 pixels tall to tap", (await tall(mobile.locator("ol.timeline-line .title"))) >= 44 && (await factLinks(mobile.locator("ol.timeline-line"), "p a")) >= 44, `${await tall(mobile.locator("ol.timeline-line .title"))} / ${await factLinks(mobile.locator("ol.timeline-line"), "p a")}`);
   // (A milestone that is behind the line is reached from By week.)
   await mobileView.getByRole("link", { name: "By week", exact: true }).tap();
   await mobile.waitForURL(`${BASE_URL}/timeline`);
@@ -3469,6 +3561,7 @@ async function main() {
   await phoneShot("p4-phone-42-documents-list");
   await fits("Documents");
   check("on a phone the orders, Rename in every row, the search box and Filters are easy to tap", (await tall(sortNav(mobile).locator("a, .current"))) >= 44 && (await tall(docList(mobile).getByRole("button", { name: /^Rename / }))) >= 44 && (await tall(findForm(mobile).locator("input.input, button, summary"))) >= 44, `${await tall(sortNav(mobile).locator("a, .current"))} / ${await tall(docList(mobile).getByRole("button", { name: /^Rename / }))} / ${await tall(findForm(mobile).locator("input.input, button, summary"))}`);
+  check("on a phone each document's name, and the sections and records named in its row, are 44 pixels tall to tap", (await tall(docList(mobile).locator(".title"))) >= 44 && (await factLinks(docList(mobile))) >= 44, `${await tall(docList(mobile).locator(".title"))} / ${await factLinks(docList(mobile))}`);
   await findForm(mobile).locator("details.filters > summary").tap();
   await findForm(mobile).getByLabel("Business").selectOption({ label: "Garden Center" });
   await findForm(mobile).getByRole("button", { name: "Apply" }).tap();
@@ -3482,6 +3575,9 @@ async function main() {
   // A document's page: the PDF drawn to the width of the phone.
   await openDocument(mobile, LEASE);
   check("on a phone a PDF is drawn on its page, no wider than the screen", (await pageDrawn(mobile, "Page 1 of 2")) && (await darkDots(mobile)) > 500 && (await mobile.locator("canvas.pdf-page").evaluate((canvas) => canvas.getBoundingClientRect().right <= document.documentElement.clientWidth && canvas.getBoundingClientRect().width > 300)), `${await saysOf(pdfStatus(mobile))}`);
+  // (A phone's screen has up to three dots for each point; the run draws for as many as its phone has: SHOT_SCALE 2 gives three.)
+  const pdfDots = await mobile.locator("canvas.pdf-page").evaluate((canvas) => ({ dots: canvas.width, wide: canvas.getBoundingClientRect().width, dense: window.devicePixelRatio }));
+  check("on a phone a PDF is drawn with as many dots as the screen has, up to three for each point, so small print stays sharp when zoomed", pdfDots.dots >= Math.floor((pdfDots.wide - 2) * Math.min(pdfDots.dense, 3)) - 2, JSON.stringify(pdfDots));
   await phoneShot("p4-phone-44-document-pdf");
   await fits("A document's page with a PDF");
   check("on a phone Download, the page buttons, Edit, Remove, Take off and Link are full size", (await tall(mainOf(mobile).locator(".document-download .btn, .pdf-pages .btn, .record-actions .btn, .link-section .btn, .link-section select"))) >= 44 && (await height(sectionLinks(mobile).getByRole("button", { name: "Take off 5.2 Signage" }))) >= 44, `${await tall(mainOf(mobile).locator(".document-download .btn, .pdf-pages .btn, .record-actions .btn, .link-section .btn, .link-section select"))} / ${await height(sectionLinks(mobile).getByRole("button", { name: "Take off 5.2 Signage" }))}`);
@@ -3497,7 +3593,7 @@ async function main() {
   await eventually(() => mainOf(mobile).locator("img.document-picture").evaluate((img) => img.complete && img.naturalWidth > 0));
   await phoneShot("p4-phone-46-document-picture");
   await fits("A document's page with a tall photo");
-  check("on a phone a tall photo stays inside the screen", await mainOf(mobile).locator("img.document-picture").evaluate((img) => img.getBoundingClientRect().right <= document.documentElement.clientWidth && img.getBoundingClientRect().height <= window.innerHeight && Math.abs(img.getBoundingClientRect().height / img.getBoundingClientRect().width - 4) < 0.05));
+  check("on a phone a tall photo stays inside the screen", await mainOf(mobile).locator("img.document-picture").evaluate((img) => img.getBoundingClientRect().right <= document.documentElement.clientWidth && img.getBoundingClientRect().height <= window.innerHeight && Math.abs(img.clientHeight / img.clientWidth - 4) < 0.05));
   await openDocuments(mobile);
   await openDocument(mobile, "Staff handbook draft.docx");
   await phoneShot("p4-phone-47-document-word");
@@ -3514,6 +3610,7 @@ async function main() {
   await filesOf(mobile).scrollIntoViewIfNeeded();
   await phoneShot("p4-phone-48-quote-files");
   await fits("A quote's page with its files");
+  check("on a phone Choose from Documents under the files is full size and stays inside the screen", (await height(chooseBox(mobile))) >= 44 && (await height(chooseAdd(mobile))) >= 44 && (await chooseBox(mobile).evaluate((box) => box.getBoundingClientRect().right <= document.documentElement.clientWidth)), `${await height(chooseBox(mobile))} / ${await height(chooseAdd(mobile))}`);
   check("on a phone Take off under a file is easy to tap, and stands under the file's words", (await tall(filesOf(mobile).getByRole("button", { name: /^Take off / }))) >= 44 && (await filesOf(mobile).locator("ul.record-list > li").evaluateAll((rows) => rows.every((row) => row.querySelector(".record-row-side").getBoundingClientRect().top >= row.querySelector(".record-row-main").getBoundingClientRect().bottom - 1))), `${await tall(filesOf(mobile).getByRole("button", { name: /^Take off / }))}`);
   await filesOf(mobile).getByRole("button", { name: "Take off Breaker box.png" }).tap();
   await mobile.locator(".action-confirm p").waitFor();
@@ -3543,7 +3640,7 @@ async function main() {
   await eventually(async () => (await signNote(mobile).locator(".note-file").count()) === 2 && (await signNote(mobile).locator(".upload-list .notice").count()) === 1, 60000);
   await phoneShot("p4-phone-53-note-files");
   await fits("A Daily Log day with files on a note, one refused");
-  check("on a phone a refused file says why under the note", (await saysOf(signNote(mobile).locator(".upload-list .notice"))) === '"clip.mov" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.', await saysOf(signNote(mobile).locator(".upload-list .notice")));
+  check("on a phone a refused file says why under the note", (await saysOf(signNote(mobile).locator(".upload-list .notice"))) === '"clip.mov" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.', await saysOf(signNote(mobile).locator(".upload-list .notice")));
 
   // Documents under Linked records, and in search.
   await mobile.getByRole("button", { name: "Open menu" }).tap();
