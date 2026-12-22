@@ -146,7 +146,7 @@ export function MilestoneForm({ mode, milestoneId, seen, people, currentPerson =
         <p className="milestone-tied-note">
           {shownTie === currentTie?.value && currentTie.words
             ? currentTie.words
-            : "The date and status will come from the record chosen above. Change them there."}
+            : "The date and status will come from what is chosen above. Change them there."}
         </p>
       ) : (
         <>

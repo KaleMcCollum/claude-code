@@ -705,10 +705,10 @@ async function tiedRecord(tx: Tx, pick: TiePick): Promise<{ quoted: string; remo
 async function tieForMilestone(tx: Tx, pick: TiePick, options: { current?: TiePick | null } = {}): Promise<string> {
   const record = await tiedRecord(tx, pick);
   const words = TIE_KIND_WORDS[pick.kind];
-  if (!record) throw new AppError(`That ${words} could not be found. Choose another record, or "${NOT_TIED_CHOICE}".`);
+  if (!record) throw new AppError(`That ${words} could not be found. Choose another one, or "${NOT_TIED_CHOICE}".`);
   if (record.removed && !sameTie(pick, options.current ?? null)) {
     throw new AppError(
-      `The ${words} ${record.quoted} has been removed, so a milestone can't be tied to it. Choose another record, or "${NOT_TIED_CHOICE}".`,
+      `The ${words} ${record.quoted} has been removed, so a milestone can't be tied to it. Choose another one, or "${NOT_TIED_CHOICE}".`,
     );
   }
   return record.quoted;

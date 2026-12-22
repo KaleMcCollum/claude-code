@@ -103,7 +103,7 @@ export default async function CompareQuotesPage({ searchParams }: { searchParams
               label="Order of the quotes"
               groups={[
                 {
-                  name: "Order by",
+                  name: "Sort by",
                   choices: QUOTE_ORDERS.map((choice) => ({
                     text: QUOTE_ORDER_LABELS[choice],
                     href: quoteCompareOrderPath(comparison.project, choice),

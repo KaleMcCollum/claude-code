@@ -138,7 +138,7 @@ export default async function TodoPage({ searchParams }: { searchParams: Promise
           label="Order and filter of the to-dos"
           groups={[
             {
-              name: "Order by",
+              name: "Sort by",
               choices: TODO_ORDERS.map((choice) => ({
                 text: TODO_ORDER_LABELS[choice],
                 href: listHref(choice, show),

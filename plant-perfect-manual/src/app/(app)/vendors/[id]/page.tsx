@@ -59,7 +59,7 @@ export default async function VendorPage({ params }: PageProps) {
   if (!data) notFound();
   const { user, today, vendor, quotes, orders, payments } = data;
   const canManage = can(user, "manage_records");
-  const removed = removedLine(vendor);
+  const removed = removedLine(vendor, "time");
 
   return (
     <article className="record">

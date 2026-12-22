@@ -6,7 +6,7 @@ import { type Actor, AppError, can } from "./permissions";
 import { NO_SECTION_CHOICE, type RecordsKind, UNASSIGNED_CHOICE } from "./record-fields";
 import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
 import { type SectionNode, findNode, isUuid, loadTree } from "./sections";
-import { formatDate, formatDateKeyShort, isDateKey } from "./time";
+import { formatDate, formatDateKeyShort, formatDateTime, isDateKey } from "./time";
 import { listAssignable } from "./users";
 
 /**
@@ -369,7 +369,7 @@ export function parseAssigneePick(value: unknown): string | null {
   return value;
 }
 
-export const ASSIGNEE_NOT_ON_OFFER = `That person can no longer be chosen (they may have been removed, or may no longer change records). Choose someone else, or "${UNASSIGNED_CHOICE}".`;
+export const ASSIGNEE_NOT_ON_OFFER = `That person can no longer be chosen (they may have been removed, or may no longer be an Owner). Choose someone else, or "${UNASSIGNED_CHOICE}".`;
 
 /**
  * The person a record being saved will be given to, inside that record's
@@ -519,17 +519,22 @@ export function recordHistory(row: {
   };
 }
 
-/** "Added by Kale, Nov 3, 2026 · Last changed by Casey, Nov 10, 2026" (US Central days). */
+/**
+ * "Added by Kale, Nov 3, 2026, 2:15 PM · Last changed by Casey, Nov 10,
+ * 2026, 9:02 AM" (US Central time). This line is drawn on a record's own
+ * page, so it says the time as well as the day, as notes and approvals do
+ * (an Advisor cannot open the activity log to find it).
+ */
 export function historyLine(history: RecordHistory): string {
   const by = (name: string | null) => (name ? ` by ${name}` : "");
-  const added = `Added${by(history.addedByName)}, ${formatDate(history.addedAt)}`;
+  const added = `Added${by(history.addedByName)}, ${formatDateTime(history.addedAt)}`;
   if (!history.changedAt) return added;
-  return `${added} · Last changed${by(history.changedByName)}, ${formatDate(history.changedAt)}`;
+  return `${added} · Last changed${by(history.changedByName)}, ${formatDateTime(history.changedAt)}`;
 }
 
 /**
- * "Status set by Casey, Nov 10, 2026": who set the status a record has now
- * and when, for the same quiet line. Nothing (null) while the status is
+ * "Status set by Casey, Nov 10, 2026, 9:02 AM": who set the status a record
+ * has now and when, for the same quiet line (the time too, for the same reason). Nothing (null) while the status is
  * still the one the record was added with: the line already says who
  * added it. (The database writes these two; see `records_who_and_when`.)
  */
@@ -538,15 +543,20 @@ export function statusSetLine(
   history: RecordHistory,
 ): string | null {
   if (!record.statusAt || record.statusAt.getTime() === history.addedAt.getTime()) return null;
-  return `Status set${record.statusByName ? ` by ${record.statusByName}` : ""}, ${formatDate(record.statusAt)}`;
+  return `Status set${record.statusByName ? ` by ${record.statusByName}` : ""}, ${formatDateTime(record.statusAt)}`;
 }
 
 /**
- * "Removed by Kale, Nov 12, 2026": said on a removed record's own page and
- * on its row in the "Removed" fold of its list. Nothing (null) while the
- * record has not been removed.
+ * "Removed by Kale, Nov 12, 2026": said on a removed record's row in the
+ * "Removed" fold of its list, where the day is enough. Its own page asks
+ * for the time as well (`"time"`): "Removed by Kale, Nov 12, 2026, 4:40
+ * PM". Nothing (null) while the record has not been removed.
  */
-export function removedLine(record: { removedAt: Date | null; removedByName: string | null }): string | null {
+export function removedLine(
+  record: { removedAt: Date | null; removedByName: string | null },
+  when: "day" | "time" = "day",
+): string | null {
   if (!record.removedAt) return null;
-  return `Removed${record.removedByName ? ` by ${record.removedByName}` : ""}, ${formatDate(record.removedAt)}`;
+  const said = when === "time" ? formatDateTime(record.removedAt) : formatDate(record.removedAt);
+  return `Removed${record.removedByName ? ` by ${record.removedByName}` : ""}, ${said}`;
 }

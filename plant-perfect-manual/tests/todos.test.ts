@@ -231,7 +231,7 @@ describe("adding a to-do", () => {
       await restoreSection(kale, wages);
     }
     // "Assigned to" offers the people who may manage records and have not been removed.
-    expect(ASSIGNEE_NOT_ON_OFFER).toBe('That person can no longer be chosen (they may have been removed, or may no longer change records). Choose someone else, or "Unassigned".');
+    expect(ASSIGNEE_NOT_ON_OFFER).toBe('That person can no longer be chosen (they may have been removed, or may no longer be an Owner). Choose someone else, or "Unassigned".');
     await expect(addTodo(kale, form({ assignedTo: karen.id }))).rejects.toThrow(ASSIGNEE_NOT_ON_OFFER);
     await expect(addTodo(kale, form({ assignedTo: NO_SUCH_ID }))).rejects.toThrow(ASSIGNEE_NOT_ON_OFFER);
     const gone = await insertUser("Gus", "gus@example.com", "owner");
@@ -570,7 +570,7 @@ describe("ticking a to-do", () => {
     expect(Math.abs(after.statusAt!.getTime() - Date.now())).toBeLessThan(60_000);
     const now = await view(id);
     expect(now).toMatchObject({ status: "done", statusByName: "Kale", overdue: false });
-    expect(statusSetLine(now, now.history)).toMatch(/^Status set by Kale, [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(statusSetLine(now, now.history)).toMatch(/^Status set by Kale, [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M$/);
     // Done is not removed: it leaves "Not done" and stands under "Done".
     expect(await shown()).not.toContain("Water the seedlings");
     expect(await shown({ show: "done" })).toContain("Water the seedlings");

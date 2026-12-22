@@ -151,7 +151,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
           label="Order of the quotes"
           groups={[
             {
-              name: "Order by",
+              name: "Sort by",
               choices: QUOTE_ORDERS.map((choice) => ({
                 text: QUOTE_ORDER_LABELS[choice],
                 href: listHref(choice, business, status),

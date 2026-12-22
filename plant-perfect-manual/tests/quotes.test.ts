@@ -536,7 +536,7 @@ describe("setting the status of a quote", () => {
     const now = await view(id);
     expect(now).toMatchObject({ status: "received", statusByName: "Casey" });
     // The quiet line on its page says who set the status it has now.
-    expect(statusSetLine(now, now.history)).toMatch(/^Status set by Casey, [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(statusSetLine(now, now.history)).toMatch(/^Status set by Casey, [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M$/);
     expect((await logOf(id)).map((entry) => [entry.action, entry.summary, entry.userId])).toEqual([
       ["quote.added", 'Added the quote "Coffee bar counter" (Dakota Millwork)', kale.id],
       ["quote.status_set", 'Set the quote "Coffee bar counter" (Dakota Millwork) to Received', casey.id],

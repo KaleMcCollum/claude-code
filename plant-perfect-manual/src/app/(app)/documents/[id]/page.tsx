@@ -17,7 +17,7 @@ import { DOCUMENT_FACT_LABELS, DOCUMENT_LABELS, loadDocument, noPreviewWords } f
 import { can } from "@/lib/permissions";
 import { canEditRecord, historyLine, removedLine } from "@/lib/records";
 import { loadTree } from "@/lib/sections";
-import { formatDateKey } from "@/lib/time";
+import { formatDateTime } from "@/lib/time";
 import { removeDocumentAction, restoreDocumentAction, takeOffDocumentAction } from "../actions";
 
 type PageProps = { params: Promise<{ id: string }> };
@@ -53,7 +53,7 @@ export default async function DocumentPage({ params }: PageProps) {
   const { user, document, sections } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, document);
-  const removed = removedLine(document);
+  const removed = removedLine(document, "time");
   const notShown = noPreviewWords(document.kind);
   // The sections that can still be linked: every section in use that is not linked already.
   const linkable = sections.filter((option) => !document.sections.some((section) => section.id === option.id));
@@ -81,9 +81,12 @@ export default async function DocumentPage({ params }: PageProps) {
         {document.kind === "pdf" ? (
           <PdfDocumentPreview src={document.filePath} size={document.sizeBytes} name={document.name} />
         ) : document.viewable ? (
-          // The file is served by the app itself, only to people who are signed in: a plain picture, nothing to optimize.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img className="document-picture" src={document.filePath} alt={document.name} />
+          // The frame keeps its room while the picture is on its way, so nothing under it moves when it arrives.
+          <div className="document-picture-frame">
+            {/* The file is served by the app itself, only to people who are signed in: a plain picture, nothing to optimize. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="document-picture" src={document.filePath} alt={document.name} />
+          </div>
         ) : (
           <p className="muted">{notShown}</p>
         )}
@@ -102,7 +105,8 @@ export default async function DocumentPage({ params }: PageProps) {
           {document.businessTag && BUSINESS_LABELS[document.businessTag]}
         </Fact>
         <Fact label={DOCUMENT_FACT_LABELS.uploadedBy}>{document.uploadedByName}</Fact>
-        <Fact label={DOCUMENT_FACT_LABELS.uploadedOn}>{formatDateKey(document.uploadedOn)}</Fact>
+        {/* On the document's own page the time of the upload is said as well as the day. */}
+        <Fact label={DOCUMENT_FACT_LABELS.uploadedOn}>{formatDateTime(document.history.addedAt)}</Fact>
       </Facts>
       <HistoryLine lines={[historyLine(document.history)]} />
 
@@ -166,8 +170,8 @@ export default async function DocumentPage({ params }: PageProps) {
         </div>
         {document.records.length === 0 ? (
           <p className="muted">
-            This document was not added to a note, a quote, a payment or a proposal. A file gets onto one of those
-            with &ldquo;Add file&rdquo; on its own page.
+            This document was not added to a note, a quote, a payment or a proposal. To put it on a quote, a
+            payment or a proposal, open that one and use &ldquo;Choose from Documents&rdquo; under its files.
           </p>
         ) : (
           <RecordList label={DOCUMENT_FACT_LABELS.records}>

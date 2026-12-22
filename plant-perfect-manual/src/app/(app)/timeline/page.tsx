@@ -125,7 +125,7 @@ export default async function TimelinePage({ searchParams }: { searchParams: Pro
         <h1>{RECORDS_KIND_LABELS.timeline}</h1>
         <p className="meta">
           The milestones on the way to opening day. A milestone that is tied to a to-do, an order deadline or a
-          quote takes its date and its status from that record.
+          quote takes its date and its status from it.
         </p>
       </div>
 

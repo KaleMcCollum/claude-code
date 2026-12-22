@@ -51,7 +51,7 @@ export default async function MilestonePage({ params }: PageProps) {
   const { user, milestone } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, milestone);
-  const removed = removedLine(milestone);
+  const removed = removedLine(milestone, "time");
 
   return (
     <article className="record">
@@ -108,7 +108,7 @@ export default async function MilestonePage({ params }: PageProps) {
             Edit
           </Link>
           <RemoveButton
-            question="Remove this milestone? It is hidden, not deleted, and can be restored from the timeline. The record it is tied to, if any, is not touched."
+            question="Remove this milestone? It is hidden, not deleted, and can be restored from the timeline. What it is tied to, if anything, is not touched."
             yes="Remove milestone"
             action={removeMilestoneAction.bind(null, milestone.id)}
           />

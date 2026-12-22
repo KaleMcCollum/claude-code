@@ -545,7 +545,11 @@ a.btn-text {
     padding: 10px 0;
   }
 
+  /* 44 pixels tall to tap, the words at the bottom of that (as the lists of records are). */
   .decision-list .title {
+    display: flex;
+    align-items: flex-end;
+    min-height: 44px;
     padding-top: 12px;
   }
 

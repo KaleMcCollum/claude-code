@@ -95,7 +95,7 @@ describe("search over the documents library", () => {
       name: "Kumquat grove permit.pdf",
       kind: "pdf",
       kindWords: "PDF",
-      sizeWords: `${sampleFile.pdf("walnut inside").length} bytes`,
+      sizeWords: "Under 1 KB",
       excerpt: null,
       businessTag: "garden_center",
       createdAt: at(1),

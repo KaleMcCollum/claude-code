@@ -277,7 +277,7 @@ describe("the folder that keeps uploaded files", () => {
 
   it("says in the library what can be chosen, and on a document's page why a file is not shown", () => {
     expect(UPLOAD_HINT).toBe(
-      "Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word and Excel files, CSV files and plain text files, up to 25 MB each.",
+      "Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files, up to 25 MB each.",
     );
     // The four kinds the app shows have nothing to say; every other kind names itself and points at Download.
     expect(Object.fromEntries(DOC_KINDS.map((kind) => [kind, noPreviewWords(kind)]))).toEqual({
@@ -285,10 +285,10 @@ describe("the folder that keeps uploaded files", () => {
       jpeg: null,
       png: null,
       webp: null,
-      heic: "A photo in the HEIC format is not shown on this page. Download it to open it on your device.",
+      heic: "This kind of photo is not shown on this page. Download it to open it on your device.",
       word: "A Word file is not shown on this page. Download it to open it on your device.",
       excel: "An Excel file is not shown on this page. Download it to open it on your device.",
-      csv: "A CSV file is not shown on this page. Download it to open it on your device.",
+      csv: "This kind of spreadsheet file is not shown on this page. Download it to open it on your device.",
       text: "A plain text file is not shown on this page. Download it to open it on your device.",
     });
     expect(DOC_KINDS.filter((kind) => noPreviewWords(kind) === null)).toEqual(DOC_KINDS.filter(isViewableKind));
@@ -500,7 +500,7 @@ describe("what kind of file it is", () => {
 
   it("says in plain words why a file was not taken", () => {
     expect(kindRefusalSentence("unknown", "page.html")).toBe(
-      '"page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.',
+      '"page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.',
     );
     expect(kindRefusalSentence("not_office", "Lease.doc")).toBe(
       '"Lease.doc" is named like a Word or Excel file, but it is not one inside, so it was not kept. Open it and save it again as a Word or Excel file, or as a PDF, then choose it again.',
@@ -601,15 +601,15 @@ describe("how a stored file is sent", () => {
 
 describe("the words for a file", () => {
   it("its type is a plain word, and every kind of picture is a Photo", () => {
-    expect(DOC_KIND_WORDS).toEqual({ pdf: "PDF", jpeg: "Photo", png: "Photo", webp: "Photo", heic: "Photo", word: "Word", excel: "Excel", csv: "CSV", text: "Text" });
+    expect(DOC_KIND_WORDS).toEqual({ pdf: "PDF", jpeg: "Photo", png: "Photo", webp: "Photo", heic: "Photo", word: "Word", excel: "Excel", csv: "Spreadsheet", text: "Text" });
   });
 
-  it("its size is said in bytes, KB or MB", () => {
+  it("its size is said in KB or MB, and a very small one is only called small: never in bytes", () => {
     expect([0, 1, 2, 1023, 1024, 1536, 340 * 1024, 1024 * 1024 - 1, 1024 * 1024, 1.2 * 1024 * 1024, 1.25 * 1024 * 1024, 9.96 * 1024 * 1024, MAX_FILE_BYTES].map(formatFileSize)).toEqual([
-      "0 bytes",
-      "1 byte",
-      "2 bytes",
-      "1023 bytes",
+      "Under 1 KB",
+      "Under 1 KB",
+      "Under 1 KB",
+      "Under 1 KB",
       "1 KB",
       "2 KB",
       "340 KB",

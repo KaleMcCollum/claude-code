@@ -188,7 +188,7 @@ describe("adding a milestone", () => {
     await expect(addMilestone(kale, null as unknown as MilestoneInput)).rejects.toThrow(FORM_UNREADABLE);
     expect(Object.values(MILESTONE_LABELS)).toEqual(["Name", "Tied to", "Target date", "Status", "Assigned to"]);
     expect(MILESTONE_STATUSES.map((status) => MILESTONE_STATUS_LABELS[status])).toEqual(["Not started", "In progress", "Done"]);
-    expect(MILESTONE_HINTS.tiedTo).toBe("A milestone that is tied takes its date and its status from that record");
+    expect(MILESTONE_HINTS.tiedTo).toBe("A milestone that is tied takes its date and its status from what it is tied to");
     expect(NOT_TIED_CHOICE).toBe("Nothing (it has its own date and status)");
     expect(TIE_KINDS.map((kind) => [TIE_KIND_WORDS[kind], TIE_KIND_GROUPS[kind]])).toEqual([
       ["to-do", "To-dos"],
@@ -198,7 +198,7 @@ describe("adding a milestone", () => {
   });
 
   it("refuses a record that is not there or has been removed, and a person who is not offered", async () => {
-    const CHOOSE = 'Choose another record, or "Nothing (it has its own date and status)".';
+    const CHOOSE = 'Choose another one, or "Nothing (it has its own date and status)".';
     await expect(addMilestone(kale, form({ tiedTo: tieValue("todo", NO_SUCH_ID) }))).rejects.toThrow(`That to-do could not be found. ${CHOOSE}`);
     await expect(addMilestone(kale, form({ tiedTo: tieValue("order", NO_SUCH_ID) }))).rejects.toThrow(`That order deadline could not be found. ${CHOOSE}`);
     await expect(addMilestone(kale, form({ tiedTo: tieValue("quote", NO_SUCH_ID) }))).rejects.toThrow(`That quote could not be found. ${CHOOSE}`);
@@ -513,7 +513,7 @@ describe("setting the status of a milestone", () => {
     expect(Math.abs(after.statusAt!.getTime() - Date.now())).toBeLessThan(60_000);
     const now = await view(id);
     expect(now).toMatchObject({ statusWords: "In progress", statusByName: "Casey" });
-    expect(statusSetLine(now, now.history)).toMatch(/^Status set by Casey, [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(statusSetLine(now, now.history)).toMatch(/^Status set by Casey, [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M$/);
     await setMilestoneStatus(kale, id, "in_progress");
     expect(await row(id)).toEqual(after);
     await setMilestoneStatus(kale, id, "done");
@@ -705,7 +705,7 @@ describe("changing a milestone", () => {
     const dropped = (await addTodo(kale, { title: "Another dropped idea" })).id;
     await removeTodo(kale, dropped);
     await expect(editMilestone(kale, id, current({ tiedTo: tieValue("todo", dropped) }), await seenOf(id))).rejects.toThrow(
-      'The to-do "Another dropped idea" has been removed, so a milestone can\'t be tied to it. Choose another record, or "Nothing (it has its own date and status)".',
+      'The to-do "Another dropped idea" has been removed, so a milestone can\'t be tied to it. Choose another one, or "Nothing (it has its own date and status)".',
     );
     await expect(editMilestone(kale, id, current({ tiedTo: tieValue("order", NO_SUCH_ID) }), await seenOf(id))).rejects.toThrow("That order deadline could not be found.");
     expect(await row(id)).toMatchObject({ name: "Sign posts are in", tiedTodoId: other });

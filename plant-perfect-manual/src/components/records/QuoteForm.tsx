@@ -120,7 +120,8 @@ export function QuoteForm({
       (result) => {
         notesSaved();
         const id = editing ? quoteId : result.data?.id;
-        router.push(id ? `/quotes/${id}` : "/quotes");
+        // A quote that has just been added opens at its files: "Add file" is on screen, for the photo of the paper.
+        router.push(id ? (editing ? `/quotes/${id}` : `/quotes/${id}#files`) : "/quotes");
       },
       !editing,
     );
@@ -193,6 +194,7 @@ export function QuoteForm({
         draftKey={editing ? quoteNotesDraftKey(owner, quoteId) : newQuoteNotesDraftKey(owner)}
         onReady={notesReady}
       />
+      {!editing && <p className="muted small record-form-next">{QUOTE_HINTS.files}</p>}
     </RecordForm>
   );
 }

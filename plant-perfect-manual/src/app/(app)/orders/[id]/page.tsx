@@ -56,7 +56,7 @@ export default async function OrderPage({ params }: PageProps) {
   const { user, today, order, milestones } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, order);
-  const removed = removedLine(order);
+  const removed = removedLine(order, "time");
 
   return (
     <article className="record">

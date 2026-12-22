@@ -107,7 +107,7 @@ describe("adding a vendor", () => {
     // The quiet line on its page.
     const { history } = await view(id);
     expect(history).toMatchObject({ addedByName: "Kale", changedAt: null, changedByName: null });
-    expect(historyLine(history)).toMatch(/^Added by Kale, [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(historyLine(history)).toMatch(/^Added by Kale, [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M$/);
     // One line in the activity log, in plain words.
     expect((await logOf(id)).map((entry) => [entry.action, entry.entityType, entry.summary, entry.userId])).toEqual([
       ["vendor.added", "vendor", 'Added the vendor "Kim Olsen, Prairie Sign Works"', kale.id],

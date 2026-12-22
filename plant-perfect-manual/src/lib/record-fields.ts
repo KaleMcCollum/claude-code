@@ -157,6 +157,8 @@ export const QUOTE_LABELS = {
 /** The one line of explanation under the "Work date" box of the quote form. */
 export const QUOTE_HINTS = {
   workDate: "When the work or delivery is planned",
+  /** Above the button of the New quote form (files are never added inside a form). */
+  files: "A photo or PDF of the quote is added on the next page, with \u201cAdd file\u201d.",
 } as const;
 
 /**
@@ -365,7 +367,7 @@ export const MILESTONE_LABELS = {
 
 /** The one line of explanation under the "Tied to" box of the milestone form. */
 export const MILESTONE_HINTS = {
-  tiedTo: "A milestone that is tied takes its date and its status from that record",
+  tiedTo: "A milestone that is tied takes its date and its status from what it is tied to",
 } as const;
 
 /**
@@ -458,7 +460,7 @@ export const DOC_KIND_WORDS: Record<DocKind, string> = {
   heic: "Photo",
   word: "Word",
   excel: "Excel",
-  csv: "CSV",
+  csv: "Spreadsheet",
   text: "Text",
 };
 
@@ -504,7 +506,7 @@ export function fileNotSent(name?: string | null): string {
  * (What the app really keeps is decided from the file itself, see
  * `kindRefusalSentence` in src/lib/file-kinds.ts for the same list.)
  */
-export const UPLOAD_HINT = `Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word and Excel files, CSV files and plain text files, up to ${MAX_FILE_WORDS} each.`;
+export const UPLOAD_HINT = `Choose one file or several: each becomes a document of its own. The app keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files, up to ${MAX_FILE_WORDS} each.`;
 
 /** The words a download-only kind of file gets in a sentence. */
 const A_FILE_OF_KIND: Record<DocKind, string> = {
@@ -512,10 +514,10 @@ const A_FILE_OF_KIND: Record<DocKind, string> = {
   jpeg: "A photo",
   png: "A photo",
   webp: "A photo",
-  heic: "A photo in the HEIC format",
+  heic: "This kind of photo",
   word: "A Word file",
   excel: "An Excel file",
-  csv: "A CSV file",
+  csv: "This kind of spreadsheet file",
   text: "A plain text file",
 };
 
@@ -565,9 +567,12 @@ export const FILE_INPUT_ACCEPT = [
   ".txt",
 ].join(",");
 
-/** A file's size the way a list shows it: "1 byte", "812 bytes", "340 KB", "1.2 MB", "25 MB". */
+/**
+ * A file's size the way a list shows it: "Under 1 KB", "340 KB", "1.2 MB",
+ * "25 MB". (A very small file is not counted out: nobody needs the number.)
+ */
 export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
+  if (bytes < 1024) return "Under 1 KB";
   // (What rounds to 1024 KB is said as 1 MB.)
   if (Math.round(bytes / 1024) < 1024) return `${Math.round(bytes / 1024)} KB`;
   const tenths = Math.round((bytes / (1024 * 1024)) * 10);

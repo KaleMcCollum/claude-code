@@ -191,11 +191,11 @@ describe("the documents library", () => {
 
   it("by type is by the plain word for the type, then by name", async () => {
     expect((await asSystem((db) => listDocuments(db, { sort: "type" }))).rows.map((document) => `${document.kindWords}: ${document.name}`)).toEqual([
-      "CSV: orders.csv",
       "Excel: Budget.xlsx",
       "PDF: Sign permit.pdf",
       "Photo: banner proof.png",
       "Photo: IMG_0012.jpg",
+      "Spreadsheet: orders.csv",
       "Text: Notes for the sign shop.txt",
       "Word: Lease.docx",
     ]);
@@ -331,7 +331,7 @@ describe("the documents library", () => {
       kindWords: "Word",
       viewable: false,
       sizeBytes: sampleFile.zip().length,
-      sizeWords: `${sampleFile.zip().length} bytes`,
+      sizeWords: "Under 1 KB",
       businessTag: "both",
       uploadedByName: "Kale",
       uploadedAt: at(3),
@@ -347,7 +347,7 @@ describe("the documents library", () => {
       ["5.2 Signage", signage, false],
       ["8.2 Quotes", quotesSection, false],
     ]);
-    expect(historyLine(lease.history)).toBe("Added by Kale, Nov 2, 2026");
+    expect(historyLine(lease.history)).toBe("Added by Kale, Nov 2, 2026, 12:03 PM");
     const [photo] = (await asSystem((db) => listDocuments(db, { search: "img_" }))).rows;
     expect(photo).toMatchObject({ kind: "jpeg", kindWords: "Photo", viewable: true, businessTag: null });
     // An Advisor reads the library like anyone who can read.
@@ -493,7 +493,7 @@ describe("recording a file that was sent", () => {
       return outcome;
     };
     expect(await refused("page.html", sampleFile.html())).toBe(
-      '"page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.',
+      '"page.html" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.',
     );
     expect(await refused("drawing.svg", sampleFile.svg())).toMatch(/^"drawing.svg" is not a kind of file the app keeps/);
     expect(await refused("photo.png", sampleFile.svg())).toMatch(/^"photo.png" is not a kind of file the app keeps/);
@@ -845,7 +845,7 @@ describe("the files on a record", () => {
         kind: "pdf",
         kindWords: "PDF",
         viewable: true,
-        sizeWords: `${sampleFile.pdf("heater").length} bytes`,
+        sizeWords: "Under 1 KB",
         path: `/documents/${first}`,
         filePath: `/documents/${first}/file`,
         downloadPath: `/documents/${first}/file?download=1`,

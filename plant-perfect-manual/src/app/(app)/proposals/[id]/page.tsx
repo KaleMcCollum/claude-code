@@ -15,7 +15,7 @@ import { toAttachedFiles } from "@/components/records/attached";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
-import { DECIDED_KEEPS_FILES, attachmentsFor, listAttachments } from "@/lib/documents";
+import { DECIDED_KEEPS_FILES, attachmentsFor, listAttachments, listDocumentChoices } from "@/lib/documents";
 import { loadNotesByIds } from "@/lib/notes";
 import { endorsementLine, joinNames } from "@/lib/official";
 import { can } from "@/lib/permissions";
@@ -83,6 +83,8 @@ const loadPage = cache(async (id: string) => {
       comments: await loadProposalComments(tx, id),
       // The supporting papers that were added to it, and the files on the notes it was made from.
       files: toAttachedFiles(await listAttachments(tx, "proposal", id)),
+      // What "Choose from Documents" offers, for someone who may add files to it.
+      documentChoices: can(user, "manage_records") ? await listDocumentChoices(tx, "proposal", id) : [],
       noteFiles: await attachmentsFor(
         tx,
         "note",
@@ -108,7 +110,7 @@ const COMPARED_WITH = {
 export default async function ProposalPage({ params, searchParams }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, comments, files, noteFiles } = data;
+  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, comments, files, documentChoices, noteFiles } = data;
   // Files are for whoever may manage records to add, in any state of the proposal.
   const canManageFiles = can(user, "manage_records");
 
@@ -342,6 +344,7 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
         canAdd={canManageFiles}
         canTakeOff={canManageFiles}
         note={canManageFiles && !open ? DECIDED_KEEPS_FILES : undefined}
+        choices={documentChoices}
       />
 
       {notes.length > 0 && (

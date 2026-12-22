@@ -177,7 +177,7 @@ describe("the to-do forms", () => {
     const advisor = await press(() => addTodoAction(todoForm({ assignedTo: karen.id })));
     expect(advisor.result).toEqual({
       ok: false,
-      error: 'That person can no longer be chosen (they may have been removed, or may no longer change records). Choose someone else, or "Unassigned".',
+      error: 'That person can no longer be chosen (they may have been removed, or may no longer be an Owner). Choose someone else, or "Unassigned".',
     });
     expect(advisor.redrawn).toBe(true);
     for (const notAForm of ["not a form", null, ["a", "list"], 7]) {
@@ -389,12 +389,12 @@ describe("the milestone form", () => {
     const removedQuote = await press(() => addMilestoneAction(milestoneForm({ tiedTo: tieValue("quote", quoteId) })));
     expect(removedQuote.result).toEqual({
       ok: false,
-      error: `The quote "Front sign" (Prairie Sign Works) has been removed, so a milestone can't be tied to it. Choose another record, or "${NOT_TIED}".`,
+      error: `The quote "Front sign" (Prairie Sign Works) has been removed, so a milestone can't be tied to it. Choose another one, or "${NOT_TIED}".`,
     });
     expect(removedQuote.redrawn).toBe(true);
     await restoreQuote(casey, quoteId);
     const noSuchTodo = await press(() => addMilestoneAction(milestoneForm({ tiedTo: tieValue("todo", NO_SUCH_ID) })));
-    expect(noSuchTodo.result).toEqual({ ok: false, error: `That to-do could not be found. Choose another record, or "${NOT_TIED}".` });
+    expect(noSuchTodo.result).toEqual({ ok: false, error: `That to-do could not be found. Choose another one, or "${NOT_TIED}".` });
     expect(noSuchTodo.redrawn).toBe(true);
     for (const notAForm of ["not a form", null, ["a", "list"], 7]) {
       expect((await press(() => addMilestoneAction(notAForm))).result).toEqual({ ok: false, error: FORM_UNREADABLE });

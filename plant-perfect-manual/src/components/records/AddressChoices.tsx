@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { TIED_DOT } from "./words";
 
-/** One row of choices: what is being chosen ("Order by"), and the choices, one of which is the current one. */
+/** One row of choices: what is being chosen ("Sort by"), and the choices, one of which is the current one. */
 export type ChoiceGroup = {
   name: string;
   choices: { text: string; href: string; current: boolean }[];

@@ -19,6 +19,8 @@ const PIECE_BYTES = 256 * 1024;
 /** The page is drawn no wider than this (in CSS pixels), and never with more dots than a phone can hold. */
 const MAX_WIDTH = 820;
 const MAX_DOTS = 8_000_000;
+/** The most dots drawn for one point of the screen. */
+export const MAX_DENSE = 3;
 
 /**
  * Hands pdf.js the pieces of a file it asks for, from the one address a
@@ -122,7 +124,8 @@ export default function PdfPreview({ src, size, name }: Props) {
         const flat = sheet.getViewport({ scale: 1 });
         const width = Math.max(200, Math.min(frame.current?.clientWidth ?? MAX_WIDTH, MAX_WIDTH));
         // Sharp on a phone's dense screen, within what a canvas may hold.
-        let dense = Math.min(window.devicePixelRatio || 1, 2);
+        // (Up to three dots for each point: small print stays readable when a phone zooms in.)
+        let dense = Math.min(window.devicePixelRatio || 1, MAX_DENSE);
         const fit = width / flat.width;
         const dots = flat.width * flat.height * fit * fit * dense * dense;
         if (dots > MAX_DOTS) dense *= Math.sqrt(MAX_DOTS / dots);

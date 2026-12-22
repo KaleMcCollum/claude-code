@@ -127,7 +127,7 @@ export function kindRefusalSentence(refusal: KindRefusal, name: string): string 
   if (refusal === "not_text") {
     return `"${name}" could not be read as plain text, so it was not kept. Save it again as plain text (UTF-8) or as a PDF, then choose it again.`;
   }
-  return `"${name}" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos (JPEG, PNG, WebP or HEIC), Word and Excel files, CSV files and plain text files.`;
+  return `"${name}" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.`;
 }
 
 // ------------------------------------------------------- how a kind is sent

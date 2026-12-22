@@ -62,7 +62,7 @@ export default async function TodoRecordPage({ params }: PageProps) {
   const { user, today, todo, milestones } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, todo);
-  const removed = removedLine(todo);
+  const removed = removedLine(todo, "time");
 
   return (
     <article className="record">

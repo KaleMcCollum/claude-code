@@ -10,7 +10,7 @@ import { toAttachedFiles } from "@/components/records/attached";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
-import { listAttachments } from "@/lib/documents";
+import { listAttachments, listDocumentChoices } from "@/lib/documents";
 import { NO_QUOTE_CHOICE, PAYMENT_LABELS, PAYMENT_METHOD_LABELS, loadPayment, paymentTitle } from "@/lib/payments";
 import { can } from "@/lib/permissions";
 import { RECORDS_KIND_LABELS, canEditRecord, historyLine, removedLine } from "@/lib/records";
@@ -25,7 +25,13 @@ const loadPage = cache(async (id: string) => {
     const payment = await loadPayment(tx, id);
     if (!payment) return null;
     // The files that were added to it (the receipt).
-    return { user, payment, files: toAttachedFiles(await listAttachments(tx, "payment", payment.id)) };
+    return {
+      user,
+      payment,
+      files: toAttachedFiles(await listAttachments(tx, "payment", payment.id)),
+      // What "Choose from Documents" offers, for someone who may add files to it.
+      choices: canEditRecord(user, payment) ? await listDocumentChoices(tx, "payment", payment.id) : [],
+    };
   });
 });
 
@@ -46,10 +52,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function PaymentPage({ params }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, payment, files } = data;
+  const { user, payment, files, choices } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, payment);
-  const removed = removedLine(payment);
+  const removed = removedLine(payment, "time");
 
   return (
     <article className="record">
@@ -102,7 +108,14 @@ export default async function PaymentPage({ params }: PageProps) {
         </div>
       )}
 
-      <RecordFiles kind="payment" recordId={payment.id} files={files} canAdd={canChange} canTakeOff={canChange} />
+      <RecordFiles
+        kind="payment"
+        recordId={payment.id}
+        files={files}
+        canAdd={canChange}
+        canTakeOff={canChange}
+        choices={choices}
+      />
     </article>
   );
 }

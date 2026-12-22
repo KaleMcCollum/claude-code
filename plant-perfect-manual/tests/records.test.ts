@@ -268,30 +268,34 @@ describe("the quiet history line of a record", () => {
   it("says who added it and when, and who last changed it once it has been changed", () => {
     const asAdded = recordHistory({ createdAt: added, createdByName: "Kale", updatedAt: added, updatedByName: "Kale" });
     expect(asAdded).toEqual({ addedAt: added, addedByName: "Kale", changedAt: null, changedByName: null });
-    expect(historyLine(asAdded)).toBe("Added by Kale, Nov 3, 2026");
+    expect(historyLine(asAdded)).toBe("Added by Kale, Nov 3, 2026, 9:30 PM");
 
     const later = recordHistory({ createdAt: added, createdByName: "Kale", updatedAt: changed, updatedByName: "Casey" });
     expect(later).toEqual({ addedAt: added, addedByName: "Kale", changedAt: changed, changedByName: "Casey" });
-    expect(historyLine(later)).toBe(`Added by Kale, Nov 3, 2026 ${String.fromCodePoint(0xb7)} Last changed by Casey, Nov 10, 2026`);
+    expect(historyLine(later)).toBe(`Added by Kale, Nov 3, 2026, 9:30 PM ${String.fromCodePoint(0xb7)} Last changed by Casey, Nov 10, 2026, 12:00 PM`);
   });
 
   it("a record with a status also says who set the status it has now, once that is no longer the one it was added with", () => {
     const history = recordHistory({ createdAt: added, createdByName: "Kale", updatedAt: changed, updatedByName: "Casey" });
     expect(statusSetLine({ statusAt: added, statusByName: "Kale" }, history)).toBeNull();
     expect(statusSetLine({ statusAt: null, statusByName: null }, history)).toBeNull();
-    expect(statusSetLine({ statusAt: changed, statusByName: "Casey" }, history)).toBe("Status set by Casey, Nov 10, 2026");
-    expect(statusSetLine({ statusAt: changed, statusByName: null }, history)).toBe("Status set, Nov 10, 2026");
+    expect(statusSetLine({ statusAt: changed, statusByName: "Casey" }, history)).toBe("Status set by Casey, Nov 10, 2026, 12:00 PM");
+    expect(statusSetLine({ statusAt: changed, statusByName: null }, history)).toBe("Status set, Nov 10, 2026, 12:00 PM");
   });
 
   it("leaves out a name it does not have", () => {
     expect(historyLine({ addedAt: added, addedByName: null, changedAt: changed, changedByName: null })).toBe(
-      `Added, Nov 3, 2026 ${String.fromCodePoint(0xb7)} Last changed, Nov 10, 2026`,
+      `Added, Nov 3, 2026, 9:30 PM ${String.fromCodePoint(0xb7)} Last changed, Nov 10, 2026, 12:00 PM`,
     );
   });
 
   it("a removed record says who removed it and when, and one that is not removed says nothing", () => {
     expect(removedLine({ removedAt: changed, removedByName: "Casey" })).toBe("Removed by Casey, Nov 10, 2026");
     expect(removedLine({ removedAt: changed, removedByName: null })).toBe("Removed, Nov 10, 2026");
+    // On the record's own page the time is said as well; in the fold of a list the day is enough.
+    expect(removedLine({ removedAt: changed, removedByName: "Casey" }, "time")).toBe("Removed by Casey, Nov 10, 2026, 12:00 PM");
+    expect(removedLine({ removedAt: changed, removedByName: null }, "time")).toBe("Removed, Nov 10, 2026, 12:00 PM");
+    expect(removedLine({ removedAt: null, removedByName: "Casey" }, "time")).toBeNull();
     expect(removedLine({ removedAt: null, removedByName: null })).toBeNull();
     // (Who removed it is only kept together with when: without a time there is nothing to say.)
     expect(removedLine({ removedAt: null, removedByName: "Casey" })).toBeNull();
