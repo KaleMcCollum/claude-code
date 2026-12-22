@@ -71,7 +71,7 @@ function ChangedPicture({ kind, documentId }: { kind: DiffPart["kind"]; document
       <a href={documentPath(documentId)}>
         {/* Served by the app itself, only to people who are signed in: a plain picture, nothing to optimize. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={documentFilePath(documentId)} alt={PICTURE_ALT} loading="lazy" decoding="async" draggable={false} />
+        <img src={documentFilePath(documentId)} alt={PICTURE_ALT} data-document-id={documentId} loading="lazy" decoding="async" draggable={false} />
       </a>
     </span>
   );

@@ -9,8 +9,11 @@
  * records and search. Slice 4 (parts 30 to 35): the documents library with
  * uploading and renaming, a document's page with its preview, files on a
  * quote, a payment, a proposal and a note, documents in search, the
- * Advisor, the activity log. All slices share "Phone" (36) and "Lists
- * with nothing in them" (37) at the end.
+ * Advisor, the activity log. Slice 5 (parts 36 to 40): pictures inside
+ * text: in a note and a comment, refused and held back, in official text
+ * and the comparison of versions, for an Advisor, and where they are not
+ * taken. All slices share "Phone" (41) and "Lists with nothing in them"
+ * (42) at the end.
  * Run with scripts/run-e2e.sh (see e2e/helpers.cjs). The vendors, order
  * deadlines, quotes, payments, to-dos, milestones, notes and documents
  * that are already there when the test starts come from
@@ -193,7 +196,7 @@ async function openList(page, address, heading) {
  * anywhere. Every new one is added here.
  */
 const OWNER_CONTROLS =
-  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*|Upload|Add file.*|Rename.*|Take off.*|Link|Link to a section|Choose from Documents|Add)$/;
+  /^(Add vendor|Add order deadline|Add quote|Add payment|Add milestone|Add to-do|Add a to-do with every field|To-do from.*|Save|Edit|Edit official|Propose a change|Remove.*|Restore.*|Save changes|Keep it|Status.*|Upload|Add file.*|Rename.*|Take off.*|Link|Link to a section|Choose from Documents|Add|Add a picture|Take this picture out of the text)$/;
 async function ownerControls(page) {
   const main = mainOf(page);
   return (
@@ -3009,7 +3012,474 @@ async function main() {
   await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
 
   // ------------------------------------------------------------------
-  section("36. Phone");
+  section("36. A picture inside a note and a comment");
+  // Pictures made for this run: a wide one, a tall one and two small ones that differ.
+  const WIDE_PICTURE = makePng(1200, 300, [190, 205, 215]);
+  const TALL_PICTURE = makePng(300, 1400, [120, 160, 140]);
+  const SAMPLE_PICTURE = makePng(240, 160, [215, 200, 190]);
+  const SWATCH_PICTURE = makePng(200, 200, [170, 190, 210]);
+  const STILL_SENDING = "A picture is still being sent. Wait a moment, then save.";
+  const STAYS = "This picture is shown in text, so it stays in Documents.";
+  const notAPicture = (name) => `"${name}" cannot be shown inside text, so it was not added. Choose a photo or a screenshot. Any other file can be added with Upload in Documents.`;
+  const FILE_ADDRESS = new RegExp(`^/documents/${ID}/file$`);
+  /**
+   * Wait until every picture in a text has arrived (or failed), and say how
+   * wide each file is: 0 is a picture that could not be loaded. Asked before
+   * any position is read and before a picture of the page is taken.
+   */
+  const picturesDrawn = async (scope) => {
+    let widths = [];
+    await eventually(async () => {
+      widths = await scope.locator("img[data-document-id]").evaluateAll((all) =>
+        all.map((img) => {
+          img.loading = "eager";
+          return img.complete ? img.naturalWidth : -1;
+        }),
+      );
+      return widths.every((wide) => wide >= 0);
+    }, 20000);
+    return widths.join("|");
+  };
+  /** The pictures of a text: where each one's file comes from, with the id written as "ID". */
+  const pictureAddresses = async (scope) => (await scope.locator("img").evaluateAll((all) => all.map((img) => img.getAttribute("src")))).map((src) => (FILE_ADDRESS.test(src) ? "file of a document" : src)).join("|");
+  /** What an editor's text is made of, block by block: P with its words, IMG for a picture. */
+  const blocksOf = async (box) => (await box.evaluate((el) => [...el.children].filter((child) => !child.classList.contains("rt-sending")).map((child) => (child.tagName === "IMG" ? "IMG" : `${child.tagName}:${child.textContent}`)))).join("|");
+  const pictureTool = (scope) => scope.getByRole("button", { name: "Add a picture" });
+  const removePicture = (scope) => scope.getByRole("button", { name: "Take this picture out of the text" });
+  const sendingLine = (scope) => scope.locator(".rt-sending");
+  /** Hold back every file a page sends until `release()` is called. */
+  const holdUploads = async (page) => {
+    let open = () => {};
+    const gate = new Promise((resolve) => (open = resolve));
+    await page.route("**/documents/upload**", async (route) => {
+      if (route.request().method() === "PUT") await gate;
+      await route.fallback();
+    });
+    return async () => {
+      open();
+      await page.waitForTimeout(300);
+      await page.unroute("**/documents/upload**");
+    };
+  };
+  const todayLog = () => `${BASE_URL}/daily-log/${dateKey(new Date())}`;
+  const noteWith = (page, words) => page.getByRole("article", { name: /^Note by / }).filter({ hasText: words });
+  const documentCount = async (page) => {
+    await openList(page, "/documents", "Documents");
+    return (await rowsOf(docList(page))).length;
+  };
+  const openDoc = async (page, name) => {
+    await openList(page, "/documents", "Documents");
+    await openDocument(page, name);
+  };
+  const documentsBefore = await documentCount(kale);
+
+  await kale.goto(todayLog());
+  const entry = kale.locator(".note-entry");
+  const noteBox = kale.getByRole("textbox", { name: "New note" });
+  /** The box for a new note, open: it stays open after a save, for the next note. */
+  const openNoteBox = async (page) => {
+    const box = page.getByRole("textbox", { name: "New note" });
+    const add = page.getByRole("button", { name: "Add note" });
+    await eventually(async () => (await box.count()) + (await add.count()) > 0);
+    if ((await box.count()) === 0) await add.click();
+    await box.waitFor();
+  };
+  /** The formatting buttons of a small text box, shown (they are behind "Formatting"). */
+  const showTools = async (scope) => {
+    if ((await scope.getByRole("toolbar", { name: "Formatting" }).count()) === 0) await scope.getByRole("button", { name: "Formatting" }).click();
+    await scope.getByRole("toolbar", { name: "Formatting" }).waitFor();
+  };
+  await openNoteBox(kale);
+  await noteBox.click();
+  await kale.keyboard.type("Paint sample for the patio wall.");
+  check("in a note's box the Picture button is behind Formatting, like every other one", (await pictureTool(entry).count()) === 0);
+  await entry.getByRole("button", { name: "Formatting" }).click();
+  check("Formatting shows Picture after Table, in words", (await entry.getByRole("toolbar", { name: "Formatting" }).getByRole("button").allInnerTexts()).join("|").includes("|Table|Picture|Undo|"), (await entry.getByRole("toolbar", { name: "Formatting" }).getByRole("button").allInnerTexts()).join("|"));
+  check("the chooser it opens takes one photo or screenshot, and does not go straight to the camera", (await entry.locator('input[type="file"]').evaluate((input) => `${input.accept} / ${input.multiple} / ${input.hasAttribute("capture")}`)) === "image/jpeg,image/png,image/webp / false / false", await entry.locator('input[type="file"]').evaluate((input) => `${input.accept} / ${input.multiple} / ${input.hasAttribute("capture")}`));
+  let release = await holdUploads(kale);
+  let sentForText = await filesSentWhile(kale, async () => {
+    await chooseFiles(kale, pictureTool(entry), [pngFile("Patio wall.png", WIDE_PICTURE)]);
+    await sendingLine(entry).waitFor();
+    check("while the picture is on its way a line says so, and the text holds no picture yet", (await sendingLine(entry).innerText()) === "Sending picture…" && (await sendingLine(entry).getAttribute("role")) === "status" && (await noteBox.locator("img").count()) === 0 && (await blocksOf(noteBox)).startsWith("P:Paint sample for the patio wall."), `${await saysOf(sendingLine(entry))} / ${await blocksOf(noteBox)}`);
+    check("Picture cannot be pressed a second time meanwhile", await pictureTool(entry).isDisabled());
+    await shot(kale, "p4-desktop-63-note-picture-sending");
+    await release();
+    await noteBox.locator("img").waitFor();
+  });
+  check("then the picture stands in the text on a line of its own, and the line is gone", (await blocksOf(noteBox)) === "P:Paint sample for the patio wall.|IMG|P:" && (await sendingLine(entry).count()) === 0, await blocksOf(noteBox));
+  check("one file was sent, and the text refers to it by its document: no picture data in the text", sentForText === 1 && (await pictureAddresses(noteBox)) === "file of a document", `${sentForText} / ${await pictureAddresses(noteBox)}`);
+  check("what the device keeps of the unsaved note holds the picture as an id only", await eventually(async () => {
+    const kept = await kale.evaluate(() => Object.entries(window.localStorage).filter(([key]) => key.startsWith("ppf:draft:")).map(([, value]) => value).join(""));
+    return kept.includes('"type":"picture"') && !kept.includes("data:") && !kept.includes("blob:") && !kept.includes("/file");
+  }));
+  await picturesDrawn(noteBox);
+  await entry.getByRole("button", { name: "Save", exact: true }).click();
+  const paintNote = noteWith(kale, "Paint sample for the patio wall.");
+  await paintNote.locator(".rich img").waitFor();
+  check("the saved note shows its picture, loaded", (await picturesDrawn(paintNote)) === "1200", await picturesDrawn(paintNote));
+  const drawnSize = async (img) => img.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const text = el.closest(".rich, .ProseMirror, .diff").getBoundingClientRect();
+    return { wide: Math.round(box.width), tall: Math.round(box.height), room: Math.round(text.width), screen: window.innerHeight };
+  });
+  let size = await drawnSize(paintNote.locator(".rich img"));
+  check("a wide picture is no wider than the text, and keeps its shape", size.wide <= size.room && size.wide > 200 && Math.abs(size.wide / size.tall - 4) < 0.1, JSON.stringify(size));
+  check("the picture is read out as Picture, cannot be dragged, and is a link to its document's page", (await paintNote.locator(".rich img").getAttribute("alt")) === "Picture" && (await paintNote.locator(".rich img").getAttribute("draggable")) === "false" && new RegExp(`^/documents/${ID}$`).test(await leadsTo(paintNote.locator(".rich a.rt-picture"))), await leadsTo(paintNote.locator(".rich a.rt-picture")));
+  await shot(kale, "p4-desktop-64-note-with-picture", { fullPage: true });
+
+  // A comment with a picture, and a note that is only a picture.
+  await paintNote.getByRole("button", { name: /^Add comment to / }).click();
+  const commentBox = paintNote.getByRole("textbox", { name: /^Comment on / });
+  await commentBox.waitFor();
+  await commentBox.click();
+  await kale.keyboard.type("The darker one is this.");
+  await showTools(paintNote);
+  await chooseFiles(kale, pictureTool(paintNote), [pngFile("Darker sample.png", SAMPLE_PICTURE)]);
+  await commentBox.locator("img").waitFor();
+  await kale.keyboard.type("Typed straight after.");
+  check("the cursor is on the line under a picture just added: words typed next do not replace it", (await blocksOf(commentBox)) === "P:The darker one is this.|IMG|P:Typed straight after." && (await removePicture(paintNote).count()) === 0, await blocksOf(commentBox));
+  await paintNote.getByRole("button", { name: "Save comment" }).click();
+  const paintComments = paintNote.getByRole("list", { name: /^Comments on / });
+  await paintComments.locator("img").waitFor();
+  check("a comment takes a picture too, at its own size when it is small", (await picturesDrawn(paintComments)) === "240" && (await drawnSize(paintComments.locator("img"))).wide === 240, `${await picturesDrawn(paintComments)} / ${JSON.stringify(await drawnSize(paintComments.locator("img")))}`);
+  await openNoteBox(kale);
+  await showTools(entry);
+  await chooseFiles(kale, pictureTool(entry), [pngFile("Only a picture.png", SWATCH_PICTURE)]);
+  await noteBox.locator("img").waitFor();
+  await entry.getByRole("button", { name: "Save", exact: true }).click();
+  check("a note that is only a picture can be saved", await eventually(async () => (await kale.locator("article .rich img").count()) === 3 && (await blocksOf(noteBox)) === "P:"), `${await kale.locator("article .rich img").count()} pictures`);
+
+  // In Documents each is there once; its page says where it is shown and has no Remove.
+  check("each picture is in Documents once, under its file's name", (await documentCount(kale)) === documentsBefore + 3, `${await documentCount(kale)} against ${documentsBefore}`);
+  check("and their names are in the list", (await namesOf(docList(kale))).split("|").filter((name) => ["Patio wall.png", "Darker sample.png", "Only a picture.png"].includes(name)).length === 3, await namesOf(docList(kale)));
+  await kale.goto(todayLog());
+  await paintNote.locator(".rich > a.rt-picture, .rich a.rt-picture").first().click();
+  await kale.getByRole("heading", { level: 1, name: "Patio wall.png" }).waitFor();
+  const shownInText = (page) => page.getByRole("region", { name: /^Shown in text/ });
+  const shownRows = async (page) => (await rowsOf(shownInText(page).getByRole("list"))).join(" || ");
+  check("a click on the picture opens its document's page, which says which text shows it", (await shownInText(kale).getByRole("heading", { level: 2 }).innerText()) === "Shown in text (1)" && (await shownRows(kale)).startsWith(`Note by Kale, ${today()}`) && (await leadsTo(shownInText(kale).getByRole("link"))).startsWith(`/daily-log/${dateKey(new Date())}#note-`), `${await saysOf(shownInText(kale).getByRole("heading", { level: 2 }))} / ${await shownRows(kale)} / ${await leadsTo(shownInText(kale).getByRole("link"))}`);
+  check("a picture that a text shows has no Remove: a sentence says why in its place", (await mainOf(kale).getByRole("button", { name: /^Remove/ }).count()) === 0 && (await saysOf(mainOf(kale).locator(".stays-in-documents"))) === STAYS && (await editLink(kale).count()) === 1, await saysOf(mainOf(kale).locator(".stays-in-documents")));
+  await shot(kale, "p4-desktop-65-document-shown-in-text", { fullPage: true });
+  await openDoc(kale, "Darker sample.png");
+  check("the comment's picture names the comment and its note", (await shownRows(kale)).startsWith(`Comment by Kale on the note by Kale, ${today()}`), await shownRows(kale));
+  await openDoc(kale, "Front counter.png");
+  check("a photo that no text shows keeps its Remove and has no such part", (await shownInText(kale).count()) === 0 && (await mainOf(kale).getByRole("button", { name: /^Remove/ }).count()) === 1 && (await mainOf(kale).locator(".stays-in-documents").count()) === 0);
+
+  // ------------------------------------------------------------------
+  section("37. A picture that is refused, held back, taken out or thrown away leaves the words alone");
+  await kale.goto(todayLog());
+  await openNoteBox(kale);
+  await noteBox.click();
+  await kale.keyboard.type("Words typed before the file.");
+  await showTools(entry);
+  await chooseFiles(kale, pictureTool(entry), [{ name: "not really.png", mimeType: "image/png", buffer: Buffer.from("Only words in here, whatever the name says.\n") }]);
+  check("a file that only has a picture's name is refused with the reason, and the words are still there", (await eventually(async () => (await alertText(entry)) === '"not really.png" is not a kind of file the app keeps, so it was not kept. It keeps PDFs, photos, Word files, Excel and other spreadsheet files, and plain text files.')) && (await blocksOf(noteBox)) === "P:Words typed before the file." && (await sendingLine(entry).count()) === 0, `${await alertText(entry)} / ${await blocksOf(noteBox)}`);
+  // (A browser that calls a text file a picture: the app decides from the file itself.)
+  await chooseFiles(kale, pictureTool(entry), [{ name: "price list.txt", mimeType: "image/png", buffer: Buffer.from("Soil, 40 bags\nPots, 12\n") }]);
+  check("a file the app keeps but that is not a picture is refused for text, with its own sentence", (await eventually(async () => (await alertText(entry)) === notAPicture("price list.txt"))) && (await blocksOf(noteBox)) === "P:Words typed before the file." && (await sendingLine(entry).count()) === 0, `${await alertText(entry)} / ${await blocksOf(noteBox)}`);
+  const sentPdf = await filesSentWhile(kale, async () => {
+    await chooseFiles(kale, pictureTool(entry), [pdfFile("Lease by mistake.pdf")]);
+    await eventually(async () => (await alertText(entry)) === notAPicture("Lease by mistake.pdf"));
+  });
+  check("a PDF chosen by mistake is refused before any of it is sent", sentPdf === 0 && (await alertText(entry)) === notAPicture("Lease by mistake.pdf") && (await blocksOf(noteBox)) === "P:Words typed before the file.", `${sentPdf} sent / ${await alertText(entry)}`);
+  check("neither left a document behind", (await documentCount(kale)) === documentsBefore + 3, `${await documentCount(kale)}`);
+
+  // Save pressed while a picture is still on its way.
+  await kale.goto(todayLog());
+  check("the words typed came back from the device", (await eventually(async () => (await noteBox.count()) === 1 && (await blocksOf(noteBox)) === "P:Words typed before the file.")), await blocksOf(noteBox).catch(() => "no box"));
+  await showTools(entry);
+  release = await holdUploads(kale);
+  await chooseFiles(kale, pictureTool(entry), [pngFile("Held back.png", SAMPLE_PICTURE)]);
+  await sendingLine(entry).waitFor();
+  const sentEarly = await sentWhile(kale, () => entry.getByRole("button", { name: "Save", exact: true }).click());
+  check("Save pressed while a picture is on its way saves nothing and says to wait", sentEarly === 0 && (await alertText(entry)) === STILL_SENDING && (await noteWith(kale, "Words typed before the file.").count()) === 0, `${sentEarly} sent / ${await alertText(entry)}`);
+  const keptMeanwhile = await kale.evaluate(() => Object.entries(window.localStorage).filter(([key]) => key.startsWith("ppf:draft:")).map(([, value]) => value).join(""));
+  check("the line that says a picture is on its way is not part of the text kept on the device", !keptMeanwhile.includes("Sending") && !keptMeanwhile.includes('"picture"'), keptMeanwhile.slice(0, 200));
+  await release();
+  await noteBox.locator("img").waitFor();
+  check("once it has arrived the picture is in the text", (await blocksOf(noteBox)) === "P:Words typed before the file.|IMG|P:", await blocksOf(noteBox));
+
+  // Remove picture, and Undo.
+  await noteBox.locator("img").click();
+  check("a click on a picture in the box selects it and shows Remove picture", (await removePicture(entry).isVisible()) && (await entry.getByRole("toolbar", { name: "Picture" }).innerText()).replace(/\s+/g, " ") === "Picture: Remove picture" && (await noteBox.locator("img").evaluate((img) => getComputedStyle(img).outlineColor)) === TEAL, `${await saysOf(entry.getByRole("toolbar", { name: "Picture" }))} / ${await noteBox.locator("img").evaluate((img) => getComputedStyle(img).outlineColor)}`);
+  await shot(kale, "p4-desktop-66-picture-selected");
+  // (A person takes longer than this; changes made within half a second count as one for Undo.)
+  await kale.waitForTimeout(700);
+  await removePicture(entry).click();
+  check("Remove picture takes it out of the text and leaves the words", (await blocksOf(noteBox)) === "P:Words typed before the file.|P:" && (await removePicture(entry).count()) === 0, await blocksOf(noteBox));
+  await entry.getByRole("button", { name: "Undo", exact: true }).click();
+  check("Undo brings it back", (await blocksOf(noteBox)) === "P:Words typed before the file.|IMG|P:", await blocksOf(noteBox));
+  // The page is loaded again: the copy on the device comes back with its picture.
+  await kale.waitForTimeout(700);
+  await kale.goto(todayLog());
+  await noteBox.locator("img").waitFor();
+  check("after the page is loaded again the unsaved note comes back with its picture, loaded", (await blocksOf(noteBox)) === "P:Words typed before the file.|IMG|P:" && (await picturesDrawn(noteBox)) === "240", `${await blocksOf(noteBox)} / ${await picturesDrawn(noteBox)}`);
+  // Throw away while a second picture is on its way: nothing arrives in the next note.
+  await showTools(entry);
+  release = await holdUploads(kale);
+  await chooseFiles(kale, pictureTool(entry), [pngFile("Never used.png", SWATCH_PICTURE)]);
+  await sendingLine(entry).waitFor();
+  await entry.getByRole("button", { name: "Cancel", exact: true }).click();
+  await entry.getByRole("button", { name: "Throw away" }).click();
+  await kale.getByRole("button", { name: "Add note" }).waitFor();
+  await release();
+  await openNoteBox(kale);
+  await kale.waitForTimeout(800);
+  check("a note thrown away while a picture was on its way: the next note starts empty, with no picture", (await noteBox.locator("img").count()) === 0 && (await noteBox.innerText()).trim() === "", await blocksOf(noteBox));
+  await entry.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // Official text: Picture is one press away; a chooser that is closed again changes nothing.
+  await goToSection(kale, "Equipment and Technology", "6.2 Coffee Equipment");
+  const equipmentUrl = kale.url();
+  const officialBox = (page) => page.getByRole("textbox", { name: "Official text" });
+  const officialPart = (page) => page.getByRole("region", { name: "Official", exact: true });
+  await kale.getByRole("button", { name: "Edit official" }).click();
+  await officialBox(kale).waitFor();
+  await officialBox(kale).click();
+  await kale.keyboard.type("The grinder is cleaned every night.");
+  await officialPart(kale).getByRole("button", { name: "Save as official" }).click();
+  await kale.getByRole("button", { name: "Edit official" }).waitFor();
+  await kale.getByRole("button", { name: "Edit official" }).click();
+  await officialBox(kale).waitFor();
+  check("in official text Picture is in the row of buttons, one press away", await pictureTool(officialPart(kale)).isVisible());
+  await chooseFiles(kale, pictureTool(officialPart(kale)), []);
+  await kale.waitForTimeout(700);
+  await officialPart(kale).getByRole("button", { name: "Cancel", exact: true }).click();
+  await kale.getByRole("button", { name: "Edit official" }).click();
+  await officialBox(kale).waitFor();
+  await kale.waitForTimeout(400);
+  check("opening the chooser and closing it again is no change: nothing is picked up next time", (await officialPart(kale).getByText(/Picked up/).count()) === 0 && (await draftKeys(kale, "official:")).length === 0, (await draftKeys(kale)).join(" "));
+  // Start over while a picture is on its way.
+  await officialBox(kale).click();
+  await kale.keyboard.press("Control+End");
+  await kale.keyboard.type(" And the hopper is emptied.");
+  await kale.waitForTimeout(700);
+  await kale.reload();
+  await kale.getByRole("button", { name: "Continue editing" }).click();
+  await officialBox(kale).waitFor();
+  const startOver = officialPart(kale).getByRole("button", { name: "Start over from the saved text" });
+  await startOver.waitFor();
+  release = await holdUploads(kale);
+  await chooseFiles(kale, pictureTool(officialPart(kale)), [pngFile("Too late.png", SWATCH_PICTURE)]);
+  await sendingLine(officialPart(kale)).waitFor();
+  await startOver.click();
+  check("Start over while a picture is on its way puts the saved text back and takes the line away", (await blocksOf(officialBox(kale))).startsWith("P:The grinder is cleaned every night.") && !(await blocksOf(officialBox(kale))).includes("hopper") && (await sendingLine(officialPart(kale)).count()) === 0, await blocksOf(officialBox(kale)));
+  await release();
+  await kale.waitForTimeout(1200);
+  check("and the picture does not appear when it arrives after all", (await officialBox(kale).locator("img").count()) === 0 && !(await blocksOf(officialBox(kale))).includes("IMG"), await blocksOf(officialBox(kale)));
+  await officialPart(kale).getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // ------------------------------------------------------------------
+  section("38. Pictures in official text: proposed, approved, swapped, kept in every version, restored");
+  const proposedBox = (page) => page.getByRole("textbox", { name: "Proposed official text" });
+  await kale.getByRole("link", { name: "Propose a change" }).click();
+  const proposalForm = kale.getByRole("form", { name: "New proposal" });
+  await proposedBox(kale).waitFor();
+  await proposalForm.getByLabel("Title", { exact: true }).fill("Show how the grinder is set");
+  await proposedBox(kale).click();
+  await kale.keyboard.press("Control+End");
+  release = await holdUploads(kale);
+  await chooseFiles(kale, pictureTool(proposalForm), [pngFile("Grinder setting.png", SAMPLE_PICTURE)]);
+  await sendingLine(proposalForm).waitFor();
+  const sentProposal = await sentWhile(kale, () => proposalForm.getByRole("button", { name: "Propose", exact: true }).click());
+  check("Propose pressed while a picture is on its way sends nothing and says to wait", sentProposal === 0 && (await alertText(proposalForm)) === STILL_SENDING && /\/proposals\/new/.test(kale.url()), `${sentProposal} / ${await alertText(proposalForm)}`);
+  await release();
+  await proposedBox(kale).locator("img").waitFor();
+  await picturesDrawn(proposedBox(kale));
+  await shot(kale, "p4-desktop-67-proposal-form-picture", { fullPage: true });
+  await proposalForm.getByRole("button", { name: "Propose", exact: true }).click();
+  await kale.waitForURL(new RegExp(`/proposals/${ID}$`));
+  await kale.getByRole("heading", { level: 1, name: "Show how the grinder is set" }).waitFor();
+  const grinderProposal = kale.url();
+  const diffOf = (page) => page.locator(".diff-box").first();
+  const diffWords = async (page) => (await diffOf(page).locator(".diff-picture").evaluateAll((all) => all.map((part) => `${part.className.replace("diff-picture ", "")}:${part.querySelector("ins, del")?.textContent ?? ""}`))).join("|");
+  await diffOf(kale).waitFor();
+  check("a proposal that only adds a picture says Picture added, in words, with the picture small under it", (await diffWords(kale)) === "added:Picture added" && (await picturesDrawn(diffOf(kale))) === "240" && (await drawnSize(diffOf(kale).locator("img"))).tall <= 160 && (await mainOf(kale).getByText(/Only the formatting/).count()) === 0, `${await diffWords(kale)} / ${await picturesDrawn(diffOf(kale))}`);
+  check("the picture in the comparison leads to its document's page", new RegExp(`^/documents/${ID}$`).test(await leadsTo(diffOf(kale).locator(".diff-picture a"))));
+  await shot(kale, "p4-desktop-68-proposal-picture-added", { fullPage: true });
+  await casey.goto(grinderProposal);
+  await casey.getByRole("button", { name: "Approve", exact: true }).click();
+  await casey.getByRole("status").filter({ hasText: "Approved. It is official now." }).waitFor();
+  await casey.goto(equipmentUrl);
+  const officialText = (page) => page.locator(".official-box .rich").first();
+  await officialText(casey).locator("img").waitFor();
+  check("approved, the section shows the picture in its official text", (await picturesDrawn(officialText(casey))) === "240" && (await officialText(casey).innerText()).trim() === "The grinder is cleaned every night.", `${await picturesDrawn(officialText(casey))} / ${await officialText(casey).innerText()}`);
+  await shot(casey, "p4-desktop-69-official-text-picture", { fullPage: true });
+
+  // Casey swaps the picture for another one, directly.
+  await casey.getByRole("button", { name: "Edit official" }).click();
+  await officialBox(casey).locator("img").waitFor();
+  await officialBox(casey).locator("img").click();
+  await removePicture(officialPart(casey)).click();
+  await chooseFiles(casey, pictureTool(officialPart(casey)), [pngFile("Grinder, new setting.png", SWATCH_PICTURE)]);
+  await officialBox(casey).locator("img").waitFor();
+  await officialPart(casey).getByRole("button", { name: "Save as official" }).click();
+  await casey.getByRole("button", { name: "Edit official" }).waitFor();
+  check("a picture swapped for another: the section shows the new one", await eventually(async () => (await picturesDrawn(officialText(casey))) === "200"), await picturesDrawn(officialText(casey)));
+  await casey.getByRole("link", { name: "Version history" }).click();
+  await casey.getByRole("heading", { level: 1, name: "Version history" }).waitFor();
+  const versions = (page) => page.locator(".version-list > li");
+  check("the history has three versions", (await versions(casey).count()) === 3, `${await versions(casey).count()}`);
+  await casey.getByRole("link", { name: "Show version 3" }).click();
+  await versions(casey).nth(0).locator(".diff-box").waitFor();
+  const versionDiff = async (page, index) => (await versions(page).nth(index).locator(".diff-picture").evaluateAll((all) => all.map((part) => `${part.className.replace("diff-picture ", "")}:${part.querySelector("ins, del")?.textContent ?? ""}`))).join("|");
+  check("the swap reads Picture taken out, then Picture added, at the same place", (await versionDiff(casey, 0)) === "removed:Picture taken out|added:Picture added" && (await picturesDrawn(versions(casey).nth(0).locator(".diff-box"))) === "240|200", `${await versionDiff(casey, 0)} / ${await picturesDrawn(versions(casey).nth(0).locator(".diff-box"))}`);
+  check("the picture taken out is drawn at half strength, and the words above it are not colour alone", (await versions(casey).nth(0).locator(".diff-picture.removed img").evaluate((img) => getComputedStyle(img).opacity)) === "0.5");
+  await shot(casey, "p4-desktop-70-history-picture-swapped", { fullPage: true });
+  await casey.getByRole("link", { name: "Show version 2" }).click();
+  const versionText = (page, number) => page.locator(".version-list > li").filter({ has: page.getByRole("heading", { name: new RegExp(`^Version ${number}\\b`) }) }).locator(".rich").first();
+  await versionText(casey, 2).locator("img").waitFor();
+  check("the earlier version still shows the picture it had, loaded", (await picturesDrawn(versionText(casey, 2))) === "240", await picturesDrawn(versionText(casey, 2)));
+  await openDoc(casey, "Grinder setting.png");
+  check("the first picture's page says an earlier version shows it and where it was proposed, and has no Remove", (await shownRows(casey)) === "Proposal: Show how the grinder is set || 6.2 Coffee Equipment, version 2" && (await mainOf(casey).getByRole("button", { name: /^Remove/ }).count()) === 0 && (await saysOf(mainOf(casey).locator(".stays-in-documents"))) === STAYS, await shownRows(casey));
+  await openDoc(casey, "Grinder, new setting.png");
+  check("the new picture's page names the official text of the section", (await shownRows(casey)) === "Official text of 6.2 Coffee Equipment" && (await leadsTo(shownInText(casey).getByRole("link"))) === new URL(equipmentUrl).pathname, await shownRows(casey));
+  await casey.goto(`${equipmentUrl}/history`);
+  await casey.getByRole("link", { name: "Show version 2" }).click();
+  await casey.getByRole("button", { name: "Restore this version (version 2)" }).click();
+  await casey.getByRole("button", { name: "Restore", exact: true }).click();
+  await casey.getByRole("heading", { name: "Version 4 (current)" }).waitFor();
+  await casey.goto(equipmentUrl);
+  await officialText(casey).locator("img").waitFor();
+  check("restoring the earlier version brings its picture back as a new version", (await picturesDrawn(officialText(casey))) === "240", await picturesDrawn(officialText(casey)));
+
+  // ------------------------------------------------------------------
+  section("39. An Advisor sees every picture and adds none");
+  await karen.goto(todayLog());
+  const paintForKaren = noteWith(karen, "Paint sample for the patio wall.");
+  await paintForKaren.waitFor();
+  check("an Advisor sees the pictures of a note and its comment, loaded", (await picturesDrawn(paintForKaren)) === "1200|240", await picturesDrawn(paintForKaren));
+  await paintForKaren.getByRole("button", { name: /^Add comment to / }).click();
+  const karenComment = paintForKaren.getByRole("textbox", { name: /^Comment on / });
+  await karenComment.waitFor();
+  await showTools(paintForKaren);
+  check("her comment box has no Picture button and no second way to choose a file", (await pictureTool(karen).count()) === 0 && (await mainOf(karen).locator('input[type="file"]').count()) === 0 && (await paintForKaren.getByRole("toolbar", { name: "Formatting" }).getByRole("button").allInnerTexts()).join("|").includes("|Table|Undo|"), (await paintForKaren.getByRole("toolbar", { name: "Formatting" }).getByRole("button").allInnerTexts()).join("|"));
+  /** Paste into a text box, as the browser would hand it over: html, plain text and files. */
+  const pasteInto = (box, { html, text, files = [] }) =>
+    box.evaluate(
+      (el, given) => {
+        const data = new DataTransfer();
+        if (given.html) data.setData("text/html", given.html);
+        if (given.text) data.setData("text/plain", given.text);
+        for (const file of given.files) data.items.add(new File([Uint8Array.from(atob(file.base64), (letter) => letter.charCodeAt(0))], file.name, { type: file.type }));
+        el.focus();
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      { html, text, files: files.map((file) => ({ name: file.name, type: file.mimeType, base64: file.buffer.toString("base64") })) },
+    );
+  /** What copying a piece of a page that shows text puts on the clipboard: its markup. */
+  const copiedFrom = (part) => part.evaluate((el) => el.innerHTML);
+  const copiedNote = await copiedFrom(paintForKaren.locator(".rich").first());
+  check("(what is copied from the note holds its picture)", copiedNote.includes("data-document-id") && copiedNote.includes("<img"));
+  await karenComment.click();
+  const sentByKaren = await filesSentWhile(karen, async () => {
+    await pasteInto(karenComment, { html: copiedNote, text: "Paint sample for the patio wall.", files: [pngFile("pasted.png", SAMPLE_PICTURE)] });
+    await karen.waitForTimeout(600);
+  });
+  check("a note with its picture pasted into her comment leaves only the words, and no file is sent", sentByKaren === 0 && (await blocksOf(karenComment)).startsWith("P:Paint sample for the patio wall.") && (await karenComment.locator("img").count()) === 0, `${sentByKaren} / ${await blocksOf(karenComment)}`);
+  await paintForKaren.getByRole("button", { name: "Save comment" }).click();
+  check("and it saves, as words", await eventually(async () => (await paintForKaren.getByRole("list", { name: /^Comments on / }).getByRole("listitem").count()) === 2 && (await picturesDrawn(paintForKaren)) === "1200|240"), await picturesDrawn(paintForKaren));
+  await paintForKaren.locator(".rich a.rt-picture").first().click();
+  await karen.getByRole("heading", { level: 1, name: "Patio wall.png" }).waitFor();
+  check("she can open the picture's page and read where it is shown, with nothing to change there", (await shownRows(karen)).startsWith(`Note by Kale, ${today()}`) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0 && (await mainOf(karen).locator(".stays-in-documents").count()) === 0, `${await shownRows(karen)} / ${await controlsOf(karen)}`);
+  await karen.goto(equipmentUrl);
+  await officialText(karen).locator("img").waitFor();
+  check("she sees the picture in official text, and has no Picture control on the page", (await picturesDrawn(officialText(karen))) === "240" && (await ownerControls(karen)) === 0 && !(await controlsOf(karen)).includes("icture"), await controlsOf(karen));
+  await karen.goto(grinderProposal);
+  await diffOf(karen).waitFor();
+  check("and the picture in a proposal's comparison", (await diffWords(karen)) === "added:Picture added" && (await picturesDrawn(diffOf(karen))) === "240", await diffWords(karen));
+  await karen.goto(`${BASE_URL}/`);
+  await karen.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+
+  // ------------------------------------------------------------------
+  section("40. Where pictures are not taken, and pasting and dropping on a computer");
+  const noPictureIn = async (address, formName, boxName) => {
+    await kale.goto(`${BASE_URL}${address}`);
+    const form = kale.getByRole("form", { name: formName });
+    const box = form.getByRole("textbox", { name: boxName });
+    await box.waitFor();
+    await showTools(form);
+    const buttons = (await form.getByRole("toolbar", { name: "Formatting" }).getByRole("button").allInnerTexts()).join("|");
+    await box.click();
+    const sent = await filesSentWhile(kale, async () => {
+      await pasteInto(box, { html: copiedNote, text: "Paint sample for the patio wall." });
+      await pasteInto(box, { files: [pngFile("pasted.png", SAMPLE_PICTURE)] });
+      await kale.waitForTimeout(500);
+    });
+    return `${buttons.includes("Picture") ? "Picture offered" : "no Picture"} / ${await form.locator('input[type="file"]').count()} file boxes / ${sent} sent / ${await box.locator("img").count()} pictures / ${(await box.innerText()).trim()}`;
+  };
+  const NOT_TAKEN = "no Picture / 0 file boxes / 0 sent / 0 pictures / Paint sample for the patio wall.";
+  let where = await noPictureIn("/vendors/new", "New vendor", "Notes");
+  check("a vendor's notes take no picture: no button, and a pasted one leaves only the words", where === NOT_TAKEN, where);
+  where = await noPictureIn("/orders/new", "New order deadline", "Notes");
+  check("nor an order deadline's notes", where === NOT_TAKEN, where);
+  where = await noPictureIn("/quotes/new", "New quote", "Notes");
+  check("nor a quote's notes", where === NOT_TAKEN, where);
+  where = await noPictureIn("/todo/new", "New to-do", "Description");
+  check("nor a to-do's description", where === NOT_TAKEN, where);
+  await kale.goto(`${BASE_URL}/`);
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+
+  // Pasting and dropping into a note on a computer.
+  const before40 = await documentCount(kale);
+  await kale.goto(todayLog());
+  await openNoteBox(kale);
+  await noteBox.click();
+  let sentPasting = await filesSentWhile(kale, async () => {
+    await pasteInto(noteBox, { html: "<p>Copied from a <b>spreadsheet</b></p>", text: "Copied from a spreadsheet", files: [pngFile("image.png", SAMPLE_PICTURE)] });
+    await kale.waitForTimeout(700);
+  });
+  check("a paste that holds words and a picture of the same words (as from Word or Excel) arrives as words: no file is sent", sentPasting === 0 && (await blocksOf(noteBox)).startsWith("P:Copied from a spreadsheet") && (await noteBox.locator("img").count()) === 0, `${sentPasting} / ${await blocksOf(noteBox)}`);
+  sentPasting = await filesSentWhile(kale, async () => {
+    await pasteInto(noteBox, { files: [pngFile("screenshot.png", SWATCH_PICTURE)] });
+    await noteBox.locator("img").waitFor();
+  });
+  check("a screenshot pasted on its own is added as a picture", sentPasting === 1 && (await noteBox.locator("img").count()) === 1 && (await pictureAddresses(noteBox)) === "file of a document", `${sentPasting} / ${await blocksOf(noteBox)}`);
+  /** Drop files onto a text box, as from the computer's folders. */
+  const dropOn = (box, files) =>
+    box.evaluate(
+      (el, given) => {
+        const data = new DataTransfer();
+        for (const file of given) data.items.add(new File([Uint8Array.from(atob(file.base64), (letter) => letter.charCodeAt(0))], file.name, { type: file.type }));
+        const rect = el.getBoundingClientRect();
+        const at = { clientX: rect.left + 30, clientY: rect.bottom - 12, dataTransfer: data, bubbles: true, cancelable: true };
+        el.dispatchEvent(new DragEvent("dragover", at));
+        return !el.dispatchEvent(new DragEvent("drop", at));
+      },
+      files.map((file) => ({ name: file.name, type: file.mimeType, base64: file.buffer.toString("base64") })),
+    );
+  let handled = false;
+  sentPasting = await filesSentWhile(kale, async () => {
+    handled = await dropOn(noteBox, [pngFile("dropped.png", WIDE_PICTURE), pngFile("second.png", SAMPLE_PICTURE)]);
+    await eventually(async () => (await noteBox.locator("img").count()) === 2);
+  });
+  check("two pictures dropped at once: the first is added, and a line says to add them one at a time", handled && sentPasting === 1 && (await noteBox.locator("img").count()) === 2 && (await alertText(entry)) === "Add pictures one at a time.", `${handled} / ${sentPasting} / ${await noteBox.locator("img").count()} / ${await alertText(entry)}`);
+  const addressBefore = kale.url();
+  sentPasting = await filesSentWhile(kale, async () => {
+    handled = await dropOn(noteBox, [{ name: "list.txt", mimeType: "text/plain", buffer: Buffer.from("just words\n") }]);
+    await kale.waitForTimeout(600);
+  });
+  check("a text file dropped on the box is refused in words, sends nothing, and the page stays where it is", handled && sentPasting === 0 && kale.url() === addressBefore && (await alertText(entry)) === notAPicture("list.txt") && (await noteBox.locator("img").count()) === 2, `${handled} / ${sentPasting} / ${await alertText(entry)}`);
+  // "Copy image" on a picture of the app: the picture's bytes and its address, without the id written out.
+  const ownAddress = await paintNote.locator(".rich img").first().evaluate((img) => img.src);
+  sentPasting = await filesSentWhile(kale, async () => {
+    await pasteInto(noteBox, { html: `<img src="${ownAddress}" alt="Picture">`, files: [pngFile("image.png", WIDE_PICTURE)] });
+    await eventually(async () => (await noteBox.locator("img").count()) === 3);
+  });
+  check("a picture of the app copied with the browser's own Copy image is the same document again: nothing is sent", sentPasting === 0 && (await noteBox.locator("img").count()) === 3 && (await noteBox.locator("img").last().getAttribute("data-document-id")) === ownAddress.match(new RegExp(ID))[0], `${sentPasting} / ${await noteBox.locator("img").count()}`);
+  await pasteInto(noteBox, { html: '<p>From a web page <img src="https://example.com/cat.png" alt="x"><img src="data:image/png;base64,AAAA"></p>', text: "From a web page" });
+  await kale.waitForTimeout(400);
+  check("a picture from anywhere else is dropped from what is pasted, and its words are kept", (await noteBox.locator("img").count()) === 3 && (await noteBox.innerText()).includes("From a web page") && (await pictureAddresses(noteBox)) === "file of a document|file of a document|file of a document", await pictureAddresses(noteBox));
+  await picturesDrawn(noteBox);
+  await shot(kale, "p4-desktop-71-note-pasted-and-dropped", { fullPage: true });
+  await entry.getByRole("button", { name: "Save", exact: true }).click();
+  await noteWith(kale, "Copied from a spreadsheet").waitFor();
+  check("the note saves with its three pictures, and two documents were added for them", (await picturesDrawn(noteWith(kale, "Copied from a spreadsheet"))) === "200|1200|1200" && (await documentCount(kale)) === before40 + 2, `${await picturesDrawn(noteWith(kale, "Copied from a spreadsheet")).catch(() => "?")} / ${await documentCount(kale)} against ${before40}`);
+  await kale.goto(`${BASE_URL}/`);
+  await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+
+  // ------------------------------------------------------------------
+  section("41. Phone");
   // (Casey's phone, signed in since the start.)
   await mobile.getByRole("button", { name: "Open menu" }).tap();
   await goToSection(mobile, "Vendors and Purchasing", "7.1 Vendor Contacts");
@@ -3653,10 +4123,154 @@ async function main() {
   await phoneShot("p4-phone-55-search-documents");
   await fits("Search with documents among the results");
   check("on a phone the documents found are in a group of their own", (await hitsOf(mobile, "Documents")).includes("Bracket photo.png"), await hitsOf(mobile, "Documents"));
+
+  {
+  // Pictures inside text (slice 5). (Casey's phone; the notes, the proposal and the section are those of parts 36 to 40.)
+  /** Something measured at the phone's own width and at the narrower one. */
+  const atBothWidths = async (measure) => {
+    const size = mobile.viewportSize();
+    const wide = await measure();
+    await mobile.setViewportSize({ width: 360, height: size.height });
+    const narrow = await measure();
+    await mobile.setViewportSize(size);
+    return [wide, narrow];
+  };
+  /** Every picture of a part of the page: no wider than its text, no taller than 70% of the screen (or `tallest`). */
+  const picturesFit = async (scope, tallest = null) => {
+    await picturesDrawn(scope);
+    const sizes = [];
+    for (const size of await atBothWidths(() => scope.locator("img[data-document-id]").evaluateAll((all) => all.map((img) => {
+      const box = img.getBoundingClientRect();
+      const text = img.closest("td, th, .rich, .ProseMirror, .diff").getBoundingClientRect();
+      return { wide: Math.round(box.width), tall: Math.round(box.height), room: Math.round(text.width), screen: window.innerHeight, page: document.documentElement.clientWidth };
+    })))) sizes.push(...size);
+    const ok = sizes.length > 0 && sizes.every((size) => size.wide > 0 && size.wide <= size.room && size.wide <= size.page && size.tall <= (tallest ?? Math.ceil(size.screen * 0.7)));
+    return { ok, said: JSON.stringify(sizes) };
+  };
+  await mobile.goto(todayLog());
+  const paintOnPhone = noteWith(mobile, "Paint sample for the patio wall.");
+  await paintOnPhone.waitFor();
+  let fitted = await picturesFit(paintOnPhone);
+  check("on a phone a wide picture in a note and a small one in its comment are no wider than the text", fitted.ok, fitted.said);
+  await phoneShot("p4-phone-56-note-with-picture");
+  await fits("A Daily Log day with pictures in its notes");
+  check("on a phone a picture in a note is a link to its document, large enough to tap", (await height(paintOnPhone.locator(".rich a.rt-picture").first())) >= 44, `${await height(paintOnPhone.locator(".rich a.rt-picture").first())}`);
+
+  // A new note: Formatting, Picture, and the phone's own chooser.
+  const mobileEntry = mobile.locator(".note-entry");
+  const mobileBox = mobile.getByRole("textbox", { name: "New note" });
+  await openNoteBox(mobile);
+  check("in a note Picture is two taps away: it is not there before Formatting is tapped", (await pictureTool(mobileEntry).count()) === 0);
+  await mobileEntry.getByRole("button", { name: "Formatting" }).tap();
+  await chooseFiles(mobile, pictureTool(mobileEntry), [pngFile("Tall shelf.png", TALL_PICTURE)], "tap");
+  await mobileBox.locator("img").waitFor();
+  check("the second tap opens the phone's chooser, and the picture chosen is in the note", (await blocksOf(mobileBox)) === "IMG|P:", await blocksOf(mobileBox));
+  check("on a phone Picture is easy to tap", (await height(pictureTool(mobileEntry))) >= 44, `${await height(pictureTool(mobileEntry))}`);
+  await chooseFiles(mobile, pictureTool(mobileEntry), [pngFile("Wide shelf.png", WIDE_PICTURE)], "tap");
+  await eventually(async () => (await mobileBox.locator("img").count()) === 2);
+  fitted = await picturesFit(mobileBox);
+  check("in the box a tall picture is no taller than 70% of the screen and a wide one no wider than the text", fitted.ok, fitted.said);
+  // With a picture first in the text and two in a row, a tap puts the cursor above and between them.
+  // (The page is moved as a person would move it: the top of the box in view for a tap above the first picture.)
+  const tapAndType = async (where, words) => {
+    if (where === "above") await mobileEntry.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 90));
+    else await mobileBox.locator("img").nth(1).evaluate((img) => window.scrollBy(0, img.getBoundingClientRect().top - window.innerHeight * 0.6));
+    await mobile.waitForTimeout(200);
+    const first = await mobileBox.locator("img").nth(0).boundingBox();
+    const second = await mobileBox.locator("img").nth(1).boundingBox();
+    const box = await mobileBox.boundingBox();
+    const at = where === "above" ? Math.max(box.y + 3, first.y - 6) : (first.y + first.height + second.y) / 2;
+    await mobile.touchscreen.tap(first.x + 20, at);
+    await mobile.waitForTimeout(300);
+    await mobile.keyboard.type(words);
+  };
+  await tapAndType("between", "between");
+  await tapAndType("above", "above");
+  check("a tap above a picture that is first, and one between two pictures in a row, puts the cursor there: typed words land there", (await blocksOf(mobileBox)) === "P:above|IMG|P:between|IMG|P:", await blocksOf(mobileBox));
+  // A tap on a picture selects it: Remove picture is there without the keyboard.
+  await mobileBox.locator("img").nth(1).evaluate((img) => img.scrollIntoView({ block: "center" }));
+  await mobileBox.locator("img").nth(1).tap();
+  await removePicture(mobileEntry).waitFor();
+  check("a tap on a picture shows Remove picture, easy to tap, whether or not Formatting is open", (await height(removePicture(mobileEntry))) >= 44 && (await inView(removePicture(mobileEntry))), `${await height(removePicture(mobileEntry))}`);
+  await phoneShot("p4-phone-57-note-box-pictures");
+  await fits("A note being written with two pictures, one selected");
+  await mobile.waitForTimeout(700);
+  await removePicture(mobileEntry).tap();
+  check("Remove picture takes that one out and leaves the rest", (await blocksOf(mobileBox)) === "P:above|IMG|P:between|P:", await blocksOf(mobileBox));
+  await mobileEntry.getByRole("button", { name: "Save", exact: true }).tap();
+  const shelfNote = noteWith(mobile, "above");
+  await shelfNote.locator(".rich img").waitFor();
+  fitted = await picturesFit(shelfNote);
+  check("saved, the tall picture is no taller than 70% of the screen in the note", fitted.ok && (await picturesDrawn(shelfNote)) === "300", `${fitted.said} / ${await picturesDrawn(shelfNote)}`);
+  await phoneShot("p4-phone-58-note-tall-picture");
+  await fits("A note with a tall picture");
+  // The same two taps on a narrower phone, in a new note that starts with two pictures in a row.
+  const shelfId = await shelfNote.locator(".rich img").getAttribute("data-document-id");
+  await openNoteBox(mobile);
+  await mobile.setViewportSize({ width: 360, height: mobile.viewportSize().height });
+  await mobileBox.tap();
+  await pasteInto(mobileBox, { html: `<img data-document-id="${shelfId}"><img data-document-id="${shelfId}">` });
+  await eventually(async () => (await blocksOf(mobileBox)) === "IMG|IMG|P:");
+  await picturesDrawn(mobileBox);
+  await tapAndType("between", "between");
+  await tapAndType("above", "above");
+  check("and on a narrower phone too", (await blocksOf(mobileBox)) === "P:above|IMG|P:between|IMG|P:", await blocksOf(mobileBox));
+  await mobile.setViewportSize({ width: 390, height: mobile.viewportSize().height });
+  await mobileEntry.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await mobileEntry.getByRole("button", { name: "Throw away" }).tap();
+  await mobile.getByRole("button", { name: "Add note" }).waitFor();
+
+  // Official text: Picture is one tap away. A wide picture inside a table cell.
+  await mobile.goto(equipmentUrl);
+  await mobile.getByRole("button", { name: "Edit official" }).tap();
+  await officialBox(mobile).waitFor();
+  check("in official text Picture is one tap away, and easy to tap", (await pictureTool(officialPart(mobile)).isVisible()) && (await height(pictureTool(officialPart(mobile)))) >= 44, `${await height(pictureTool(officialPart(mobile))).catch(() => "missing")}`);
+  await officialBox(mobile).locator("p").last().tap();
+  await officialPart(mobile).getByRole("button", { name: "Insert a table" }).tap();
+  await officialBox(mobile).locator("table").waitFor();
+  await mobile.keyboard.type("Setting");
+  await chooseFiles(mobile, pictureTool(officialPart(mobile)), [pngFile("Dial, wide.png", WIDE_PICTURE)], "tap");
+  await officialBox(mobile).locator("table img").waitFor();
+  fitted = await picturesFit(officialBox(mobile));
+  check("in the box a picture inside a table cell stays within the screen", fitted.ok, fitted.said);
+  await phoneShot("p4-phone-59-official-box-picture-in-table");
+  await fits("Official text being edited with a picture in a table");
+  await officialPart(mobile).getByRole("button", { name: "Save as official" }).tap();
+  await mobile.getByRole("button", { name: "Edit official" }).waitFor();
+  await officialText(mobile).locator("table img").waitFor();
+  fitted = await picturesFit(officialText(mobile));
+  check("official text with a picture and a picture inside a table: both within the text and the screen", fitted.ok && (await picturesDrawn(officialText(mobile))) === "240|1200", `${fitted.said} / ${await picturesDrawn(officialText(mobile))}`);
+  await phoneShot("p4-phone-60-official-text-pictures");
+  await fits("A section whose official text has pictures");
+  // The comparison of versions.
+  await mobile.getByRole("link", { name: "Version history" }).tap();
+  await mobile.getByRole("heading", { level: 1, name: "Version history" }).waitFor();
+  const newestDiff = mobile.locator(".version-list > li").first().locator(".diff-box");
+  await mobile.getByRole("link", { name: /^Show version/ }).first().tap();
+  await newestDiff.waitFor();
+  fitted = await picturesFit(newestDiff, 160);
+  check("in the comparison of versions pictures are small, with the words Picture added above the new one", fitted.ok && (await newestDiff.locator(".diff-picture.added ins").allInnerTexts()).join("|") === "Picture added" && (await newestDiff.locator(".diff-picture.same").count()) === 1, `${fitted.said} / ${(await newestDiff.locator(".diff-picture").evaluateAll((all) => all.map((part) => part.className))).join("|")}`);
+  await phoneShot("p4-phone-61-history-pictures");
+  await fits("Version history with pictures in the comparison");
+  await mobile.goto(grinderProposal);
+  await diffOf(mobile).waitFor();
+  fitted = await picturesFit(diffOf(mobile), 160);
+  check("a proposal's comparison shows its picture the same way on a phone", fitted.ok && (await diffWords(mobile)) === "added:Picture added", `${fitted.said} / ${await diffWords(mobile)}`);
+  await phoneShot("p4-phone-62-proposal-picture-added");
+  await fits("A proposal that adds a picture");
+  // The picture's own page.
+  await mobile.goto(todayLog());
+  await paintOnPhone.locator(".rich a.rt-picture").first().tap();
+  await mobile.getByRole("heading", { level: 1, name: "Patio wall.png" }).waitFor();
+  await shownInText(mobile).scrollIntoViewIfNeeded();
+  check("on a phone a tap on the picture opens its page, which says where it is shown, in rows that are easy to tap", (await shownRows(mobile)).startsWith(`Note by Kale, ${today()}`) && (await tall(shownInText(mobile).getByRole("link"))) >= 44 && (await saysOf(mainOf(mobile).locator(".stays-in-documents"))) === STAYS, `${await shownRows(mobile)} / ${await tall(shownInText(mobile).getByRole("link"))}`);
+  await phoneShot("p4-phone-63-document-shown-in-text");
+  await fits("A picture's page with the texts that show it");
+  }
   await phone.close();
 
   // ------------------------------------------------------------------
-  section("37. Lists with nothing in them");
+  section("42. Lists with nothing in them");
   // Kale confirms every order deadline that is waiting, from the list.
   await openList(kale, "/orders", "Order deadlines");
   for (let turn = 0; turn < 30; turn += 1) {
@@ -3743,22 +4357,31 @@ async function main() {
   const emptyComing = kale.getByRole("region", { name: "Coming up (0)" });
   check("with nothing due and nothing coming up, Today still draws both blocks: each keeps its heading, its links and one muted sentence", (await saysOf(emptyTodos.locator("p.muted"))) === "Nothing is due today, and nothing is overdue." && (await linksOf(emptyTodos)) === "To-do|Add to-do" && (await saysOf(emptyComing.locator("p.muted"))) === "Nothing is overdue, and nothing comes up in the next 14 days." && (await linksOf(emptyComing)) === "Order deadlines|Quotes|Timeline" && (await linksOf(kale.getByRole("navigation", { name: "Lists" }))) === "Order deadlines|Quotes|Payments|Vendors|Timeline", `${await saysOf(emptyTodos.locator("p.muted"))} / ${await saysOf(emptyComing.locator("p.muted"))}`);
   await shot(kale, "p4-desktop-45-today-empty", { fullPage: true });
-  // Then every document (slice 4), each from its own page.
-  for (let turn = 0; turn < 40; turn += 1) {
+  // Then every document (slice 4), each from its own page. A picture that a text shows (slice 5)
+  // has no Remove and stays: nothing a text ever showed may disappear.
+  let staying = 0;
+  for (let turn = 0; turn < 60; turn += 1) {
     await openDocuments(kale);
     const names = docList(kale).locator(".title");
-    if ((await names.count()) === 0) break;
-    await names.first().click();
+    if ((await names.count()) <= staying) break;
+    await names.nth(staying).click();
     await kale.waitForURL(new RegExp(`/documents/${ID}$`));
+    await editLink(kale).waitFor();
+    if ((await mainOf(kale).locator(".stays-in-documents").count()) > 0) {
+      staying += 1;
+      continue;
+    }
     await mainOf(kale).getByRole("button", { name: "Remove", exact: true }).click();
     await kale.getByRole("button", { name: "Remove document", exact: true }).click();
     await kale.locator(".notice").filter({ hasText: /^Removed by / }).waitFor();
   }
   await openDocuments(kale);
-  check("with every document removed the library says there are none yet: it keeps Upload and the Removed fold, and has no search box and no orders", (await mainOf(kale).getByText("No documents yet.", { exact: true }).isVisible()) && (await kale.getByRole("button", { name: "Upload", exact: true }).isVisible()) && (await findForm(kale).count()) === 0 && (await sortNav(kale).count()) === 0 && /^Removed \(\d+\)$/.test(await fold(kale, "Removed").locator("summary").innerText()), await mainOf(kale).innerText());
-  await shot(kale, "p4-desktop-61-documents-empty", { fullPage: true });
+  const SHOWN_IN_TEXT = ["Darker sample.png", "Dial, wide.png", "Grinder setting.png", "Grinder, new setting.png", "Only a picture.png", "Patio wall.png", "Tall shelf.png", "dropped.png", "screenshot.png"];
+  const leftOf = async (page) => (await namesOf(docList(page))).split("|").sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join("|");
+  check("with every document removed that can be, what is left are the pictures that a saved text shows; a picture that never reached a saved text was removed like any document", (await leftOf(kale)) === [...SHOWN_IN_TEXT].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join("|") && (await kale.getByRole("button", { name: "Upload", exact: true }).isVisible()) && /^Removed \(\d+\)$/.test(await fold(kale, "Removed").locator("summary").innerText()), await leftOf(kale));
+  await shot(kale, "p4-desktop-61-documents-only-pictures-in-text", { fullPage: true });
   await openDocuments(karen);
-  check("an Advisor sees the empty library with no control at all", (await mainOf(karen).getByText("No documents yet.", { exact: true }).isVisible()) && (await controlsOf(karen)) === "" && (await ownerControls(karen)) === 0, await controlsOf(karen));
+  check("an Advisor sees those too, with nothing to change", (await leftOf(karen)) === (await leftOf(kale)) && (await ownerControls(karen)) === 0, await controlsOf(karen));
   await goToSection(kale, "Facility and Buildout", "5.2 Signage");
   check("a section whose linked records were all removed shows no Linked records any more", (await headings(kale)) === "Official|Discussion", await headings(kale));
   await navOf(karen).getByRole("link", { name: "Today", exact: true }).click();

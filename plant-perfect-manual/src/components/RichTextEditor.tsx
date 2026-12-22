@@ -2,8 +2,9 @@
 
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableKit } from "@tiptap/extension-table";
+import { closeHistory } from "@tiptap/pm/history";
 import type { Node as TextNode } from "@tiptap/pm/model";
-import { EditorState, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
+import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { type Editor, EditorContent, Extension, Node, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -98,6 +99,25 @@ const Picture = Node.create({
   renderHTML({ node }) {
     const id = String(node.attrs.documentId ?? "");
     return ["img", { class: "rt-picture-img", "data-document-id": id, src: documentFilePath(id), alt: PICTURE_ALT, draggable: "false" }];
+  },
+  // A picture that has just come into the text (added, pasted, dropped) is
+  // never left selected: the next key pressed would type over it. The
+  // cursor goes to the line under it, and a picture with no line of text
+  // under it gets an empty one. A picture is selected only by a tap or a
+  // click on it (and by Undo, which puts things back as they were).
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        appendTransaction: (transactions, _before, state) => {
+          if (!transactions.some((transaction) => transaction.docChanged && transaction.getMeta("history$") === undefined)) return null;
+          const { selection } = state;
+          if (!(selection instanceof NodeSelection) || selection.node.type.name !== PICTURE_TYPE) return null;
+          const under = state.tr;
+          if (!state.doc.resolve(selection.to).nodeAfter?.isTextblock) under.insert(selection.to, state.schema.nodes.paragraph.create());
+          return under.setSelection(TextSelection.create(under.doc, selection.to + 1));
+        },
+      }),
+    ];
   },
 });
 
@@ -700,7 +720,9 @@ export default function RichTextEditor({
     editor.view.dispatch(editor.state.tr.setMeta(sendingKey, { add: { id, pos } }));
     sendingRef.current = id;
     setSending(true);
-    setError(rest.length > 0 ? ONE_AT_A_TIME : null);
+    // (Said again once the picture is in: a change to the text clears the line.)
+    const oneAtATime = rest.length > 0 ? ONE_AT_A_TIME : null;
+    setError(oneAtATime);
     const result = await uploadFile(file, undefined, { forText: true });
     sendingRef.current = null;
     setSending(false);
@@ -713,10 +735,18 @@ export default function RichTextEditor({
       setError(result.error);
       return;
     }
-    // One step, so Undo takes the picture out again in one.
+    // One step of its own, so Undo takes the picture out again in one, and
+    // takes nothing typed just before it out with it.
+    closeHistory(done);
     done.insert(place, editor.schema.nodes[PICTURE_TYPE].create({ documentId: result.id }));
-    done.setSelection(Selection.near(done.doc.resolve(Math.min(place + 1, done.doc.content.size)), 1));
+    // The cursor goes to the line under the picture, never onto the picture
+    // itself: the next key pressed would type over it. A picture at the very
+    // end gets an empty line under it for that.
+    const after = done.doc.resolve(place + 1);
+    if (!after.nodeAfter?.isTextblock) done.insert(after.pos, editor.schema.nodes.paragraph.create());
+    done.setSelection(TextSelection.create(done.doc, place + 2));
     editor.view.dispatch(done.scrollIntoView());
+    if (oneAtATime) setError(oneAtATime);
   };
   useEffect(() => {
     addPictureRef.current = (files, at) => void addPicture(files, at);
@@ -882,7 +912,7 @@ export default function RichTextEditor({
             // (Written out, not through `tool`: its press reads what is being sent at that moment.)
             <button
               type="button"
-              className="tool"
+              className="tool tool-picture"
               title="Add a picture"
               aria-label="Add a picture"
               disabled={saving || sending}

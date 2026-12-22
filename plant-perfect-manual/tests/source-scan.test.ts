@@ -132,3 +132,43 @@ describe("the editor's document", () => {
     ]);
   });
 });
+
+/**
+ * A picture inside text is itself a link (to its document's page), and a
+ * link inside a link or a button is not valid and not tappable. So text is
+ * never drawn inside one. Like the scans above this reads the source as
+ * text: it looks for `<RichText` between the opening and the closing of a
+ * `<Link>`, an `<a>` or a `<button>` in one file.
+ */
+function textInsideLinks(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(/<(Link|a|button)\b[^>]*[^/]>((?:(?!<\/\1>)[\s\S])*?)<RichText\b/g)) found.push(`<${match[1]}> around <RichText>`);
+  return found;
+}
+
+describe("text that may hold pictures", () => {
+  it("is never drawn inside a link or a button, and pictures are drawn in two places only", async () => {
+    const inside: string[] = [];
+    const images: string[] = [];
+    for (const file of await sourceFiles(SRC)) {
+      const text = await readFile(file, "utf8");
+      const name = path.relative(process.cwd(), file).split(path.sep).join("/");
+      inside.push(...textInsideLinks(text).map((what) => `${name}: ${what}`));
+      // (`<img` drawn by a page; the editor writes its own through the text's schema.)
+      if (/<img\b/.test(text) && name.endsWith(".tsx")) images.push(name);
+    }
+    expect(inside).toEqual([]);
+    // The text itself and the comparison of two versions. (A document's own page shows its file with its own piece.)
+    expect(images.filter((name) => name === "src/components/RichText.tsx" || name === "src/components/decisions/DiffView.tsx").sort()).toEqual([
+      "src/components/RichText.tsx",
+      "src/components/decisions/DiffView.tsx",
+    ]);
+  });
+
+  it("the search notices text drawn inside a link, a button, and leaves text beside one alone", () => {
+    expect(textInsideLinks('<Link href="/x">\n  <RichText doc={doc} />\n</Link>')).toEqual(["<Link> around <RichText>"]);
+    expect(textInsideLinks("<button type=\"button\"><span><RichText doc={doc} /></span></button>")).toEqual(["<button> around <RichText>"]);
+    expect(textInsideLinks('<a href="/x">words</a>\n<RichText doc={doc} />')).toEqual([]);
+    expect(textInsideLinks('<Link href="/x" />\n<RichText doc={doc} />')).toEqual([]);
+  });
+});

@@ -820,6 +820,14 @@ p {
   font-size: 14px;
 }
 
+/* "Remove picture" stays on screen while the text scrolls: a picture can
+   be taller than a phone's screen is, and far down a long text. */
+.toolbar-extra[aria-label="Picture"] {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+}
+
 .toolbar-extra .input {
   flex: 1;
   min-width: 160px;
@@ -1273,13 +1281,21 @@ mark {
     padding: 14px;
   }
 
-  .toolbar {
+  .toolbar,
+  .toolbar-extra[aria-label="Picture"] {
     top: var(--topbar-height);
   }
 
   .editor .tool {
     min-width: 40px;
     min-height: 40px;
+  }
+
+  /* The two buttons for pictures are full size: "Remove picture" is the
+     only way to take a picture out on a phone (no keyboard shows for one). */
+  .editor .tool.tool-picture,
+  .editor .toolbar-extra[aria-label="Picture"] .tool {
+    min-height: 44px;
   }
 
   /* Dragging needs a mouse; on phones the arrows do the job. */

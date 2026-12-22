@@ -834,8 +834,9 @@ onto them.
   browser, `upload.ts` (`uploadFile(file, attachTo?)`: a file in, a
   document's id or a sentence out; it never throws), and to the two route
   handlers. Everything else goes through `useUploads(attachTo?)` in
-  `Uploads.tsx`: it holds the one file input of the app (`multiple`, no
-  `capture`, `FILE_INPUT_ACCEPT`), sends what is chosen at once, one file
+  `Uploads.tsx`: it holds the file input for documents (`multiple`, no
+  `capture`, `FILE_INPUT_ACCEPT`; the app's only other file input is the
+  editor's, for one picture inside text, see "Pictures inside text"), sends what is chosen at once, one file
   after the other, and calls `router.refresh()` when every file has its
   answer (a route handler cannot redraw a page). `LibraryUpload` is
   "Upload" on `/documents` (the button, and files dragged onto the page on
@@ -900,7 +901,8 @@ numbered parts before "Phone", its phone checks to "Phone", and its lists
 to the last part ("Lists with nothing in them"). Slice 3 is parts 21 to
 29; its seed also sets the opening date to 60 days from today, so the
 timeline reads the same whenever the test runs. Slice 4 (documents) is
-parts 30 to 35, "Phone" is 36 and the last part 37. The files it uploads
+parts 30 to 35 and slice 5 (pictures inside text) parts 36 to 40; "Phone"
+is 41 and the last part 42. The files it uploads
 are made when the test runs, by `e2e/sample-files.cjs` (`makePdf` with a
 dark block on every page, `makePng`; `seedFiles` are the five documents
 the seed starts with, made again by the test to know their sizes): no
@@ -941,6 +943,114 @@ quote or payment for that reason; what they pin of Today's "Coming up"
 and of the Quotes list is the state the earlier parts leave behind. The slice 1 parts were left as they were when slice 2
 added its seed data: quotes and payments in the seed hang on the vendors
 that were already there.
+
+## Pictures inside text (Phase 4, slice 5)
+
+A picture in a note, a comment, official text or a proposal's text is a
+document of the library, stored once and referred to by its id. Nothing
+else about it is ever stored in a text: no address, no bytes, no size, no
+alt text. There is no database step for this slice and there are no link
+rows: which texts show a document is read from the texts themselves.
+
+**Rules.**
+
+- The node is `{ type: "picture", attrs: { documentId: "<lower-case uuid>" } }`,
+  a block (`PICTURE_TYPE`, `pictureIdOf`, `pictureIds` in
+  `src/lib/richtext.ts`). `sanitizeDoc(input, { pictures: true })` keeps
+  it; the default is closed and drops it, along with every `image` node
+  and every address. Only four callers open it: official text
+  (`official.ts`), a proposal's proposed text and a proposal's comment
+  (`proposals.ts`), and a note and its comment (`notes.ts`). A proposal's
+  "Why" and the long text of an operations record (`records.ts
+  readLongText`: vendor, order, quote notes, a to-do's description) stay
+  closed. A text holds at most `MAX_PICTURES` (30).
+- `isEmptyDoc(doc)` is "no words and no picture". Anything that asks "is
+  there text here" asks it (the first official text of a section, a note,
+  `sectionsWithContent` in `today.ts`), never the plain copy alone: a text
+  that is one picture is not empty.
+- `checkPictures(tx, actor, doc, alreadyThere)` (`src/lib/text-pictures.ts`)
+  is called by every save of a text that takes pictures, on the `tx` of
+  that save. For each picture that is not in one of the `alreadyThere`
+  texts (what is stored now) it needs `manage_records`, a document that
+  exists and is not removed, and a kind that can be drawn (`photo`); it
+  holds those document rows with `for update`, in id order, so Remove
+  cannot slip in between. A picture that is already in the stored text is
+  kept without any of that, so someone without `manage_records` never
+  loses a picture by saving words. **A new way to save such a text must
+  call it.** Its four refusals hold no "reload" (both proposal forms show
+  them).
+- `textUsesOf(q, documentId, ...)` (`src/lib/text-picture-uses.ts`, its
+  own file so `notes.ts` and `proposals.ts` can use `text-pictures.ts`
+  without a circle of imports) reads which stored texts show a document:
+  every version of official text, proposals' proposed texts, notes with
+  their earlier wordings, comments on notes and on proposals. It asks the
+  database with `jsonb_path_exists` (same on both engines). Removed notes
+  and old versions count: nothing a text ever showed may disappear.
+- `removeDocument` is refused while any stored text shows the document
+  (`shownInTextSentence`). A picture that no saved text shows (its note
+  was thrown away before saving) is an ordinary document and can be
+  removed. Nothing clears such unused pictures by itself.
+- `recordDocument(..., { forText: true })`, reached through
+  `uploadFile(file, undefined, { forText: true })` and
+  `recordDocumentAction`, refuses a file that is not a picture before
+  anything is written (`notAPictureForText`). There is no second path for
+  a file's bytes.
+- Comparing versions (`diff.ts`): pictures stand in the compared texts as
+  a marker (a private-use character neither text holds) around the id, so
+  a picture added, taken out, swapped or moved is a change of content,
+  never "only the formatting". `DiffPart.picture` carries the id;
+  `partsForDrawing` takes out the line breaks around a picture for the
+  screen. `docToText` and everything stored are untouched.
+- Search is unchanged: a picture is not a word.
+
+**Screens.**
+
+- `<RichText>` draws a picture from the id alone:
+  `<a class="rt-picture" href=documentPath(id)><img src=documentFilePath(id) alt="Picture" data-document-id loading="lazy">`.
+  The picture is itself a link, so `<RichText>` is never placed inside a
+  link or a button. Sizes are in `globals.css`: never wider than the text,
+  never taller than 70% of the screen, its own size when smaller; in a
+  table cell the screen's width bounds it.
+- The editor (`RichTextEditor`) takes `pictures?: "add" | "keep"`. Left
+  out, it is the editor as before and drops any pasted picture (record
+  forms; a comment or a new note of someone who may not add pictures).
+  `"add"` draws "Picture" among the formatting buttons and takes one
+  picture file pasted or dropped with no words beside it. `"keep"` only
+  keeps (and lets take out) the pictures of a stored text, for someone
+  without `manage_records` who edits it; no role the app ships with gets
+  there, it exists so a role added later cannot silently lose pictures.
+  Which one a place gets is decided once, in `TextPictures.tsx`: the
+  layout says whether the person may add pictures (`MayAddPictures`), and
+  each place asks `usePicturesFor("stored text" | "new text")`.
+- The editor holds the app's second file input (one file, no `capture`,
+  `PICTURE_INPUT_ACCEPT`: three kinds, never `image/*`). A picture is sent
+  first and put into the text only when its document id has arrived;
+  meanwhile a line "Sending picture…" stands at its place, drawn over the
+  text (a widget decoration), never part of the text and never in the copy
+  kept on the device. Save, and a form's own button through
+  `EditorControl.problem()`, are refused while a picture is on its way.
+- A picture that has just come into the text is never left selected (the
+  next key would type over it): the cursor goes to the line under it, and
+  one is made if there is none. A tap or click selects a picture and shows
+  the row "Picture: Remove picture", which stays on screen while the text
+  scrolls; that button is the only way to take a picture out on a phone.
+- A paste that holds any words is left to the editor as before, whatever
+  file comes with it (text copied from Word or Excel arrives with a
+  picture of itself). A pasted `<img>` becomes a picture only when it
+  carries `data-document-id`, or an address of this app's own file route;
+  only the id is taken. Every other pasted image is dropped.
+- `DiffView` draws a picture part small (160px), with the words "Picture
+  added" or "Picture taken out" above it; the one taken out is gray.
+- A document's page lists "Shown in text (n)" and, for a picture that a
+  text shows, a sentence in place of Remove.
+
+The trials are in `.data/probes/p4-5/` (rules: `probes.py`, `run.py`) and
+`.data/probes/p4-5s/` (screens: `build.py` cuts parts 36 to 40 and the
+pictures block of "Phone" out of `e2e/phase4.cjs` into a short test).
+In the browser test, `picturesDrawn(scope)` waits for every picture of a
+part of the page and says how wide each file is (0 is one that did not
+load): ask it before reading a position or taking a picture of the page.
+`pasteInto` and `dropOn` hand a text box what a paste or a drop would.
 
 ## The proposal form never loses what was typed
 
