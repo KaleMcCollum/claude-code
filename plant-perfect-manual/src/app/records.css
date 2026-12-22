@@ -945,11 +945,18 @@ a.upload-name:hover {
     padding-top: 12px;
   }
 
-  /* A link inside a line of facts (the vendor, the section, the quote a payment is for) is as tall to tap. */
-  .record-row-main > p a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
+  /* A link inside a line of facts (the vendor, the section, the quote a
+     payment is for) is as tall to tap: the line it stands in is 44 pixels
+     tall, also where it wraps, and the link fills that height. It stays
+     part of the sentence, so a long name wraps like any other words. */
+  .record-row-main > p:not(.record-contact):has(a),
+  .timeline-line p:has(a) {
+    line-height: 44px;
+  }
+
+  .record-row-main > p:not(.record-contact) a,
+  .timeline-line p a {
+    padding: 14px 0;
   }
 
   .record-contact a,
@@ -1019,12 +1026,6 @@ a.upload-name:hover {
     align-items: center;
     min-height: 44px;
     padding: 0;
-  }
-
-  .timeline-line p a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
   }
 
   .timeline-line > li::before {
