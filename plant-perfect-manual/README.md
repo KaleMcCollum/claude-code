@@ -14,7 +14,7 @@ confirmed with the owner before the next one starts.
 | 1. Foundation | Sign-in by email link, users and roles, Settings and Add user, the sidebar layout, the starting sections, section pages with Official and Discussion, the text editor | Built and tested. |
 | 2. Capture | Daily Log, notes, sorting notes into sections, search, Today page | Built and tested. |
 | 3. Decisions | Proposals, approvals by one or both owners, endorsements, Decisions Log, version history | Built and tested. |
-| 4. Operations records | To-dos, order deadlines, quotes, payments, vendors, timeline, documents | Being built |
+| 4. Operations records | To-dos, order deadlines, quotes, payments, vendors, timeline, documents, pictures inside text | Built and tested. |
 | 5. AI | Automatic sorting, to-do extraction, proposals from notes, Draft with AI, Suggest wording, undo | Not started |
 | 6. Output and safety | Word and PDF export, handbook builder, notifications, backups, full export | Not started |
 
@@ -139,15 +139,72 @@ online needs the owner to create a few accounts (hosting, database, email).
   character in it that cannot be seen is refused. Once a person has signed
   in, their name stays as it is.
 
-To-do and Documents appear in the sidebar but show a "not built yet" page
-until their phase.
+### What Phase 4 added
+
+- **To-do.** A list of things to do, each with an optional person, due
+  date, priority (High, Normal, Low), section and business. Add one from
+  the top of the list, tick it when it is done. Sort by due date, person
+  or section. A to-do with a due date shows on Today when it is due or
+  late.
+- **Vendors.** A name, contact details and notes for each supplier. A
+  vendor's page lists its order deadlines, quotes and payments.
+- **Order deadlines.** What must be ordered, from whom, and the day the
+  order has to be placed by, with a status that Owners change as the order
+  moves along.
+- **Quotes.** Who quoted, for what, the amount, the date it was received,
+  how long it is valid and the date of the work. Sort by date or price,
+  and compare several quotes side by side. A new quote opens at its files
+  so the photo of the paper can be added straight away.
+- **Payments.** An amount, a day, a way of paying, and the vendor or quote
+  it belongs to. A quote shows what has been paid against it; the sum is
+  worked out from the payments, never typed.
+- **Timeline.** Milestones up to opening day, as a list and as a line. A
+  milestone can be tied to an order deadline, a quote or a to-do. It then
+  has no date of its own: it shows the record's date, so when that date
+  changes the timeline changes with it.
+- **Documents.** A library of files: PDFs, pictures, spreadsheets and
+  other office files up to 25 MB each. PDFs and pictures are shown inside
+  the app; other files download. A file can be put on a section, a note,
+  a quote, a payment or a proposal, either by uploading it there or with
+  "Choose from Documents"; it is kept once and shows in both places.
+- **Pictures inside text.** An Owner can put a photo or screenshot into a
+  note, a comment, official text or a proposal's text with "Picture" among
+  the formatting buttons (on a computer also by pasting a screenshot or
+  dropping a picture file). The picture is a document in the library, kept
+  once. A picture that any saved text shows, including an earlier version
+  or a removed note, cannot be removed from Documents; its page lists
+  where it is shown. A text takes at most 30 pictures.
+- **Today** has two new blocks: "To-dos" and "Coming up" (order deadlines,
+  quotes about to run out, milestones). **Search** finds vendors, orders,
+  quotes, payments, to-dos, milestones and documents by name.
+- **Who can do what.** Owners add and change records and files. An Advisor
+  can read them all and change none.
+- **Removing.** Every record and file is removed with a mark, never
+  deleted, keeps who removed it and when, and can be restored from its
+  list.
 
 ### Known gaps
 
-- Pictures and attachments are not available yet. They need file storage,
-  which arrives with the Documents library in Phase 4.
 - Notes are sorted by hand. Sorting with AI is Phase 5.
-- To-dos and deadlines are not on the Today page yet (Phase 4).
+- Nothing has been tried on a real iPhone or Android phone yet, only in a
+  phone-sized browser. Still to check there: choosing the camera for a
+  file or a picture, and the date boxes. iPhone photos in the HEIC format
+  are kept but not shown inside the app.
+- If a phone reloads the page while its camera is open, the text typed so
+  far comes back without the picture.
+- Pictures are kept and shown at full size. A text with several phone
+  photos loads slowly on a weak connection.
+- A picture added to a text that was then thrown away stays in Documents
+  as an ordinary file. Nothing clears these by itself.
+- Pictures cannot be put in the notes of a vendor, an order deadline or a
+  quote, nor in a to-do's description. Files can be attached to quotes and
+  payments instead.
+- In Documents, the section filter shows files put on that section, not
+  files attached to a note or record that belongs to it.
+- Documents are found by name. Search does not read inside files.
+- Only the Add payment form is protected against saving twice on a
+  repeated press. The other add forms say to check the list first when
+  the connection drops.
 - Moving a section to a different parent section is done through a
   proposal ("Move a section"), not yet from the Edit sections page.
 - Emails about proposals waiting for approval are part of notifications
@@ -208,7 +265,7 @@ printed in the terminal and saved in `.data/outbox/`.
 | `npm run dev` | Start the app for development |
 | `npm run build` / `npm start` | Production build and server |
 | `npm run lint` / `npm run typecheck` | Code checks |
-| `npm test` | Automated tests of the rules (sign-in, permissions, sections, official text, users, notes, search, Today, proposals and approvals) on the built-in database |
+| `npm test` | Automated tests of the rules (sign-in, permissions, sections, official text, users, notes, search, Today, proposals and approvals, records, files and pictures in text) on the built-in database |
 | `TEST_DATABASE_URL=postgres://... npm test` | The same tests on a real Postgres server |
 | `scripts/run-e2e.sh` | Browser tests: for each phase, starts the app on a fresh database and clicks through everything on computer and phone sizes. `scripts/run-e2e.sh start` tests a production build; add names (`phase1 phase2`) to run only some. Needs Playwright with Chromium. |
 | `npm run db:generate` | Create a migration after changing `src/db/schema.ts` |
@@ -224,6 +281,7 @@ settings, never in files.
 | `DATABASE_URL` | Postgres address. Required in production. |
 | `APP_URL` | The app's public address, used in sign-in emails. Required in production. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email sending (Resend). Required in production. |
+| `FILES_DIR` | Folder where uploaded files are kept. Unset locally means `.data/files`. In production nothing can be uploaded until it names a folder that survives restarts. |
 | `SEED_OWNERS` | Owners to create the first time, e.g. `Kale <kale@example.com>, Casey <casey@example.com>`. Only used while there are no users. |
 
 ### How it is put together
@@ -254,13 +312,23 @@ settings, never in files.
   official version always points at the proposal that produced it, and
   approvals and endorsements hang off the proposal. The Decisions Log and
   the "decided by one person" list are views of these records, not copies.
+- **Records** (vendors, order deadlines, quotes, payments, to-dos,
+  milestones) live in `src/lib/` with one file each. Money is stored as
+  whole cents. A milestone tied to a record stores no date of its own.
+- **Files** (`src/lib/files.ts`, `src/lib/documents.ts`) are stored once
+  in a folder and described by a row in the database. The kind of a file
+  is told from its first bytes, not its name. Putting a file on a note or
+  record is a link, never a copy. A picture inside text is the id of a
+  document and nothing else: no outside address, no embedded data.
 - **Dates** are always shown in US Central time (`src/lib/time.ts`).
 
 ```
 src/app/            pages and actions (login, the signed-in pages, settings)
-src/components/     sidebar, editor, section manager, rich text, notes
+src/components/     sidebar, editor, section manager, rich text, notes,
+                    records and files
 src/lib/            the rules: auth, sections, official text, proposals,
-                    users, notes, settings, Today, search, activity
+                    users, notes, settings, Today, search, activity,
+                    records, files, pictures in text
 src/db/             schema, database connection, first-time data
 drizzle/            SQL migrations
 tests/              automated tests of the rules
@@ -281,6 +349,14 @@ The plan, to be confirmed with the owner before any sign-up or cost:
    change deploys by itself.
 2. A Postgres database with daily backups.
 3. An email service for sign-in links and invitations.
-4. Set the variables above, then the build runs `npm run db:setup` before
+4. A place for uploaded files. Today they are kept in a folder on the
+   machine that runs the app (`FILES_DIR`). Many hosting services wipe
+   that folder at every restart, so online the files need either a disk
+   that is kept, or a file storage service. Either has a monthly cost to
+   approve first, and the daily backup has to cover the files as well as
+   the database. Also check the hosting service's limit on the size of
+   one upload: the app accepts files up to 25 MB.
+5. Set the variables above, then the build runs `npm run db:setup` before
    `npm run build`.
-5. Last of all, connect the custom web address.
+6. Try everything on a real iPhone and a real Android phone.
+7. Last of all, connect the custom web address.
