@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type DiffPart, MAX_DIFF_WORDS, compareDocs, diffPieces, diffWords } from "@/lib/diff";
-import { type RichDoc, type RichNode, sanitizeDoc } from "@/lib/richtext";
+import { type DiffPart, MAX_DIFF_WORDS, compareDocs, diffPieces, diffWords, partsForDrawing } from "@/lib/diff";
+import { type RichDoc, type RichNode, docToText, docToTextWithPictures, sanitizeDoc } from "@/lib/richtext";
 
 const show = (before: string, after: string) =>
   diffWords(before, after)!
@@ -480,5 +480,158 @@ describe("comparing two versions of official text", () => {
         { kind: "same", text: ` ${Array.from({ length: 2499 }, (_, i) => `w${i + 2501}`).join(" ")}` },
       ],
     });
+  });
+});
+
+describe("pictures in a comparison of two versions", () => {
+  const A = "3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b";
+  const B = "11111111-2222-4333-8444-555555555555";
+  const para = (text: string): RichNode => ({ type: "paragraph", content: [{ type: "text", text }] });
+  const pic = (documentId: string): RichNode => ({ type: "picture", attrs: { documentId } });
+  const docOf = (...content: RichNode[]): RichDoc => ({ type: "doc", content });
+  const partsOf = (before: RichDoc | null, after: RichDoc) => {
+    const result = compareDocs(before, after);
+    if (result.kind !== "words") throw new Error(`expected words, got ${result.kind}`);
+    return result.parts;
+  };
+  /** A comparison in one line: words as they are, pictures as {+id}, {-id} or {id}. */
+  const showParts = (parts: DiffPart[]) =>
+    parts
+      .map((p) => {
+        const sign = p.kind === "same" ? "" : p.kind === "added" ? "+" : "-";
+        if (p.picture !== undefined) return `{${sign}${p.picture === A ? "A" : p.picture === B ? "B" : p.picture}}`;
+        return sign ? `[${sign}${p.text}]` : p.text;
+      })
+      .join("");
+  /** Both comparison texts are rebuilt exactly from the parts, a picture written as marker, id, marker. */
+  const expectRebuilt = (before: RichDoc | null, after: RichDoc, marker = String.fromCodePoint(0xe000)) => {
+    const parts = partsOf(before, after);
+    const write = (id: string) => `${marker}${id}${marker}`;
+    const side = (drop: DiffPart["kind"]) =>
+      parts
+        .filter((p) => p.kind !== drop)
+        .map((p) => (p.picture !== undefined ? write(p.picture) : p.text))
+        .join("");
+    expect(side("added")).toBe(before ? docToTextWithPictures(before, write) : "");
+    expect(side("removed")).toBe(docToTextWithPictures(after, write));
+    for (const part of parts) {
+      if (part.picture !== undefined) expect(part.text).toBe("");
+      else expect(part.text).not.toContain(marker);
+    }
+    return parts;
+  };
+
+  it("a picture that was added is one added part, in its place", () => {
+    const parts = expectRebuilt(docOf(para("one"), para("two")), docOf(para("one"), pic(A), para("two")));
+    expect(parts.filter((p) => p.picture !== undefined)).toEqual([{ kind: "added", text: "", picture: A }]);
+    expect(parts.filter((p) => p.picture === undefined && p.kind !== "same").every((p) => p.text.trim() === "")).toBe(true);
+    expect(showParts(partsForDrawing(parts))).toBe("one{+A}two");
+  });
+
+  it("a picture that was taken out is one removed part", () => {
+    const parts = expectRebuilt(docOf(para("one"), pic(A), para("two")), docOf(para("one"), para("two")));
+    expect(parts.filter((p) => p.picture !== undefined)).toEqual([{ kind: "removed", text: "", picture: A }]);
+    expect(showParts(partsForDrawing(parts))).toBe("one{-A}two");
+  });
+
+  it("a picture that was swapped: the old one removed, then the new one added, at the same place", () => {
+    const parts = expectRebuilt(docOf(para("one"), pic(A), para("two")), docOf(para("one"), pic(B), para("two")));
+    expect(showParts(partsForDrawing(parts))).toBe("one{-A}{+B}two");
+    expect(showParts(parts)).toBe("one\n{-A}{+B}\ntwo");
+  });
+
+  it("a picture that was moved: removed where it was, added where it is", () => {
+    const parts = expectRebuilt(docOf(pic(A), para("one"), para("two")), docOf(para("one"), para("two"), pic(A)));
+    expect(parts.filter((p) => p.picture !== undefined).map((p) => p.kind)).toEqual(["removed", "added"]);
+    expect(parts.filter((p) => p.picture === undefined && p.text.trim() !== "").every((p) => p.kind === "same")).toBe(true);
+  });
+
+  it("a picture that stayed is a part that stayed, next to words that changed", () => {
+    const parts = expectRebuilt(docOf(para("old words here"), pic(A), para("end")), docOf(para("new words here"), pic(A), para("end")));
+    expect(showParts(partsForDrawing(parts))).toBe("[-old][+new] words here{A}end");
+  });
+
+  it("a change of pictures alone is a change of content, never 'only the formatting'", () => {
+    const words = docOf(para("The same words."));
+    expect(compareDocs(words, docOf(para("The same words."), pic(A))).kind).toBe("words");
+    expect(compareDocs(docOf(para("The same words."), pic(A)), words).kind).toBe("words");
+    expect(compareDocs(docOf(pic(A), para("The same words.")), docOf(pic(B), para("The same words."))).kind).toBe("words");
+    expect(compareDocs(docOf(pic(A), pic(B)), docOf(pic(B), pic(A))).kind).toBe("words");
+    // The first official text, made of one picture.
+    expect(showParts(partsOf(null, docOf(pic(A))))).toBe("{+A}");
+    // Every part that has words stayed.
+    const parts = partsOf(words, docOf(para("The same words."), pic(A)));
+    expect(parts.filter((p) => p.picture === undefined && p.text.trim() !== "").every((p) => p.kind === "same")).toBe(true);
+  });
+
+  it("the same words and the same pictures in the same order: the same, or formatting", () => {
+    const one = docOf(para("a b"), pic(A), para("c"));
+    expect(compareDocs(one, docOf(para("a b"), pic(A), para("c")))).toEqual({ kind: "same" });
+    // Split into two paragraphs, the picture where it was.
+    expect(compareDocs(one, docOf(para("a"), para("b"), pic(A), para("c")))).toEqual({ kind: "formatting", links: false, checks: false });
+    // A link after a picture is still found at its letters.
+    const linked = docOf(para("a b"), pic(A), { type: "paragraph", content: [{ type: "text", text: "c", marks: [{ type: "link", attrs: { href: "https://example.com" } }] }] });
+    expect(compareDocs(one, linked)).toEqual({ kind: "formatting", links: true, checks: false });
+  });
+
+  it("a picture beside reworded words is never joined into the run", () => {
+    const parts = expectRebuilt(
+      docOf(para("We open at nine on weekdays"), pic(A), para("Closed on Sunday")),
+      docOf(para("The shop opens at ten every day"), pic(B), para("Closed on Monday")),
+    );
+    const shown = showParts(partsForDrawing(parts));
+    expect(shown).toContain("{-A}{+B}");
+    for (const part of parts) if (part.picture === undefined) expect(part.text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+    // Words on the two sides of the picture are separate changes.
+    expect(shown).toMatch(/\[\+[^\]]*day\]\{-A\}/);
+    expect(shown).toMatch(/\[-Sunday\]\[\+Monday\]$/);
+  });
+
+  it("a picture first, last, two in a row and in a table cell", () => {
+    expectRebuilt(docOf(para("x")), docOf(pic(A), para("x")));
+    expectRebuilt(docOf(para("x")), docOf(para("x"), pic(A)));
+    const two = expectRebuilt(docOf(para("x"), para("y")), docOf(para("x"), pic(A), pic(B), para("y")));
+    expect(showParts(partsForDrawing(two))).toBe("x{+A}{+B}y");
+    const cell = (...content: RichNode[]): RichNode => ({ type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content });
+    const table = (...cells: RichNode[]): RichNode => ({ type: "table", content: [{ type: "tableRow", content: cells }] });
+    const inCell = expectRebuilt(docOf(table(cell(para("left")), cell(para("right")))), docOf(table(cell(para("left"), pic(A)), cell(pic(B), para("right")))));
+    expect(inCell.filter((p) => p.picture !== undefined)).toEqual([
+      { kind: "added", text: "", picture: A },
+      { kind: "added", text: "", picture: B },
+    ]);
+  });
+
+  it("a text that already holds the marking character gets another one", () => {
+    const first = String.fromCodePoint(0xe000);
+    const before = docOf(para(`A logo ${first} from an old font`), para("end"));
+    const after = docOf(para(`A logo ${first} from an old font`), pic(A), para("end"));
+    const parts = expectRebuilt(before, after, String.fromCodePoint(0xe001));
+    expect(parts.filter((p) => p.picture !== undefined)).toEqual([{ kind: "added", text: "", picture: A }]);
+    expect(parts.map((p) => p.text).join("")).toContain(first);
+    // The character in the words of only one side counts too.
+    expectRebuilt(docOf(para("plain"), pic(A)), docOf(para(`now ${first}`), pic(A)), String.fromCodePoint(0xe001));
+  });
+
+  it("without pictures the parts are exactly what they were", () => {
+    const before = docOf(para("Coffee staff start at $13.00/hr."), para("Reviewed yearly."));
+    const after = docOf(para("Coffee staff start at $15.00/hr."), para("Reviewed every six months."));
+    expect(partsOf(before, after)).toEqual(diffWords(docToText(before), docToText(after)));
+    expect(partsForDrawing(partsOf(before, after))).toEqual(partsOf(before, after));
+  });
+
+  it("what is drawn leaves out the line breaks around a picture, and nothing else", () => {
+    const parts: DiffPart[] = [
+      { kind: "same", text: "a\n" },
+      { kind: "added", text: "", picture: A },
+      { kind: "added", text: "\n" },
+      { kind: "same", text: "\n\nb\n" },
+      { kind: "removed", text: "", picture: B },
+    ];
+    expect(partsForDrawing(parts)).toEqual([
+      { kind: "same", text: "a" },
+      { kind: "added", text: "", picture: A },
+      { kind: "same", text: "\n\nb" },
+      { kind: "removed", text: "", picture: B },
+    ]);
   });
 });

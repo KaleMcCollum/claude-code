@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "@/lib/permissions";
-import { docToText, isEmptyDoc, safeHref, sanitizeDoc } from "@/lib/richtext";
+import {
+  MAX_PICTURES,
+  TOO_MANY_PICTURES,
+  docToText,
+  docToTextWithPictures,
+  isEmptyDoc,
+  pictureIdOf,
+  pictureIds,
+  safeHref,
+  sanitizeDoc,
+} from "@/lib/richtext";
 
 describe("checking rich text before it is saved", () => {
   it("leaves a normal document exactly as it is", () => {
@@ -116,5 +126,129 @@ describe("checking rich text before it is saved", () => {
     expect(isEmptyDoc(sanitizeDoc({ type: "doc" }))).toBe(true);
     expect(isEmptyDoc(sanitizeDoc({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "   " }] }] }))).toBe(true);
     expect(isEmptyDoc(sanitizeDoc({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "a" }] }] }))).toBe(false);
+  });
+});
+
+describe("pictures inside text", () => {
+  const ID = "3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b";
+  const OTHER = "11111111-2222-4333-8444-555555555555";
+  const para = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+  const picture = (documentId: unknown, extra: Record<string, unknown> = {}) => ({ type: "picture", attrs: { documentId, ...extra } });
+  const open = (content: unknown[]) => sanitizeDoc({ type: "doc", content }, { pictures: true });
+
+  it("keeps a picture as the id of its document and nothing else", () => {
+    expect(open([para("Before "), picture(ID), para(" after")])).toEqual({
+      type: "doc",
+      content: [para("Before "), { type: "picture", attrs: { documentId: ID } }, para(" after")],
+    });
+  });
+
+  it("writes the id in lower case and drops everything else that came with the node", () => {
+    const cleaned = open([
+      {
+        type: "picture",
+        attrs: { documentId: ID.toUpperCase(), src: "https://example.com/x.png", alt: "x", title: "t", width: 10, height: 10 },
+        marks: [{ type: "bold" }],
+        content: [],
+        text: undefined,
+      },
+    ]);
+    expect(cleaned.content).toEqual([{ type: "picture", attrs: { documentId: ID } }]);
+    expect(JSON.stringify(cleaned)).not.toContain("example.com");
+  });
+
+  it("drops a picture where the place takes none, and that is the usual case", () => {
+    const input = { type: "doc", content: [para("Words  as typed "), picture(ID), para("more")] };
+    expect(sanitizeDoc(input).content).toEqual([para("Words  as typed "), para("more")]);
+    expect(sanitizeDoc(input, {}).content).toEqual([para("Words  as typed "), para("more")]);
+    expect(sanitizeDoc(input, { pictures: false }).content).toEqual([para("Words  as typed "), para("more")]);
+  });
+
+  it("drops a picture whose id is not an id, and keeps the words around it exactly", () => {
+    for (const bad of ["", "abc", `${ID}x`, ` ${ID}`, `/documents/${ID}/file`, 7, null, undefined, { id: ID }, [ID]]) {
+      expect(open([para(" one "), picture(bad), para("two  ")]).content).toEqual([para(" one "), para("two  ")]);
+    }
+    expect(open([{ type: "picture" }, { type: "picture", attrs: null }, para("x")]).content).toEqual([para("x")]);
+  });
+
+  it("never keeps an address: an image with any kind of address is dropped, open or not", () => {
+    for (const src of [
+      "http://example.com/a.png",
+      "https://example.com/a.png",
+      "data:image/png;base64,AAAA",
+      "blob:https://example.com/1234",
+      "javascript:alert(1)",
+      `/documents/${ID}/file`,
+    ]) {
+      for (const options of [{ pictures: true }, {}]) {
+        const cleaned = sanitizeDoc(
+          { type: "doc", content: [para("kept "), { type: "image", attrs: { src, alt: "a", documentId: ID } }, picture(ID, { src }), para(" kept")] },
+          options,
+        );
+        expect(JSON.stringify(cleaned)).not.toContain(src);
+        expect(docToText(cleaned)).toBe("kept \n kept".trim());
+        expect(cleaned.content.filter((node) => node.type === "image")).toEqual([]);
+      }
+    }
+  });
+
+  it("keeps a picture inside a list item, a checkbox item and a table cell", () => {
+    const pic = { type: "picture", attrs: { documentId: ID } };
+    const content = [
+      { type: "bulletList", content: [{ type: "listItem", content: [para("a"), pic] }] },
+      { type: "taskList", content: [{ type: "taskItem", attrs: { checked: true }, content: [pic] }] },
+      { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [pic, para("b")] }] }] },
+    ];
+    expect(open(content).content).toEqual(content);
+  });
+
+  it("names the documents a text shows: each once, in reading order", () => {
+    const doc = open([picture(OTHER), para("x"), { type: "bulletList", content: [{ type: "listItem", content: [picture(ID)] }] }, picture(OTHER.toUpperCase())]);
+    expect(pictureIds(doc)).toEqual([OTHER, ID]);
+    expect(pictureIds(null)).toEqual([]);
+    expect(pictureIds(sanitizeDoc({ type: "doc", content: [para(ID)] }, { pictures: true }))).toEqual([]);
+    expect(pictureIdOf({ type: "picture", attrs: { documentId: ID.toUpperCase() } })).toBe(ID);
+    expect(pictureIdOf({ type: "image", attrs: { documentId: ID } })).toBeNull();
+  });
+
+  it("a picture adds no character to the plain text, which holds the words as typed", () => {
+    const withPicture = open([para("one"), picture(ID), para("two")]);
+    const without = open([para("one"), para("two")]);
+    expect(docToText(withPicture)).toBe("one\ntwo");
+    expect(docToText(withPicture)).toBe(docToText(without));
+    expect(docToText(open([picture(ID)]))).toBe("");
+  });
+
+  it("can write the pictures into the plain text for a comparison, each on a line of its own", () => {
+    const write = (id: string) => `<${id}>`;
+    expect(docToTextWithPictures(open([para("one"), picture(ID), para("two")]), write)).toBe(`one\n<${ID}>\ntwo`);
+    expect(docToTextWithPictures(open([picture(ID), picture(OTHER)]), write)).toBe(`<${ID}>\n<${OTHER}>`);
+    // Without pictures it is the plain text, whatever would be written.
+    const plain = open([para("a  b"), { type: "paragraph" }, { type: "paragraph" }, { type: "paragraph" }, para("c")]);
+    expect(docToTextWithPictures(plain, write)).toBe(docToText(plain));
+  });
+
+  it("a text that is one picture is not empty; a text with neither words nor a picture is", () => {
+    expect(isEmptyDoc(open([picture(ID)]))).toBe(false);
+    expect(isEmptyDoc(open([{ type: "paragraph" }, picture(ID), { type: "paragraph" }]))).toBe(false);
+    expect(isEmptyDoc(open([{ type: "paragraph" }]))).toBe(true);
+    expect(isEmptyDoc(open([para("   ")]))).toBe(true);
+    // Where the place takes no pictures the node is gone, and the text is empty.
+    expect(isEmptyDoc(sanitizeDoc({ type: "doc", content: [picture(ID)] }))).toBe(true);
+    expect(isEmptyDoc(null)).toBe(true);
+  });
+
+  it("takes 30 different pictures and refuses the 31st in a sentence", () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const many = (count: number) => Array.from({ length: count }, (_, n) => picture(id(n)));
+    expect(MAX_PICTURES).toBe(30);
+    expect(pictureIds(open(many(30)))).toHaveLength(30);
+    // The same picture many times is one picture.
+    expect(open([...many(30), ...many(30)]).content).toHaveLength(60);
+    expect(() => open(many(31))).toThrow(AppError);
+    expect(() => open(many(31))).toThrow(TOO_MANY_PICTURES);
+    expect(TOO_MANY_PICTURES).toBe("That text has more than 30 pictures. Take some out, then save again.");
+    // A place that takes none never counts them: they are dropped.
+    expect(sanitizeDoc({ type: "doc", content: [para("x"), ...many(31)] }).content).toEqual([para("x")]);
   });
 });

@@ -34,6 +34,7 @@ import {
   renameSectionIn,
 } from "./sections";
 import { centralDay } from "./sqltime";
+import { checkPictures } from "./text-pictures";
 import { addDays, centralDateKey, formatDate } from "./time";
 
 /**
@@ -1445,7 +1446,9 @@ type Prepared = {
 async function prepare(
   tx: Tx,
   input: ProposalInput,
-  shown?: { versionId: string | null; otherwise: string },
+  shown: { versionId: string | null; otherwise: string } | undefined,
+  /** Who is saving, and (on an edit) the proposal's text as it is stored: for the check of its pictures. */
+  pictures: { actor: Actor; stored: RichDoc | null },
 ): Promise<Prepared> {
   const tree = await loadTree(tx);
   const { description, descriptionText } = readDescription(input.description);
@@ -1504,7 +1507,7 @@ async function prepare(
       `That section no longer exists. It may have been archived, and nothing can be proposed for it now. ${STILL_ON_THIS_PAGE}`,
     );
   }
-  const proposedOfficial = sanitizeDoc(input.proposedOfficial);
+  const proposedOfficial = sanitizeDoc(input.proposedOfficial, { pictures: true });
   const current = await latestVersionRow(tx, input.sectionId);
   if (shown && (current?.id ?? null) !== shown.versionId) throw new AppError(shown.otherwise);
   if (saysWhatIsOfficial((current?.content as RichDoc | undefined) ?? null, proposedOfficial)) {
@@ -1512,6 +1515,8 @@ async function prepare(
       "The proposed official text is the same as the current one. Change the text to what it should say if this is approved.",
     );
   }
+  // A picture the official text or the proposal already shows is kept; one that is new is checked.
+  await checkPictures(tx, pictures.actor, proposedOfficial, [(current?.content as RichDoc | undefined) ?? null, pictures.stored]);
   return {
     type: input.kind,
     title,
@@ -1833,6 +1838,7 @@ export async function createProposal(
       input.kind !== "structure" && input.baseVersionId !== undefined
         ? { versionId: input.baseVersionId, otherwise: OFFICIAL_TEXT_CHANGED_WHILE_WRITING }
         : undefined,
+      { actor, stored: null },
     );
     const noteIds = [...new Set(input.noteIds ?? [])];
     if (noteIds.length > 50 || !noteIds.every(isUuid)) {
@@ -1947,6 +1953,7 @@ export async function editProposal(
       checkedAgainst
         ? { versionId: seen.currentVersionId as string | null, otherwise: OFFICIAL_TEXT_CHANGED_WHILE_EDITING }
         : undefined,
+      { actor, stored: (row.proposedOfficial as RichDoc | null) ?? null },
     );
     if (prepared.type === "structure") {
       const before = row.structureChange as StructureChange;
@@ -2482,11 +2489,12 @@ export async function endorseProposal(
 /** Add a comment to a proposal. Owners and Advisors. Kept word for word. */
 export async function addProposalComment(actor: Actor, id: string, rawBody: unknown): Promise<string> {
   assertCan(actor, "comment");
-  const body = sanitizeDoc(rawBody);
+  const body = sanitizeDoc(rawBody, { pictures: true });
   if (isEmptyDoc(body)) throw new AppError("Write something before saving the comment.");
   return asUser(actor.id, async (tx) => {
     const [row] = isUuid(id) ? await tx.select().from(proposals).where(eq(proposals.id, id)) : [];
     if (!row) throw new AppError(NOT_FOUND);
+    await checkPictures(tx, actor, body, []);
     const [created] = await tx
       .insert(comments)
       .values({ proposalId: id, body, bodyText: docToText(body), createdBy: actor.id })

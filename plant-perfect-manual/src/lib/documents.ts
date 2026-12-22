@@ -26,7 +26,9 @@ import {
   fileTooLarge,
   formatFileSize,
   isAttachKind,
+  isTextPictureKind,
   isViewableKind,
+  notAPictureForText,
   notePath,
 } from "./record-fields";
 import {
@@ -53,6 +55,7 @@ import {
 } from "./records";
 import { searchWords } from "./search";
 import { type SectionNode, findNode, flattenTree, isUuid, loadTree } from "./sections";
+import { type TextUse, shownInTextSentence, textUsesOf } from "./text-picture-uses";
 import { centralDateKey, formatDate, formatDateKey } from "./time";
 import { sourceNoteLabel } from "./todos";
 import { vendorLabelFor } from "./vendors";
@@ -651,11 +654,28 @@ export async function listRemovedDocuments(q: Queryable, limit: number = LIST_SH
  * (check `removedAt`): for its own page. The page of a removed document
  * is for people who may manage records only, as its file is.
  */
-export async function loadDocument(q: Queryable, documentId: string): Promise<DocumentView | null> {
+export async function loadDocument(
+  q: Queryable,
+  documentId: string,
+  options: { removedNotes?: boolean } = {},
+): Promise<DocumentWithUses | null> {
   if (!isUuid(documentId)) return null;
   const [row] = await selectDocuments(q).where(eq(documents.id, documentId));
-  return row ? (await toViews(q, await loadTree(q), [row]))[0] : null;
+  if (!row) return null;
+  const tree = await loadTree(q);
+  const [view] = await toViews(q, tree, [row]);
+  // Only a picture can stand in a text, so nothing else is asked about.
+  const textUses = isTextPictureKind(row.kind) ? await textUsesOf(q, row.id, { tree, removedNotes: options.removedNotes }) : [];
+  return { ...view, textUses };
 }
+
+/**
+ * A document as its own page shows it: with the texts it stands in as a
+ * picture ("Shown in text"). While there are any it cannot be removed.
+ * `removedNotes: false` leaves out what stands in a removed note, for
+ * someone who is not shown removed notes.
+ */
+export type DocumentWithUses = DocumentView & { textUses: TextUse[] };
 
 /** What the route that serves a file needs to know about it, and nothing more. */
 export type StoredDocument = {
@@ -965,7 +985,7 @@ export async function startUpload(actor: Actor): Promise<UploadStart> {
  */
 export async function recordDocument(
   actor: Actor,
-  input: { key: unknown; name: unknown; businessTag?: unknown; attachTo?: unknown; now?: Date },
+  input: { key: unknown; name: unknown; businessTag?: unknown; attachTo?: unknown; forText?: unknown; now?: Date },
 ): Promise<{ id: string }> {
   assertCan(actor, "manage_records");
   if (typeof input !== "object" || input === null) throw new AppError(FILE_NOT_READ);
@@ -985,6 +1005,10 @@ export async function recordDocument(
   const found = findKind(await readStart(store, key, size, KIND_BYTES), size, name);
   if (found.kind === null) throw new AppError(kindRefusalSentence(found.refusal, name));
   const kind = found.kind;
+  // A file chosen as a picture for a text has to be one of the three kinds
+  // a text can show. Refused before anything is written (the file stays
+  // in the store with no document pointing at it, like any refused file).
+  if (input.forText === true && !isTextPictureKind(kind)) throw new AppError(notAPictureForText(name));
 
   return asUser(actor.id, async (tx) => {
     // The same press arriving a second time: the document is already there.
@@ -1284,6 +1308,12 @@ export async function removeDocument(actor: Actor, documentId: string): Promise<
     // Held until the press is done, so that two presses in the same moment are one change, written down once.
     const row = await requireDocument(tx, documentId, { allowRemoved: true, lock: true });
     if (row.removedAt) return;
+    // A picture that a text shows stays: official text changes only through
+    // an approved proposal, and an earlier version is never rewritten. Every
+    // stored text counts (asked while the row is held, so a save that adds
+    // the picture in this very moment has either landed or will be refused).
+    const uses = await textUsesOf(tx, documentId);
+    if (uses.length > 0) throw new AppError(shownInTextSentence(uses));
     const now = new Date();
     requireChanged(
       await tx

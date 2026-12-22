@@ -4,9 +4,15 @@
  * of official text, the same way on both screens.
  */
 
-import { type RichDoc, type RichNode, docToText, sameDoc } from "./richtext";
+import { type RichDoc, type RichNode, docToText, docToTextWithPictures, pictureIds, sameDoc } from "./richtext";
 
-export type DiffPart = { kind: "same" | "added" | "removed"; text: string };
+/**
+ * One part of a comparison. `picture` (only from `compareDocs`): the part
+ * is a picture inside the text, named by its document's id; its `text` is
+ * then empty. A picture that stayed is `same`, one that was put in is
+ * `added`, one that was taken out is `removed`.
+ */
+export type DiffPart = { kind: "same" | "added" | "removed"; text: string; picture?: string };
 
 /**
  * The limit on comparing word by word. Despite its name it counts PIECES: a
@@ -284,6 +290,11 @@ export type DocComparison =
    * Both false: only formatting or layout changed.
    */
   | { kind: "formatting"; links: boolean; checks: boolean }
+  /**
+   * Words were added, removed or changed, or a picture was (a picture is
+   * content, not layout). When only pictures changed the answer is still
+   * this kind, with every part that has words `same`.
+   */
   | { kind: "words"; parts: DiffPart[] }
   /** Too different to compare word by word: show both texts in full instead. */
   | { kind: "tooLong" };
@@ -330,13 +341,80 @@ function beyondLayout(doc: RichDoc): { links: (string | number | null)[]; ticked
   return { links, ticked };
 }
 
+/**
+ * A character that occurs in neither text, to stand around a picture's id
+ * while two texts are compared: the first free one of the characters set
+ * aside for private use (U+E000 onwards), which no keyboard types.
+ */
+function freeMarker(...texts: string[]): string {
+  for (let code = 0xe000; code <= 0xf8ff; code += 1) {
+    const marker = String.fromCodePoint(code);
+    if (texts.every((text) => !text.includes(marker))) return marker;
+  }
+  // (Six thousand different private-use characters in one text: compare without pictures.)
+  return "";
+}
+
+/**
+ * Cut the parts of a comparison at the pictures standing in them
+ * (`marker`, the document's id, `marker`): each picture becomes a part of
+ * its own with no text. The two texts can still be put back together
+ * exactly: the parts' `text` joined, with each picture part written as
+ * marker + id + marker.
+ */
+function splitAtPictures(parts: DiffPart[], marker: string): DiffPart[] {
+  const picture = new RegExp(`${marker}([0-9a-f-]{36})${marker}`, "g");
+  const split: DiffPart[] = [];
+  for (const part of parts) {
+    let from = 0;
+    for (const found of part.text.matchAll(picture)) {
+      if (found.index > from) split.push({ kind: part.kind, text: part.text.slice(from, found.index) });
+      split.push({ kind: part.kind, text: "", picture: found[1] });
+      from = found.index + found[0].length;
+    }
+    if (from < part.text.length) split.push({ kind: part.kind, text: part.text.slice(from) });
+  }
+  return split;
+}
+
+/**
+ * The parts as a screen draws them. A picture is drawn as a block on a
+ * line of its own, so the line break the comparison text has after it (and
+ * the one before it) must not be drawn a second time: there would be an
+ * empty line around every picture. One line break is taken from the text
+ * that follows a picture and one from the text that leads up to it; a part
+ * that is nothing else is left out. Everything else is handed on as it is.
+ */
+export function partsForDrawing(parts: DiffPart[]): DiffPart[] {
+  const drawn: DiffPart[] = [];
+  parts.forEach((part, index) => {
+    if (part.picture !== undefined) {
+      drawn.push(part);
+      return;
+    }
+    let text = part.text;
+    if (parts[index - 1]?.picture !== undefined && text.startsWith("\n")) text = text.slice(1);
+    if (parts[index + 1]?.picture !== undefined && text.endsWith("\n")) text = text.slice(0, -1);
+    if (text !== "") drawn.push({ kind: part.kind, text });
+  });
+  return drawn;
+}
+
 /** Compare official text before and after a change. `before` is null when there was none. */
 export function compareDocs(before: RichDoc | null, after: RichDoc): DocComparison {
-  const beforeText = before ? docToText(before) : "";
-  const afterText = docToText(after);
-  // The same words in the same order: whatever else differs, no word was
-  // added, removed or changed. (Spaces and line breaks between words are
-  // layout: a paragraph split in two, a table laid out differently.)
+  // A picture has no words, and yet one that was added, taken out or
+  // swapped is a change of content. So for this comparison only, each
+  // picture stands in the text as one made-up word on a line of its own.
+  // Nothing of it is stored; without pictures the texts are `docToText`'s.
+  const withPictures = (before ? pictureIds(before).length : 0) + pictureIds(after).length > 0;
+  const marker = withPictures ? freeMarker(before ? docToText(before) : "", docToText(after)) : "";
+  const textOf = (doc: RichDoc) =>
+    marker ? docToTextWithPictures(doc, (id) => `${marker}${id}${marker}`) : docToText(doc);
+  const beforeText = before ? textOf(before) : "";
+  const afterText = textOf(after);
+  // The same words (and pictures) in the same order: whatever else differs,
+  // no word was added, removed or changed. (Spaces and line breaks between
+  // words are layout: a paragraph split in two, a table laid out differently.)
   if (beforeText === afterText || sameList(wordsOf(beforeText), wordsOf(afterText))) {
     if (!before || sameDoc(before, after)) return { kind: "same" };
     const was = beyondLayout(before);
@@ -344,5 +422,6 @@ export function compareDocs(before: RichDoc | null, after: RichDoc): DocComparis
     return { kind: "formatting", links: !sameList(was.links, is.links), checks: !sameList(was.ticked, is.ticked) };
   }
   const parts = diffWords(beforeText, afterText);
-  return parts ? { kind: "words", parts } : { kind: "tooLong" };
+  if (!parts) return { kind: "tooLong" };
+  return { kind: "words", parts: marker ? splitAtPictures(parts, marker) : parts };
 }

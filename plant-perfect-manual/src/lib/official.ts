@@ -4,7 +4,8 @@ import { type Queryable, type Tx, asUser, sqlState } from "@/db/client";
 import { approvals, endorsements, officialVersions, proposals, sections, users } from "@/db/schema";
 import { logActivity } from "./activity";
 import { type Actor, AppError, assertCan } from "./permissions";
-import { type RichDoc, docToText, sameDoc, sanitizeDoc } from "./richtext";
+import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
+import { checkPictures } from "./text-pictures";
 import { findNode, isUuid, loadTree } from "./sections";
 import { formatDate } from "./time";
 
@@ -302,8 +303,7 @@ export async function saveOfficial(
 ): Promise<{ changed: boolean; version: number | null }> {
   assertCan(actor, "edit_official");
   assertCan(actor, "approve");
-  const content = sanitizeDoc(rawDoc);
-  const contentText = docToText(content);
+  const content = sanitizeDoc(rawDoc, { pictures: true });
   const now = options.now ?? new Date();
 
   return asUser(actor.id, async (tx) => {
@@ -320,9 +320,11 @@ export async function saveOfficial(
     if (options.baseVersionId !== undefined && (current?.id ?? null) !== options.baseVersionId) {
       throw new AppError(CHANGED_MEANWHILE);
     }
-    if (!current && contentText.length === 0) {
+    if (!current && isEmptyDoc(content)) {
       return { changed: false, version: null };
     }
+    // A picture the official text already shows is kept; one that is new to it is checked.
+    await checkPictures(tx, actor, content, [(current?.content as RichDoc | undefined) ?? null]);
 
     const saved = await saveDirectly(tx, actor, {
       sectionId,
@@ -376,6 +378,9 @@ export async function restoreVersion(
     if (current && sameDoc(current.content as RichDoc, old.content as RichDoc)) {
       throw new AppError("That is already what the official text says.");
     }
+    // The pictures of the old version come back with it. They are still in
+    // Documents (a picture any version shows cannot be removed); checked all the same.
+    await checkPictures(tx, actor, old.content as RichDoc, [(current?.content as RichDoc | undefined) ?? null]);
     const saved = await saveDirectly(tx, actor, {
       sectionId,
       title: restoredTitle(old.version),

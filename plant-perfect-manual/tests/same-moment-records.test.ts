@@ -24,6 +24,7 @@ import {
   setMilestoneStatus,
   tieValue,
 } from "@/lib/milestones";
+import { addNote } from "@/lib/notes";
 import { addOrder, loadOrder, removeOrder, restoreOrder, setOrderStatus } from "@/lib/orders";
 import {
   type PaymentInput,
@@ -923,4 +924,55 @@ describe.skipIf(!onServer)("operations records at the same moment (real Postgres
       }
     },
   );
+
+  // Pictures inside text (slice 5). A document a text shows cannot be
+  // removed. Remove holds the document's row and then asks which texts
+  // show it; a save that adds the picture holds the same row before it
+  // writes. So the two go one after the other, whichever comes first.
+  const withPicture = (text: string, documentId: string) => ({
+    type: "doc" as const,
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }, { type: "picture", attrs: { documentId } }],
+  });
+
+  it("Remove against a save that adds the picture: the save lands and the document stays, or the document is removed and the save is refused; never a text that shows a removed picture", async () => {
+    let savedFirst = 0;
+    let removedFirst = 0;
+    for (let round = 0; round < 24; round += 1) {
+      const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.png(`race ${round}`)), name: `Race ${round}.png`, forText: true });
+      const save = () => addNote(casey, { body: withPicture(`round ${round}`, id) });
+      const remove = () => removeDocument(kale, id);
+      // Every third round the Remove starts first.
+      const [saved, removed] = round % 3 === 2 ? (await together(remove, save, round % 2)).reverse() : await together(save, remove, round % 4);
+      const row = (await asSystem((db) => loadDocument(db, id)))!;
+      if (saved.ok) {
+        // The note shows it, so it is still in Documents, and the Remove was told why.
+        expect(row.removedAt).toBeNull();
+        expect(row.textUses).toHaveLength(1);
+        expect(shown(removed)).toMatch(/^This picture is shown in text \(Note by Casey, .*\), so it stays in Documents\./);
+        savedFirst += 1;
+      } else {
+        expect(shown(saved)).toBe(
+          "A picture in this text was removed from Documents, so nothing was saved. Take that picture out, or restore it in Documents, then save again.",
+        );
+        expect(removed.ok).toBe(true);
+        expect(row.removedAt).not.toBeNull();
+        expect(row.textUses).toEqual([]);
+        removedFirst += 1;
+      }
+    }
+    expect(savedFirst + removedFirst).toBe(24);
+  });
+
+  it("two saves that add the same picture at the same moment both go through", async () => {
+    const { id } = await recordDocument(kale, { key: await storeFile(sampleFile.png("twice")), name: "Twice.png", forText: true });
+    for (let round = 0; round < 10; round += 1) {
+      const [byKale, byCasey] = await together(
+        () => addNote(kale, { body: withPicture(`kale ${round}`, id) }),
+        () => addNote(casey, { body: withPicture(`casey ${round}`, id) }),
+        round % 3,
+      );
+      expect(byKale.ok && byCasey.ok).toBe(true);
+    }
+    expect((await asSystem((db) => loadDocument(db, id)))!.textUses).toHaveLength(20);
+  });
 });

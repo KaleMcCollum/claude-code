@@ -39,8 +39,12 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Send one file and have it written down as a document, attached to
  * `attachTo` when the file was added on a record. Never throws: whatever
  * goes wrong comes back as a sentence a person can read.
+ *
+ * `forText`: the file was chosen as a picture for a text (the editor's
+ * "Picture"). The app then keeps it only when it is one of the three kinds
+ * a text can show, and says so in a sentence otherwise.
  */
-export async function uploadFile(file: File, attachTo?: AttachTo): Promise<UploadResult> {
+export async function uploadFile(file: File, attachTo?: AttachTo, options: { forText?: boolean } = {}): Promise<UploadResult> {
   // Too big: said before a single byte is sent. (The app checks again when the file arrives.)
   if (file.size > MAX_FILE_BYTES) return { ok: false, error: fileTooLarge(file.name) };
   const notSent: UploadResult = { ok: false, error: fileNotSent(file.name) };
@@ -73,7 +77,7 @@ export async function uploadFile(file: File, attachTo?: AttachTo): Promise<Uploa
   // asked for again: the same file recorded twice is one document.
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const saved = await recordDocumentAction({ key, name: file.name, attachTo });
+      const saved = await recordDocumentAction({ key, name: file.name, attachTo, forText: options.forText === true ? true : undefined });
       if (!saved.ok) return { ok: false, error: saved.error };
       return saved.data ? { ok: true, id: saved.data.id } : notSent;
     } catch {

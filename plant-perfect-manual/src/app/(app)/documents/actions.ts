@@ -69,7 +69,7 @@ export async function startUploadAction(): Promise<ActionResult<UploadStart>> {
 export async function recordDocumentAction(file: unknown): Promise<ActionResult<{ id: string }>> {
   return runAction<{ id: string }>(async (actor) => {
     const sent = isRecord(file) ? file : {};
-    const { id } = await recordDocument(actor, { key: sent.key, name: sent.name, businessTag: sent.businessTag, attachTo: sent.attachTo });
+    const { id } = await recordDocument(actor, { key: sent.key, name: sent.name, businessTag: sent.businessTag, attachTo: sent.attachTo, forText: sent.forText });
     return { data: { id } };
   });
 }

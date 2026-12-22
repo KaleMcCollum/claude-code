@@ -475,6 +475,52 @@ export function isViewableKind(kind: DocKind): boolean {
   return VIEWABLE_KINDS.includes(kind);
 }
 
+/**
+ * The three kinds that can stand inside text as a picture (Phase 4, slice
+ * 5): the pictures every browser draws. Not a PDF, which the app shows on
+ * a document's own page only.
+ */
+export const TEXT_PICTURE_KINDS: readonly DocKind[] = ["jpeg", "png", "webp"];
+
+export function isTextPictureKind(kind: DocKind): boolean {
+  return TEXT_PICTURE_KINDS.includes(kind);
+}
+
+/**
+ * What the file input of "Picture" in the editor asks the phone or
+ * computer for: the three kinds, by name. On purpose neither HEIC nor
+ * "image/*", so a phone hands over a JPEG. What the app keeps is decided
+ * from the file's first bytes after it has arrived, not by this list.
+ */
+export const PICTURE_INPUT_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp"];
+export const PICTURE_INPUT_ACCEPT = PICTURE_INPUT_TYPES.join(",");
+
+/** Said for a file that was chosen for a text and is not one of the three kinds. No format is named. */
+export function notAPictureForText(name: string): string {
+  return `"${name}" cannot be shown inside text, so it was not added. Choose a photo or a screenshot. Any other file can be added with Upload in Documents.`;
+}
+
+/** The word a picture inside text is read out as, and shows when it cannot be loaded. Nobody types one. */
+export const PICTURE_ALT = "Picture";
+
+/**
+ * The document a picture's address names, when the address is exactly the
+ * one the app serves a document's file under (`documentFilePath`), on the
+ * site given. For a picture copied with the browser's own "Copy image":
+ * only the id is ever taken from an address, never the address itself.
+ */
+export function documentIdOfFileAddress(address: string, origin: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(address, origin);
+  } catch {
+    return null;
+  }
+  if (url.origin !== origin || url.search !== "" || url.hash !== "") return null;
+  const found = /^\/documents\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/file$/i.exec(url.pathname);
+  return found ? found[1].toLowerCase() : null;
+}
+
 /** The most one file can hold: 25 MB. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 /** The same, in the words a sentence uses. */

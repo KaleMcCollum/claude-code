@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { type Queryable, asUser } from "@/db/client";
 import { noteSections, notes, officialVersions } from "@/db/schema";
 import { listMilestones } from "./milestones";
@@ -9,6 +9,7 @@ import { type ProposalView, activeApprovers, listOneOwnerDecisions, listOpenProp
 import { listQuoteFollowUps } from "./quotes";
 import { RECORDS_KIND_PATHS, UNASSIGNED_CHOICE, milestonePath } from "./record-fields";
 import { type Assignee, LIST_SHOWN, aToZ, cutList, overdueWords } from "./records";
+import { type RichDoc, isEmptyDoc } from "./richtext";
 import { flattenTree, loadTree } from "./sections";
 import { loadSettings } from "./settings";
 import { addDays, centralDateKey, daysBetween, formatDateKeyShort } from "./time";
@@ -242,20 +243,28 @@ export async function loadComingUp(q: Queryable, todayKey: string, limit: number
  */
 async function sectionsWithContent(q: Queryable): Promise<Set<string>> {
   const withContent = new Set<string>();
+  // The newest version of each section, found without its text: the full
+  // text of every version of every section is never loaded for this page.
   const versions = await q
-    .select({
-      sectionId: officialVersions.sectionId,
-      version: officialVersions.version,
-      text: officialVersions.contentText,
-    })
+    .select({ id: officialVersions.id, sectionId: officialVersions.sectionId, version: officialVersions.version })
     .from(officialVersions);
-  const latest = new Map<string, { version: number; text: string }>();
+  const latest = new Map<string, { id: string; version: number }>();
   for (const row of versions) {
     const seen = latest.get(row.sectionId);
     if (!seen || row.version > seen.version) latest.set(row.sectionId, row);
   }
-  for (const [sectionId, row] of latest) {
-    if (row.text.trim().length > 0) withContent.add(sectionId);
+  const newest = [...latest.values()].map((row) => row.id);
+  // Asked of the text itself, not of its plain copy: official text that is
+  // one picture has no words and is still something.
+  const texts =
+    newest.length > 0
+      ? await q
+          .select({ sectionId: officialVersions.sectionId, content: officialVersions.content })
+          .from(officialVersions)
+          .where(inArray(officialVersions.id, newest))
+      : [];
+  for (const row of texts) {
+    if (!isEmptyDoc(row.content as RichDoc)) withContent.add(row.sectionId);
   }
   const filed = await q
     .selectDistinct({ sectionId: noteSections.sectionId })

@@ -138,6 +138,20 @@ describe("the two steps of an upload", () => {
     expect((await view(untagged)).businessTag).toBeNull();
   });
 
+  it("a file chosen as a picture for a text says so (`forText`): a picture is kept, anything else is refused in a sentence and nothing is written", async () => {
+    const kept = await uploaded("Shelf.png", sampleFile.png("for a text"), { forText: true });
+    expect(await view(kept)).toMatchObject({ name: "Shelf.png", kind: "png", records: [], textUses: [] });
+    const before = (await asSystem((db) => db.select({ id: documents.id }).from(documents))).length;
+    const key = await storeFile(sampleFile.pdf("not for a text"));
+    expect(await recordDocumentAction({ key, name: "Plan.pdf", forText: true })).toEqual({
+      ok: false,
+      error: '"Plan.pdf" cannot be shown inside text, so it was not added. Choose a photo or a screenshot. Any other file can be added with Upload in Documents.',
+    });
+    expect((await asSystem((db) => db.select({ id: documents.id }).from(documents))).length).toBe(before);
+    // Only the flag itself asks for it.
+    expect((await recordDocumentAction({ key, name: "Plan.pdf", forText: "true" })).ok).toBe(true);
+  });
+
   it("nothing else that is sent with the second step is read", async () => {
     const key = await storeFile(sampleFile.png("nothing else"));
     const recorded = await recordDocumentAction({ key, name: "Shop.png", kind: "pdf", sizeBytes: 1, storageKey: "elsewhere", createdBy: casey.id, now: "2020-01-01T00:00:00Z", removedAt: "2020-01-01" });

@@ -20,6 +20,34 @@ export const EMPTY_DOC: RichDoc = { type: "doc", content: [{ type: "paragraph" }
 const MAX_DOC_BYTES = 300_000;
 const MAX_DEPTH = 40;
 
+/**
+ * A picture inside text (Phase 4, slice 5): a block on a line of its own
+ * that names a document of the library by its id, and holds nothing else.
+ * No address, no name, no size and no bytes are ever part of a text: all
+ * of that belongs to the document, which is stored once.
+ */
+export const PICTURE_TYPE = "picture";
+
+/** The most different pictures one text may hold (it bounds the check every save makes). */
+export const MAX_PICTURES = 30;
+
+export const TOO_MANY_PICTURES = `That text has more than ${MAX_PICTURES} pictures. Take some out, then save again.`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The document a picture node names, in lower case; null for anything that is not a picture with a real id. */
+export function pictureIdOf(node: unknown): string | null {
+  if (!isRecord(node) || node.type !== PICTURE_TYPE || !isRecord(node.attrs)) return null;
+  const id = node.attrs.documentId;
+  return typeof id === "string" && UUID.test(id) ? id.toLowerCase() : null;
+}
+
+/** What `sanitizeDoc` may be told about the place the text is for. */
+export type SanitizeOptions = {
+  /** The place takes pictures (notes, comments, official text, a proposal's text). Left out: it takes none. */
+  pictures?: boolean;
+};
+
 const BLOCK_TYPES = new Set([
   "paragraph",
   "heading",
@@ -93,8 +121,16 @@ function cleanAttrs(type: string, attrs: unknown): Record<string, unknown> | und
   }
 }
 
-function cleanNode(input: unknown, depth: number): RichNode | null {
+function cleanNode(input: unknown, depth: number, pictures: boolean): RichNode | null {
   if (!isRecord(input) || typeof input.type !== "string" || depth > MAX_DEPTH) return null;
+
+  if (input.type === PICTURE_TYPE) {
+    // Written back as the id and nothing else: whatever else came with it
+    // (an address, a size, a name) is not kept. Where the place takes no
+    // pictures, or the id is not one, the node is dropped.
+    const documentId = pictures ? pictureIdOf(input) : null;
+    return documentId ? { type: PICTURE_TYPE, attrs: { documentId } } : null;
+  }
 
   if (input.type === "text") {
     if (typeof input.text !== "string" || input.text.length === 0) return null;
@@ -122,7 +158,7 @@ function cleanNode(input: unknown, depth: number): RichNode | null {
   if (attrs) node.attrs = attrs;
   if (Array.isArray(input.content)) {
     const content = input.content
-      .map((child) => cleanNode(child, depth + 1))
+      .map((child) => cleanNode(child, depth + 1, pictures))
       .filter((child): child is RichNode => child !== null);
     if (content.length > 0) node.content = content;
   }
@@ -134,7 +170,8 @@ function cleanNode(input: unknown, depth: number): RichNode | null {
  * Words are never changed. Anything that is not a known kind of block,
  * formatting or safe link is dropped or reduced to plain text.
  */
-export function sanitizeDoc(input: unknown): RichDoc {
+export function sanitizeDoc(input: unknown, options: SanitizeOptions = {}): RichDoc {
+  const pictures = options.pictures === true;
   if (!isRecord(input) || input.type !== "doc") {
     throw new AppError("That text could not be read. Please try again.");
   }
@@ -148,18 +185,28 @@ export function sanitizeDoc(input: unknown): RichDoc {
     throw new AppError("That text is too long to save in one piece. Please shorten it.");
   }
   const content = (Array.isArray(input.content) ? input.content : [])
-    .map((child) => cleanNode(child, 1))
+    .map((child) => cleanNode(child, 1, pictures))
     .filter((child): child is RichNode => child !== null);
-  return { type: "doc", content: content.length > 0 ? content : [{ type: "paragraph" }] };
+  const doc: RichDoc = { type: "doc", content: content.length > 0 ? content : [{ type: "paragraph" }] };
+  if (pictures && pictureIds(doc).length > MAX_PICTURES) throw new AppError(TOO_MANY_PICTURES);
+  return doc;
 }
 
 const LINE_BLOCKS = new Set(["paragraph", "heading", "listItem", "taskItem", "tableRow"]);
 
-function nodeText(node: RichNode): string {
+/**
+ * `picture`: what a picture writes, on a line of its own. Left out, a
+ * picture writes nothing at all (it holds no words).
+ */
+function nodeText(node: RichNode, picture?: (documentId: string) => string): string {
   if (typeof node.text === "string") return node.text;
   if (node.type === "hardBreak") return "\n";
+  if (picture && node.type === PICTURE_TYPE) {
+    const id = pictureIdOf(node);
+    return id ? picture(id) + "\n" : "";
+  }
   if (!Array.isArray(node.content)) return "";
-  const parts = node.content.map((child) => (isRecord(child) ? nodeText(child as RichNode) : ""));
+  const parts = node.content.map((child) => (isRecord(child) ? nodeText(child as RichNode, picture) : ""));
   if (node.type === "tableRow") return parts.map((p) => p.trim()).join("\t") + "\n";
   const text = parts.join("");
   return LINE_BLOCKS.has(node.type) && !text.endsWith("\n") ? text + "\n" : text;
@@ -170,6 +217,30 @@ export function docToText(doc: RichDoc): string {
   return nodeText(doc)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/**
+ * The same plain text with each picture standing in it as `write(id)` on a
+ * line of its own. Only for comparing two versions (`diff.ts`): nothing
+ * made up here is ever stored or searched.
+ */
+export function docToTextWithPictures(doc: RichDoc, write: (documentId: string) => string): string {
+  return nodeText(doc, write)
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** The documents a text's pictures name: each id once, in reading order. */
+export function pictureIds(doc: RichDoc | null | undefined): string[] {
+  const ids: string[] = [];
+  const walk = (node: unknown, depth: number) => {
+    if (!isRecord(node) || depth > MAX_DEPTH + 1) return;
+    const id = pictureIdOf(node);
+    if (id && !ids.includes(id)) ids.push(id);
+    if (Array.isArray(node.content)) for (const child of node.content) walk(child, depth + 1);
+  };
+  walk(doc, 0);
+  return ids;
 }
 
 /**
@@ -216,5 +287,6 @@ export function sameDoc(a: RichDoc, b: RichDoc): boolean {
 
 export function isEmptyDoc(doc: RichDoc | null | undefined): boolean {
   if (!doc) return true;
-  return docToText(doc).length === 0;
+  // No words and no picture: a text that is one picture is not empty.
+  return docToText(doc).length === 0 && pictureIds(doc).length === 0;
 }

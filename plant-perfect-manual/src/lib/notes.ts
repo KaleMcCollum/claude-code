@@ -6,6 +6,7 @@ import { logActivity } from "./activity";
 import { BUSINESS_LABELS, type BusinessTag, parseBusinessTag } from "./business";
 import { type Actor, AppError, assertCan } from "./permissions";
 import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
+import { checkPictures } from "./text-pictures";
 import { type SectionNode, flattenTree, isUuid } from "./sections";
 import { centralDateKey, formatDateKey } from "./time";
 
@@ -345,7 +346,8 @@ export async function listUnsortedNotes(
 }
 
 function readBody(rawBody: unknown, emptyMessage: string): { body: RichDoc; bodyText: string } {
-  const body = sanitizeDoc(rawBody);
+  // (Notes and comments take pictures: the node is kept here and checked by `checkPictures` inside each save.)
+  const body = sanitizeDoc(rawBody, { pictures: true });
   if (isEmptyDoc(body)) throw new AppError(emptyMessage);
   return { body, bodyText: docToText(body) };
 }
@@ -364,6 +366,7 @@ export async function addNote(
   const logDate = centralDateKey(now);
 
   return asUser(actor.id, async (tx) => {
+    await checkPictures(tx, actor, body, []);
     await tx
       .insert(dailyLogs)
       .values({ logDate, createdAt: now, createdBy: actor.id })
@@ -423,6 +426,8 @@ export async function editNote(actor: Actor, noteId: string, rawBody: unknown): 
       throw new AppError("Only the person who wrote a note can change its wording.");
     }
     if (sameDoc(note.body as RichDoc, body)) return { changed: false };
+    // A picture the note already shows is kept; one that is new to it is checked.
+    await checkPictures(tx, actor, body, [note.body as RichDoc]);
     // The database keeps the earlier wording and stamps the "edited" time
     // itself whenever the wording changes.
     await tx
@@ -636,6 +641,7 @@ export async function addComment(actor: Actor, noteId: string, rawBody: unknown)
   const { body, bodyText } = readBody(rawBody, "Write something before saving the comment.");
   return asUser(actor.id, async (tx) => {
     const note = await requireNote(tx, noteId);
+    await checkPictures(tx, actor, body, []);
     const [created] = await tx
       .insert(comments)
       .values({ noteId, body, bodyText, createdBy: actor.id })

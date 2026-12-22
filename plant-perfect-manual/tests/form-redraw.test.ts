@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { asSystem } from "@/db/client";
+import { documents, roles } from "@/db/schema";
 import { addNote, removeNote } from "@/lib/notes";
 import { loadOfficial, saveOfficial } from "@/lib/official";
-import { type Actor, AppError } from "@/lib/permissions";
+import { type Actor, AppError, PERMISSIONS } from "@/lib/permissions";
 import { approveProposal, createProposal, declineProposal, endorseProposal, loadProposal, withdrawProposal } from "@/lib/proposals";
 import type { RichDoc } from "@/lib/richtext";
 import { archiveSection, flattenTree, loadTree, restoreSection } from "@/lib/sections";
@@ -425,6 +426,71 @@ describe("no refusal of the two forms asks for a reload", () => {
     expect(signedOut.result).toEqual({ ok: false, error: SIGNED_OUT });
     expect(signedOut.redrawn).toBe(false);
     await withdrawProposal(kale, id);
+  });
+});
+
+describe("pictures in the proposed text (Phase 4, slice 5)", () => {
+  const withPictures = (text: string, ...ids: string[]): RichDoc => ({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }, ...ids.map((documentId) => ({ type: "picture", attrs: { documentId } }))],
+  });
+  /** A document of the library, written straight into the database (no file is needed to refuse a save). */
+  const picture = async (by: Actor, n: number, more: Partial<typeof documents.$inferInsert> = {}) => {
+    const [row] = await asSystem((db) =>
+      db
+        .insert(documents)
+        .values({ name: `Photo ${n}.png`, kind: "png", sizeBytes: 100, storageKey: String(n).padStart(32, "a"), createdBy: by.id, updatedBy: by.id, ...more })
+        .returning({ id: documents.id }),
+    );
+    return row.id;
+  };
+
+  it("each refusal about a picture, on both forms: said in plain words, the page drawn again, nothing saved, and never 'reload'", async () => {
+    const kale = await actorFor("kale@example.com");
+    const casey = await actorFor("casey@example.com");
+    await asSystem((db) =>
+      db.insert(roles).values({ key: "almost", name: "Almost an Owner", permissions: PERMISSIONS.filter((permission) => permission !== "manage_records") }),
+    );
+    const al = await insertUser("Al", "al-pictures@example.com", "almost");
+    const tools = await sectionId("Coffee Equipment");
+    const good = await picture(kale, 1);
+    const removed = await picture(kale, 2, { removedAt: new Date(), removedBy: casey.id });
+    const pdf = await picture(kale, 3, { kind: "pdf" });
+    const missing = "00000000-0000-4000-8000-000000000000";
+    const many = Array.from({ length: 31 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`);
+    const base = await currentVersion(tools);
+
+    const refusals: [Actor, string[], string][] = [
+      [al, [good], "You don't have permission to add pictures. Take the picture out, then save again."],
+      [kale, [good, missing], "A picture in this text is not in Documents, so nothing was saved. Take that picture out and add it again."],
+      [kale, [good, removed], "A picture in this text was removed from Documents, so nothing was saved. Take that picture out, or restore it in Documents, then save again."],
+      [kale, [good, pdf], "A picture in this text is a file that cannot be shown inside text, so nothing was saved. Take that picture out, then save again."],
+      [kale, many, "That text has more than 30 pictures. Take some out, then save again."],
+    ];
+    for (const [who, ids, error] of refusals) {
+      signedIn.actor = who;
+      const refused = await press(() => createProposalAction(newForm(tools, "Sharpen the tools.", base, { proposedOfficial: withPictures("Sharpen the tools.", ...ids) })));
+      expect(refused.result).toEqual({ ok: false, error });
+      expect(refused.redrawn).toBe(true);
+    }
+    // The same on the Edit form, for each person's own open proposal.
+    const ofKale = await createProposal(kale, { kind: "decision", sectionId: tools, title: "Staff discount", proposedOfficial: doc("Sharpen the tools.") });
+    const ofAl = await createProposal(al, { kind: "decision", sectionId: tools, title: "Staff discount", proposedOfficial: doc("Oil the tools.") });
+    for (const [who, ids, error] of refusals) {
+      signedIn.actor = who;
+      const id = who === al ? ofAl : ofKale;
+      const refused = await press(() => editProposalAction(id, { ...editForm(tools, "x"), proposedOfficial: withPictures("Sharpen them well.", ...ids) }, { currentVersionId: base }));
+      expect(refused.result).toEqual({ ok: false, error });
+      expect(refused.redrawn).toBe(true);
+      expect((await asSystem((db) => loadProposal(db, id)))?.revision).toBe(1);
+    }
+    // And with the picture that is in Documents, both go through.
+    signedIn.actor = kale;
+    const saved = await press(() => editProposalAction(ofKale, { ...editForm(tools, "x"), proposedOfficial: withPictures("Sharpen them well.", good) }, { currentVersionId: base }));
+    expect(saved.result.ok).toBe(true);
+    expect((await asSystem((db) => loadProposal(db, ofKale)))?.revision).toBe(2);
+    await withdrawProposal(kale, ofKale);
+    await withdrawProposal(al, ofAl);
   });
 });
 
