@@ -121,14 +121,24 @@ function cleanAttrs(type: string, attrs: unknown): Record<string, unknown> | und
   }
 }
 
-function cleanNode(input: unknown, depth: number, pictures: boolean): RichNode | null {
+/** Where the editor's own picture can stand: wherever a block of its own can. Nowhere else is one kept. */
+const PICTURE_PARENTS = new Set(["doc", "listItem", "taskItem", "tableCell", "tableHeader"]);
+
+function cleanNode(input: unknown, depth: number, pictures: boolean, parent: string): RichNode | null {
   if (!isRecord(input) || typeof input.type !== "string" || depth > MAX_DEPTH) return null;
 
   if (input.type === PICTURE_TYPE) {
+    // The editor's picture holds no words. One that was sent with words in
+    // it is not a picture of ours: like anything else the editor does not
+    // produce, its words are kept as plain text (and the picture is not).
+    const text = nodeText(input as RichNode).trim();
+    if (text) return { type: "paragraph", content: [{ type: "text", text }] };
     // Written back as the id and nothing else: whatever else came with it
     // (an address, a size, a name) is not kept. Where the place takes no
-    // pictures, or the id is not one, the node is dropped.
-    const documentId = pictures ? pictureIdOf(input) : null;
+    // pictures, the id is not one, or it stands where the editor never
+    // puts a picture (inside a line of words, straight inside a list or a
+    // table row), the node is dropped.
+    const documentId = pictures && PICTURE_PARENTS.has(parent) ? pictureIdOf(input) : null;
     return documentId ? { type: PICTURE_TYPE, attrs: { documentId } } : null;
   }
 
@@ -157,8 +167,9 @@ function cleanNode(input: unknown, depth: number, pictures: boolean): RichNode |
   const attrs = cleanAttrs(input.type, input.attrs);
   if (attrs) node.attrs = attrs;
   if (Array.isArray(input.content)) {
+    const type = input.type;
     const content = input.content
-      .map((child) => cleanNode(child, depth + 1, pictures))
+      .map((child) => cleanNode(child, depth + 1, pictures, type))
       .filter((child): child is RichNode => child !== null);
     if (content.length > 0) node.content = content;
   }
@@ -185,7 +196,7 @@ export function sanitizeDoc(input: unknown, options: SanitizeOptions = {}): Rich
     throw new AppError("That text is too long to save in one piece. Please shorten it.");
   }
   const content = (Array.isArray(input.content) ? input.content : [])
-    .map((child) => cleanNode(child, 1, pictures))
+    .map((child) => cleanNode(child, 1, pictures, "doc"))
     .filter((child): child is RichNode => child !== null);
   const doc: RichDoc = { type: "doc", content: content.length > 0 ? content : [{ type: "paragraph" }] };
   if (pictures && pictureIds(doc).length > MAX_PICTURES) throw new AppError(TOO_MANY_PICTURES);
@@ -241,6 +252,28 @@ export function pictureIds(doc: RichDoc | null | undefined): string[] {
   };
   walk(doc, 0);
   return ids;
+}
+
+/**
+ * The same text with every picture taken out and everything else exactly
+ * as it is: for an editor that takes no pictures and is handed a copy that
+ * holds one (it could not read the copy at all otherwise, and would open
+ * empty). A block left with nothing in it by that gets an empty line, as
+ * the editor would give it. Never throws; what cannot be read comes back
+ * as null.
+ */
+export function withoutPictures(doc: unknown): RichDoc | null {
+  const walk = (node: unknown, depth: number): RichNode | null => {
+    if (!isRecord(node) || typeof node.type !== "string" || depth > MAX_DEPTH + 1) return null;
+    if (node.type === PICTURE_TYPE) return null;
+    if (!Array.isArray(node.content)) return node as RichNode;
+    const content = node.content.map((child) => walk(child, depth + 1)).filter((child): child is RichNode => child !== null);
+    if (content.length === node.content.length) return { ...(node as RichNode), content };
+    return { ...(node as RichNode), content: content.length > 0 ? content : [{ type: "paragraph" }] };
+  };
+  if (!isRecord(doc) || doc.type !== "doc" || !Array.isArray(doc.content)) return null;
+  const cleaned = walk(doc, 0);
+  return cleaned ? { type: "doc", content: cleaned.content ?? [{ type: "paragraph" }] } : null;
 }
 
 /**

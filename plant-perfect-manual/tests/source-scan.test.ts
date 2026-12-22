@@ -146,8 +146,14 @@ function textInsideLinks(text: string): string[] {
   return found;
 }
 
+/** True when a file's source draws an `<img>` itself (a mention in a comment does not count). */
+function drawsAnImage(text: string): boolean {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  return /<img\b/.test(code);
+}
+
 describe("text that may hold pictures", () => {
-  it("is never drawn inside a link or a button, and pictures are drawn in two places only", async () => {
+  it("is never drawn inside a link or a button, and pictures are drawn by the text, the comparison and a document's own page only", async () => {
     const inside: string[] = [];
     const images: string[] = [];
     for (const file of await sourceFiles(SRC)) {
@@ -155,14 +161,23 @@ describe("text that may hold pictures", () => {
       const name = path.relative(process.cwd(), file).split(path.sep).join("/");
       inside.push(...textInsideLinks(text).map((what) => `${name}: ${what}`));
       // (`<img` drawn by a page; the editor writes its own through the text's schema.)
-      if (/<img\b/.test(text) && name.endsWith(".tsx")) images.push(name);
+      if (name.endsWith(".tsx") && drawsAnImage(text)) images.push(name);
     }
     expect(inside).toEqual([]);
-    // The text itself and the comparison of two versions. (A document's own page shows its file with its own piece.)
-    expect(images.filter((name) => name === "src/components/RichText.tsx" || name === "src/components/decisions/DiffView.tsx").sort()).toEqual([
+    // The whole list: a new place that draws a picture has to be looked at (no stored address, never inside a link) and added here.
+    expect(images.sort()).toEqual([
+      "src/app/(app)/documents/[id]/page.tsx",
       "src/components/RichText.tsx",
       "src/components/decisions/DiffView.tsx",
     ]);
+  });
+
+  it("the search for a drawn picture sees one in a page's markup, and not one that is only mentioned in a comment", () => {
+    expect(drawsAnImage('return <img src={address} alt="Picture" />;')).toBe(true);
+    expect(drawsAnImage("<div>\n  <img\n    src={address}\n  />\n</div>")).toBe(true);
+    expect(drawsAnImage("/**\n * A picture is a plain <img> on the file route.\n */\nexport const x = 1;")).toBe(false);
+    expect(drawsAnImage("// drawn as <img> elsewhere\nexport const x = 1;")).toBe(false);
+    expect(drawsAnImage("{/* an <img> used to stand here */}")).toBe(false);
   });
 
   it("the search notices text drawn inside a link, a button, and leaves text beside one alone", () => {

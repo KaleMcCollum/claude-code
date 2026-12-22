@@ -10,6 +10,7 @@ import {
   pictureIds,
   safeHref,
   sanitizeDoc,
+  withoutPictures,
 } from "@/lib/richtext";
 
 describe("checking rich text before it is saved", () => {
@@ -200,6 +201,76 @@ describe("pictures inside text", () => {
       { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [pic, para("b")] }] }] },
     ];
     expect(open(content).content).toEqual(content);
+  });
+
+  it("keeps a picture only where the editor puts one: dropped inside a line of words, a heading, straight inside a list or a table row, with the words on both sides exactly as typed", () => {
+    const pic = picture(ID);
+    const text = (words: string) => ({ type: "text", text: words });
+    const cleaned = open([
+      { type: "paragraph", content: [text("a "), pic, text(" b")] },
+      { type: "heading", attrs: { level: 2 }, content: [text("Head"), pic, text("ing")] },
+      { type: "bulletList", content: [pic, { type: "listItem", content: [para("item")] }] },
+      { type: "table", content: [pic, { type: "tableRow", content: [pic, { type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [para("cell")] }] }] },
+    ]);
+    expect(cleaned.content).toEqual([
+      { type: "paragraph", content: [text("a "), text(" b")] },
+      { type: "heading", attrs: { level: 2 }, content: [text("Head"), text("ing")] },
+      { type: "bulletList", content: [{ type: "listItem", content: [para("item")] }] },
+      { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [para("cell")] }] }] },
+    ]);
+    expect(pictureIds(cleaned)).toEqual([]);
+    expect(docToText(cleaned)).toBe("a  b\nHeading\nitem\ncell");
+    // Where a block of its own can stand it is kept: the text itself, a list item, a table cell and a table's heading cell.
+    const kept = [
+      pic,
+      { type: "orderedList", attrs: { start: 1 }, content: [{ type: "listItem", content: [para("a"), pic] }] },
+      { type: "table", content: [{ type: "tableRow", content: [{ type: "tableHeader", attrs: { colspan: 1, rowspan: 1 }, content: [pic] }, { type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [pic] }] }] },
+    ];
+    expect(open(kept).content).toEqual(kept);
+  });
+
+  it("never drops words that were sent inside a picture: they are kept as plain text, and that node is no picture", () => {
+    const words = "words inside a picture";
+    const asContent = { type: "picture", attrs: { documentId: ID }, content: [{ type: "text", text: words }] };
+    const asText = { type: "picture", attrs: { documentId: ID }, text: words };
+    const badId = { type: "picture", attrs: { documentId: "nothing" }, content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] };
+    for (const node of [asContent, asText, badId]) {
+      for (const options of [{ pictures: true }, {}]) {
+        const cleaned = sanitizeDoc({ type: "doc", content: [para("before"), node, para("after")] }, options);
+        expect(cleaned.content).toEqual([para("before"), para(words), para("after")]);
+        expect(docToText(cleaned)).toBe(`before\n${words}\nafter`);
+      }
+    }
+    // The editor's own picture holds none, and is kept as before.
+    expect(open([picture(ID)]).content).toEqual([{ type: "picture", attrs: { documentId: ID } }]);
+  });
+
+  it("takes the pictures out of a copy for an editor that takes none, and leaves every word and everything else as it is", () => {
+    const pic = picture(ID);
+    const cell = (content: unknown[]) => ({ type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content });
+    const marked = { type: "paragraph", content: [{ type: "text", text: "  two  spaces ", marks: [{ type: "bold" }] }] };
+    const doc = {
+      type: "doc",
+      content: [para("Words before."), pic, marked, { type: "bulletList", content: [{ type: "listItem", content: [para("item"), pic] }] }, { type: "table", content: [{ type: "tableRow", content: [cell([pic]), cell([para("b"), pic])] }] }],
+    };
+    const before = JSON.stringify(doc);
+    expect(withoutPictures(doc)).toEqual({
+      type: "doc",
+      content: [
+        para("Words before."),
+        marked,
+        { type: "bulletList", content: [{ type: "listItem", content: [para("item")] }] },
+        // (A cell that held only a picture gets the empty line the editor needs in it.)
+        { type: "table", content: [{ type: "tableRow", content: [cell([{ type: "paragraph" }]), cell([para("b")])] }] },
+      ],
+    });
+    // The copy that was handed in is not touched.
+    expect(JSON.stringify(doc)).toBe(before);
+    expect(withoutPictures({ type: "doc", content: [pic] })).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
+    const plain = { type: "doc", content: [para("x"), { type: "paragraph" }] };
+    expect(withoutPictures(plain)).toEqual(plain);
+    // What is no text at all comes back as nothing, never as an error.
+    for (const odd of [null, undefined, "text", 3, [], {}, { type: "doc" }, { type: "paragraph", content: [] }]) expect(withoutPictures(odd)).toBeNull();
   });
 
   it("names the documents a text shows: each once, in reading order", () => {
