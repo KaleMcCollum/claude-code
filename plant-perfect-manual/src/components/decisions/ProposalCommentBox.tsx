@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { addProposalCommentAction } from "@/app/(app)/proposals/actions";
 import { useDraftOwner } from "@/components/DraftOwner";
+import { usePicturesFor } from "@/components/TextPictures";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { proposalCommentDraftKey, useHasDraft } from "@/lib/drafts";
 import { EMPTY_DOC } from "@/lib/richtext";
@@ -14,6 +15,7 @@ import { EMPTY_DOC } from "@/lib/richtext";
 export function ProposalCommentBox({ proposalId }: { proposalId: string }) {
   const draftKey = proposalCommentDraftKey(useDraftOwner(), proposalId);
   const hasDraft = useHasDraft(draftKey);
+  const pictures = usePicturesFor("new text");
   const [opened, setOpened] = useState(false);
   const open = opened || hasDraft;
 
@@ -23,6 +25,7 @@ export function ProposalCommentBox({ proposalId }: { proposalId: string }) {
       initialDoc={EMPTY_DOC}
       draftKey={draftKey}
       label="Comment on this proposal"
+      pictures={pictures}
       saveLabel="Save comment"
       focusRequest={opened ? 1 : 0}
       onSave={(doc) => addProposalCommentAction(proposalId, doc)}

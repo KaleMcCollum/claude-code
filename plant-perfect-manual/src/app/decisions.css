@@ -227,6 +227,45 @@ a.btn-text {
   margin-left: 0.35em;
 }
 
+/* A picture in the compared text: small, on a line of its own, with the
+   words that say what happened to it above it. */
+.diff .diff-picture {
+  display: block;
+  margin: 8px 0;
+  white-space: normal;
+}
+
+.diff .diff-picture ins,
+.diff .diff-picture del {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+/* (The sentence itself is not crossed out: it says what was taken out.) */
+.diff .diff-picture del {
+  text-decoration: none;
+}
+
+.diff .diff-picture a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.diff .diff-picture img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 160px;
+}
+
+.diff .diff-picture.removed img {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+
 .diff-key {
   margin: 10px 0 0;
   padding-top: 8px;

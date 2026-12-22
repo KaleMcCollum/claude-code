@@ -603,13 +603,18 @@ describe("pictures in a comparison of two versions", () => {
 
   it("a text that already holds the marking character gets another one", () => {
     const first = String.fromCodePoint(0xe000);
-    const before = docOf(para(`A logo ${first} from an old font`), para("end"));
-    const after = docOf(para(`A logo ${first} from an old font`), pic(A), para("end"));
+    // Words that look exactly like a picture written with the first marker: they are words, and stay words.
+    const typed = `${first}${B}${first}`;
+    const before = docOf(para(`A logo ${typed} from an old font`), para("end"));
+    const after = docOf(para(`A logo ${typed} from an old font`), pic(A), para("end"));
     const parts = expectRebuilt(before, after, String.fromCodePoint(0xe001));
     expect(parts.filter((p) => p.picture !== undefined)).toEqual([{ kind: "added", text: "", picture: A }]);
-    expect(parts.map((p) => p.text).join("")).toContain(first);
-    // The character in the words of only one side counts too.
-    expectRebuilt(docOf(para("plain"), pic(A)), docOf(para(`now ${first}`), pic(A)), String.fromCodePoint(0xe001));
+    expect(parts.map((p) => p.text).join("")).toContain(typed);
+    // The character in the words of only one side counts too, whichever side.
+    const taken = expectRebuilt(docOf(para(`was ${typed}`), pic(A)), docOf(para("plain"), pic(A)), String.fromCodePoint(0xe001));
+    expect(taken.filter((p) => p.picture !== undefined)).toEqual([{ kind: "same", text: "", picture: A }]);
+    const put = expectRebuilt(docOf(para("plain"), pic(A)), docOf(para(`now ${typed}`), pic(A)), String.fromCodePoint(0xe001));
+    expect(put.filter((p) => p.picture !== undefined)).toEqual([{ kind: "same", text: "", picture: A }]);
   });
 
   it("without pictures the parts are exactly what they were", () => {

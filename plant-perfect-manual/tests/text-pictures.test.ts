@@ -322,19 +322,26 @@ describe("official text and proposals", () => {
     await saveOfficial(kale, signage, docOf(para("Pylon sign."), pic(two)));
     expect(await uses(one)).toEqual([`past official: 5.2 Signage, version 1 -> /sections/${signage}/history`]);
     expect(await uses(two)).toEqual([`live official: Official text of 5.2 Signage -> /sections/${signage}`]);
+    // What is in use right now comes first, whatever kind of text it is.
+    const later = await addNote(kale, { body: docOf(pic(one)) });
+    expect(await uses(one)).toEqual([
+      `live note: Note by Kale, ${formatDateKey(later.logDate)} -> /daily-log/${later.logDate}#note-${later.id}`,
+      `past official: 5.2 Signage, version 1 -> /sections/${signage}/history`,
+    ]);
+    await removeNote(kale, later.id);
     const versions = await asSystem((db) => listVersions(db, signage));
     expect(versions.map((version) => pictureIds(version.content))).toEqual([[two], [one]]);
 
     // Neither can be removed: one is shown now, the other by an earlier version.
     expect(await refusal(removeDocument(kale, two))).toBe(shownInTextSentence([{ kind: "official", label: "Official text of 5.2 Signage", href: "", live: true }]));
-    expect(await refusal(removeDocument(casey, one))).toContain("(5.2 Signage, version 1)");
+    expect(await refusal(removeDocument(casey, one))).toContain("(5.2 Signage, version 1 and 1 more)");
     expect((await stored(one)).removedAt).toBeNull();
 
     // Restoring version 1 brings its picture back as version 3.
     const v1 = versions.find((version) => version.version === 1)!;
     expect(await restoreVersion(kale, signage, v1.id, { currentVersionId: versions[0].id })).toEqual({ version: 3 });
     expect(pictureIds((await asSystem((db) => loadOfficial(db, signage)))!.content)).toEqual([one]);
-    expect(await uses(one)).toEqual([`live official: Official text of 5.2 Signage -> /sections/${signage}`]);
+    expect(await uses(one, { removedNotes: false })).toEqual([`live official: Official text of 5.2 Signage -> /sections/${signage}`]);
     expect(await uses(two)).toEqual([`past official: 5.2 Signage, version 2 -> /sections/${signage}/history`]);
   });
 

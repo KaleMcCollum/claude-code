@@ -1077,3 +1077,9 @@ a.upload-name:hover {
     margin-left: -8px;
   }
 }
+
+/* In place of Remove on the page of a picture that a text shows. */
+.record-actions .stays-in-documents {
+  align-self: center;
+  font-size: 14px;
+}

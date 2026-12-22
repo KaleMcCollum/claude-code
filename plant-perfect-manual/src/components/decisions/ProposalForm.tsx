@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useId, useRef, useState, useTransition } from "react";
 import { createProposalAction, editProposalAction } from "@/app/(app)/proposals/actions";
 import { useDraftOwner } from "@/components/DraftOwner";
+import { usePicturesFor } from "@/components/TextPictures";
 import type { EditorControl } from "@/components/RichTextEditor";
 import { BUSINESS_CHOICES, matchesSection } from "@/components/notes/NoteSortForm";
 import type { SectionOption } from "@/components/notes/data";
@@ -140,6 +141,7 @@ export function ProposalForm({
   const router = useRouter();
   const ids = useId();
   const owner = useDraftOwner();
+  const pictures = usePicturesFor("stored text");
   const editing = mode === "edit";
 
   // Everything the person fills in is held here, in the open page. When a
@@ -522,6 +524,7 @@ export function ProposalForm({
                 initialDoc={startDoc ?? EMPTY_DOC}
                 draftKey={draftKey}
                 label="Proposed official text"
+                pictures={pictures}
                 onReady={editorReady}
                 onChosen={choiceMade}
                 baseId={baseId}

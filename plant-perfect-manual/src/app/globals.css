@@ -687,6 +687,56 @@ p {
   margin-bottom: 0;
 }
 
+/* A picture inside text (a document of the library): on a line of its own,
+   never wider than the text and never taller than most of the screen, at
+   its own size when it is smaller. A tap opens the document's page. */
+.rich .rt-picture {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 4px 0 12px;
+}
+
+.rich .rt-picture img,
+.ProseMirror img.rt-picture-img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 70vh;
+}
+
+.ProseMirror img.rt-picture-img {
+  margin: 4px 0 12px;
+  cursor: pointer;
+}
+
+/* In a table cell a percentage has nothing to hold on to (the cell would
+   grow with the picture), so the screen's width bounds it there. */
+.rich td .rt-picture img,
+.rich th .rt-picture img,
+.ProseMirror td img.rt-picture-img,
+.ProseMirror th img.rt-picture-img {
+  max-width: min(100%, 60vw);
+}
+
+/* The picture that is selected in the editor: the one accent. */
+.ProseMirror img.rt-picture-img.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The line that stands where a picture is on its way to. It is not part of the text. */
+.ProseMirror .rt-sending {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  white-space: normal;
+}
+
 .ProseMirror .selectedCell {
   background: #e6f0f0;
 }

@@ -19,6 +19,7 @@ import { commentDraftKey, noteDraftKey, useHasDraft } from "@/lib/drafts";
 import { todoFromNotePath, todoPath } from "@/lib/record-fields";
 import { EMPTY_DOC } from "@/lib/richtext";
 import { useDraftOwner } from "../DraftOwner";
+import { usePicturesFor } from "../TextPictures";
 import { RichText } from "../RichText";
 import { NOT_SENT, NoteEditor } from "./NoteEditor";
 import { NoteSortForm } from "./NoteSortForm";
@@ -97,6 +98,8 @@ export function NoteBlock({
 
   // Unsaved typing this person left on this device comes straight back.
   const owner = useDraftOwner();
+  const picturesInNote = usePicturesFor("stored text");
+  const picturesInComment = usePicturesFor("new text");
   const editKey = noteDraftKey(owner, note.id);
   const commentKey = commentDraftKey(owner, note.id);
   const editDraft = useHasDraft(editKey);
@@ -158,6 +161,7 @@ export function NoteBlock({
           initialDoc={note.body}
           draftKey={editKey}
           label={`Edit ${label}`}
+          pictures={picturesInNote}
           saveLabel="Save"
           focusRequest={opened === "edit" ? 1 : 0}
           onSave={(doc) => editNoteAction(note.id, doc)}
@@ -328,6 +332,7 @@ export function NoteBlock({
               initialDoc={EMPTY_DOC}
               draftKey={commentKey}
               label={`Comment on ${label}`}
+              pictures={picturesInComment}
               saveLabel="Save comment"
               focusRequest={opened === "comment" ? 1 : 0}
               onSave={(doc) => addCommentAction(note.id, doc)}

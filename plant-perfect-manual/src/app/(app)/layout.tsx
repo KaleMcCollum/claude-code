@@ -1,6 +1,7 @@
 import { DraftOwner } from "@/components/DraftOwner";
 import { SamePerson } from "@/components/SamePerson";
 import { Sidebar, type TreeItem } from "@/components/Sidebar";
+import { MayAddPictures } from "@/components/TextPictures";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/permissions";
@@ -29,6 +30,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // Text typed and not yet saved is kept on the device under this person's
     // id, so it is only ever offered back to them.
     <DraftOwner userId={user.id}>
+      {/* Whoever may manage records may put pictures into text; the editors read it from here. */}
+      <MayAddPictures allowed={can(user, "manage_records")}>
       {/* If someone else signs in from another page of this browser, this page loads itself again. */}
       <SamePerson userId={user.id} />
       <div className="shell">
@@ -44,6 +47,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div className="page">{children}</div>
         </main>
       </div>
+      </MayAddPictures>
     </DraftOwner>
   );
 }

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { addNoteAction } from "@/app/(app)/daily-log/actions";
 import { useDraftOwner } from "@/components/DraftOwner";
+import { usePicturesFor } from "@/components/TextPictures";
 import { newNoteDraftKey, useHasDraft } from "@/lib/drafts";
 import { EMPTY_DOC, type RichDoc } from "@/lib/richtext";
 import { NoteEditor, preloadNoteEditor } from "./NoteEditor";
@@ -28,6 +29,7 @@ export function NoteEntry({ pageDate, noteCount }: Props) {
   const asked = useSearchParams().get("new") === "1";
   // The note this person was typing on this device and has not saved.
   const draftKey = newNoteDraftKey(useDraftOwner());
+  const pictures = usePicturesFor("new text");
   const hasDraft = useHasDraft(draftKey);
   const [open, setOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -83,6 +85,7 @@ export function NoteEntry({ pageDate, noteCount }: Props) {
           initialDoc={EMPTY_DOC}
           draftKey={draftKey}
           label="New note"
+          pictures={pictures}
           saveLabel="Save"
           focusRequest={focusRequest}
           onSave={save}

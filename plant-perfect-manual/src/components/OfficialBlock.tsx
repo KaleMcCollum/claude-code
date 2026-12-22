@@ -6,6 +6,7 @@ import { useState } from "react";
 import { saveOfficialAction } from "@/app/(app)/sections/actions";
 import { officialDraftKey, useHasDraft } from "@/lib/drafts";
 import { useDraftOwner } from "./DraftOwner";
+import { usePicturesFor } from "./TextPictures";
 import { EMPTY_DOC, type RichDoc } from "@/lib/richtext";
 
 // The editor is only downloaded when someone presses "Edit official",
@@ -36,6 +37,7 @@ export function OfficialBlock({ sectionId, doc, versionId, canEdit, canPropose, 
   const [editing, setEditing] = useState(false);
   // A copy of unsaved text is kept for the person who typed it, nobody else.
   const draftKey = officialDraftKey(useDraftOwner(), sectionId);
+  const pictures = usePicturesFor("stored text");
   const hasDraft = useHasDraft(draftKey);
 
   return (
@@ -62,6 +64,7 @@ export function OfficialBlock({ sectionId, doc, versionId, canEdit, canPropose, 
           initialDoc={doc ?? EMPTY_DOC}
           draftKey={draftKey}
           label="Official text"
+          pictures={pictures}
           saveLabel="Save as official"
           note="Saving makes this official right away, approved by you alone. The other Owner will see it flagged on Today. To ask for approval first, use Propose a change."
           // The editor remembers which version its text was typed against,

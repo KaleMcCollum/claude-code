@@ -17,6 +17,7 @@ import { DOCUMENT_FACT_LABELS, DOCUMENT_LABELS, loadDocument, noPreviewWords } f
 import { can } from "@/lib/permissions";
 import { canEditRecord, historyLine, removedLine } from "@/lib/records";
 import { loadTree } from "@/lib/sections";
+import { STAYS_IN_DOCUMENTS } from "@/lib/text-picture-uses";
 import { formatDateTime } from "@/lib/time";
 import { removeDocumentAction, restoreDocumentAction, takeOffDocumentAction } from "../actions";
 
@@ -25,7 +26,8 @@ type PageProps = { params: Promise<{ id: string }> };
 const loadPage = cache(async (id: string) => {
   const user = await requireUser();
   return asUser(user.id, async (tx) => {
-    const document = await loadDocument(tx, id);
+    // (What stands in a removed note is listed for people who are shown removed notes: those who may write notes.)
+    const document = await loadDocument(tx, id, { removedNotes: can(user, "write_notes") });
     // A removed document's page is for people who may manage records only, as its file is.
     if (!document || (document.removedAt && !can(user, "manage_records"))) return null;
     return { user, document, sections: toSectionOptions(await loadTree(tx)) };
@@ -115,11 +117,16 @@ export default async function DocumentPage({ params }: PageProps) {
           <Link className="btn" href={`${document.path}/edit`}>
             Edit
           </Link>
-          <RemoveButton
-            question="Remove this document? It is hidden, not deleted, and can be restored from the list of documents. Until then it is also hidden on every note, quote, payment, proposal and section it was added to."
-            yes="Remove document"
-            action={removeDocumentAction.bind(null, document.id)}
-          />
+          {/* A picture that a text shows stays in Documents: the sentence stands where Remove would. (The rule refuses a press from a page opened earlier.) */}
+          {document.textUses.length > 0 ? (
+            <span className="muted stays-in-documents">{STAYS_IN_DOCUMENTS}</span>
+          ) : (
+            <RemoveButton
+              question="Remove this document? It is hidden, not deleted, and can be restored from the list of documents. Until then it is also hidden on every note, quote, payment, proposal and section it was added to."
+              yes="Remove document"
+              action={removeDocumentAction.bind(null, document.id)}
+            />
+          )}
         </div>
       )}
 
@@ -199,6 +206,20 @@ export default async function DocumentPage({ params }: PageProps) {
           </RecordList>
         )}
       </section>
+
+      {/* The texts this picture stands in: read from the texts themselves, and drawn only when there are any. */}
+      {document.textUses.length > 0 && (
+        <section className="block" aria-labelledby="document-text-heading">
+          <div className="block-head">
+            <h2 id="document-text-heading">Shown in text ({document.textUses.length})</h2>
+          </div>
+          <RecordList label="Shown in text">
+            {document.textUses.map((use, index) => (
+              <RecordRow key={index} href={use.href} title={use.label} />
+            ))}
+          </RecordList>
+        </section>
+      )}
     </article>
   );
 }

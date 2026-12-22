@@ -2,13 +2,24 @@
 
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableKit } from "@tiptap/extension-table";
-import { EditorState, Plugin } from "@tiptap/pm/state";
-import { EditorContent, Extension, useEditor, useEditorState } from "@tiptap/react";
+import type { Node as TextNode } from "@tiptap/pm/model";
+import { EditorState, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { type Editor, EditorContent, Extension, Node, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { uploadFile } from "@/components/records/upload";
 import type { ActionResult } from "@/lib/actions";
 import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
-import { type RichDoc, isEmptyDoc } from "@/lib/richtext";
+import {
+  PICTURE_ALT,
+  PICTURE_INPUT_ACCEPT,
+  PICTURE_INPUT_TYPES,
+  documentFilePath,
+  documentIdOfFileAddress,
+  notAPictureForText,
+} from "@/lib/record-fields";
+import { PICTURE_TYPE, type RichDoc, isEmptyDoc, pictureIdOf } from "@/lib/richtext";
 
 /**
  * The one text editor used everywhere text is entered.
@@ -44,7 +55,135 @@ const HoldWhileSaving = Extension.create({
   },
 });
 
-const extensions = [
+/**
+ * A picture inside the text (Phase 4, slice 5): a block on a line of its
+ * own that names a document of the library by its id and holds nothing
+ * else. It is drawn from the app's one file address. No address is ever
+ * part of the text: not for a moment while a picture is being sent, and
+ * not from a paste.
+ *
+ * It reads itself back only from a picture that names a document: one
+ * copied from a text of the app (`data-document-id`, which the editor and
+ * `<RichText>` both write), or one copied with the browser's own "Copy
+ * image", whose address is exactly the app's own address of a document's
+ * file. The same document is then named a second time; nothing is sent.
+ * Every other pasted picture is dropped, and the words around it are kept.
+ */
+function documentOfPastedPicture(element: HTMLElement): string | null {
+  const named = pictureIdOf({ type: PICTURE_TYPE, attrs: { documentId: element.getAttribute("data-document-id") } });
+  if (named) return named;
+  const address = element.getAttribute("src");
+  return address ? documentIdOfFileAddress(address, window.location.origin) : null;
+}
+
+const Picture = Node.create({
+  name: PICTURE_TYPE,
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: false,
+  addAttributes() {
+    return {
+      documentId: {
+        default: null,
+        parseHTML: (element) => documentOfPastedPicture(element),
+        // (Written by `renderHTML` below, with the address that goes with it.)
+        renderHTML: () => ({}),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "img", getAttrs: (element) => (documentOfPastedPicture(element) ? null : false) }];
+  },
+  renderHTML({ node }) {
+    const id = String(node.attrs.documentId ?? "");
+    return ["img", { class: "rt-picture-img", "data-document-id": id, src: documentFilePath(id), alt: PICTURE_ALT, draggable: "false" }];
+  },
+});
+
+/**
+ * Where a picture is on its way to: a line reading "Sending picture…"
+ * that stands at its place and moves with the text while the person goes
+ * on typing. It is drawn over the text, never part of it: it is not in
+ * what is saved and not in the copy kept on the device. When its place is
+ * deleted (or the whole text replaced) it goes with it, and the picture is
+ * then not put in.
+ */
+type SendingChange = { add: { id: number; pos: number } } | { remove: number };
+const sendingKey = new PluginKey<DecorationSet>("sendingPicture");
+const SendingPicture = Extension.create({
+  name: "sendingPicture",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<DecorationSet>({
+        key: sendingKey,
+        state: {
+          init: () => DecorationSet.empty,
+          apply(transaction, current) {
+            let set = current.map(transaction.mapping, transaction.doc);
+            const change = transaction.getMeta(sendingKey) as SendingChange | undefined;
+            if (change && "add" in change) {
+              const line = document.createElement("div");
+              line.className = "rt-sending";
+              line.setAttribute("role", "status");
+              line.textContent = "Sending picture\u2026";
+              set = set.add(transaction.doc, [Decoration.widget(change.add.pos, line, { id: change.add.id, side: -1 })]);
+            } else if (change) {
+              set = set.remove(set.find(undefined, undefined, (spec) => spec.id === change.remove));
+            }
+            return set;
+          },
+        },
+        props: {
+          decorations(state) {
+            return sendingKey.getState(state);
+          },
+        },
+      }),
+    ];
+  },
+});
+
+/** Where the line of a picture that is being sent stands right now; null when it is gone. */
+function sendingPlace(editor: Editor, id: number): number | null {
+  const [found] = sendingKey.getState(editor.state)?.find(undefined, undefined, (spec) => spec.id === id) ?? [];
+  return found ? found.from : null;
+}
+
+/**
+ * Where a new picture goes, as a block of its own: above the line the
+ * cursor is in when that line is empty (the empty line stays under it, to
+ * go on typing), otherwise under the block the cursor is in. In a list
+ * item, whose first block has to be a paragraph, it goes under. `at`: a
+ * place in the text (where a file was dropped), instead of the cursor.
+ */
+function placeForPicture(doc: TextNode, at: number): number {
+  const type = doc.type.schema.nodes[PICTURE_TYPE];
+  const fits = (pos: number) => {
+    const $pos = doc.resolve(pos);
+    return $pos.parent.canReplaceWith($pos.index(), $pos.index(), type);
+  };
+  const $at = doc.resolve(Math.min(Math.max(at, 0), doc.content.size));
+  if ($at.depth > 0 && $at.parent.isTextblock) {
+    const before = $at.before();
+    const after = $at.after();
+    if ($at.parent.content.size === 0 && fits(before)) return before;
+    if (fits(after)) return after;
+  } else if (fits($at.pos)) {
+    return $at.pos;
+  }
+  return doc.content.size;
+}
+
+/** True when what was pasted or dropped holds words (as text or as a page's markup). */
+function holdsText(data: DataTransfer): boolean {
+  return data.types.includes("text/html") || data.types.includes("text/plain");
+}
+
+const STILL_SENDING = "A picture is still being sent. Wait a moment, then save.";
+const ONE_AT_A_TIME = "Add pictures one at a time.";
+
+const baseExtensions = [
   StarterKit.configure({
     blockquote: false,
     code: false,
@@ -64,6 +203,17 @@ const extensions = [
   TableKit.configure({ table: { resizable: false } }),
   HoldWhileSaving,
 ];
+
+/**
+ * What the editor accepts, one fixed list per place (never built while
+ * drawing): no pictures (the notes of a record), pictures that are there
+ * already (`keep`), and pictures that can be added (`add`).
+ */
+const EXTENSIONS = {
+  none: baseExtensions,
+  keep: [...baseExtensions, Picture],
+  add: [...baseExtensions, Picture, SendingPicture],
+};
 
 /**
  * How a surrounding form reads the text when the editor sits inside it
@@ -118,6 +268,15 @@ type Shared = {
    * proposal was last changed"), `heading` above `currentText`.
    */
   baseWords?: { name: string; heading: string };
+  /**
+   * Pictures inside the text. Left out: the place takes none (a pasted
+   * picture is dropped, the words are kept). `"add"`: the person may put
+   * pictures in ("Picture" among the formatting buttons, a pasted or
+   * dropped picture file). `"keep"`: pictures already in the text stay and
+   * can be taken out, none can be added; for someone who may not manage
+   * records, in an editor that opens on stored text. The page decides.
+   */
+  pictures?: "add" | "keep";
 };
 
 /** The usual way: the editor has its own Save and Cancel buttons. */
@@ -228,6 +387,7 @@ export default function RichTextEditor({
   baseId,
   currentText,
   baseWords = OFFICIAL_TEXT_WORDS,
+  pictures,
 }: Props) {
   // Inside a form: the form has the button, this is only the text.
   const insideForm = onReady !== undefined;
@@ -264,9 +424,18 @@ export default function RichTextEditor({
   // A new note or comment starts from nothing: there is no saved text to go
   // back to, and an empty box is not worth keeping a safety copy of.
   const startsEmpty = compact && isEmptyDoc(initialDoc);
+  // The picture that is on its way (its number), read by Save, by the form's
+  // button and by "Picture" at the moment of the press. Null: none.
+  const sendingRef = useRef<number | null>(null);
+  const sendingCount = useRef(0);
+  const [sending, setSending] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const addPictureRef = useRef<(files: File[], at?: number) => void>(() => {});
+  // One file that was pasted or dropped, with no words beside it.
+  const filesAlone = (data: DataTransfer | null): File[] => (data && data.files.length > 0 && !holdsText(data) ? [...data.files] : []);
 
   const editor = useEditor({
-    extensions,
+    extensions: EXTENSIONS[pictures ?? "none"],
     // Never turn typed or pasted characters into formatting. Without this the
     // editor would, for example, swallow the asterisks in "12 * 4 * 2" and make
     // the 4 italic. Words must be stored exactly as typed; formatting comes
@@ -287,6 +456,31 @@ export default function RichTextEditor({
           return true;
         }
         return false;
+      },
+      // A picture file pasted with no words beside it (a screenshot) goes
+      // the way a chosen file goes. A paste that holds words is left to the
+      // editor exactly as before, whatever file comes with it: text copied
+      // from Word or Excel arrives with a picture of itself, and the words
+      // are what was meant.
+      handlePaste: (_view, event) => {
+        const files = pictures === "add" ? filesAlone(event.clipboardData) : [];
+        if (files.length === 0) return false;
+        event.preventDefault();
+        addPictureRef.current(files);
+        return true;
+      },
+      // A file dropped onto the text never makes the browser leave the page
+      // (and lose what was typed). Where pictures can be added it is sent.
+      // Something dragged inside the editor is the editor's own business.
+      handleDrop: (view: EditorView, event, _slice, moved) => {
+        if (moved || view.dragging) return false;
+        const files = filesAlone(event.dataTransfer);
+        if (files.length === 0) return false;
+        event.preventDefault();
+        if (pictures === "add") {
+          addPictureRef.current(files, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+        }
+        return true;
       },
     },
     onUpdate: ({ editor: current }) => {
@@ -348,6 +542,7 @@ export default function RichTextEditor({
             checks: e.isActive("taskList"),
             link: e.isActive("link"),
             table: e.isActive("table"),
+            picture: pictures !== undefined && e.isActive(PICTURE_TYPE),
             canUndo: e.can().undo(),
             canRedo: e.can().redo(),
           }
@@ -375,7 +570,8 @@ export default function RichTextEditor({
         return docOf(editor);
       },
       getBase: () => baseRef.current ?? null,
-      problem: () => (outOfDate ? CHOOSE_FIRST : null),
+      // (Asked at the moment of the form's press: the picture on its way is read then.)
+      problem: () => (sendingRef.current !== null ? STILL_SENDING : outOfDate ? CHOOSE_FIRST : null),
       saved: () => {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
@@ -387,6 +583,12 @@ export default function RichTextEditor({
 
   const save = () => {
     if (!editor || saving || !onSave) return;
+    // Nothing is saved without a picture that is still on its way, and it
+    // does not land in the next note either.
+    if (sendingRef.current !== null) {
+      setError(STILL_SENDING);
+      return;
+    }
     if (outOfDate) {
       setError(CHOOSE_FIRST);
       return;
@@ -451,6 +653,8 @@ export default function RichTextEditor({
   const startOver = () => {
     if (!editor) return;
     stopTimer();
+    // A picture on its way was chosen for the text that is thrown away here: it is not put in.
+    if (sendingRef.current !== null) editor.view.dispatch(editor.state.tr.setMeta(sendingKey, { remove: sendingRef.current }));
     editor.commands.setContent(initialDoc, { emitUpdate: false });
     clearDraft(draftKey);
     setRestoredAt(null);
@@ -472,6 +676,63 @@ export default function RichTextEditor({
     setError(null);
     keepCopy(draftKey, docOf(editor), startsEmpty, baseId);
     onChosen?.();
+  };
+
+  /**
+   * Send one picture file and put it into the text. Nothing is put in until
+   * the app has answered with the document it wrote down: until then only
+   * a line that is not part of the text stands at its place. It goes in
+   * only if that line is still there (the place was not deleted, the text
+   * not started over, the editor not closed); otherwise the picture is
+   * simply a document nobody uses yet.
+   */
+  const addPicture = async (files: File[], at?: number) => {
+    if (!editor || editor.isDestroyed || pictures !== "add" || sendingRef.current !== null || saving) return;
+    const [file, ...rest] = files;
+    if (!file) return;
+    // Said before a byte is sent, where the browser knows what the file is. (The app decides from the file itself.)
+    if (file.type !== "" && !PICTURE_INPUT_TYPES.includes(file.type)) {
+      setError(notAPictureForText(file.name));
+      return;
+    }
+    const id = (sendingCount.current += 1);
+    const pos = placeForPicture(editor.state.doc, at ?? editor.state.selection.from);
+    editor.view.dispatch(editor.state.tr.setMeta(sendingKey, { add: { id, pos } }));
+    sendingRef.current = id;
+    setSending(true);
+    setError(rest.length > 0 ? ONE_AT_A_TIME : null);
+    const result = await uploadFile(file, undefined, { forText: true });
+    sendingRef.current = null;
+    setSending(false);
+    if (editor.isDestroyed) return;
+    const place = sendingPlace(editor, id);
+    if (place === null) return;
+    const done = editor.state.tr.setMeta(sendingKey, { remove: id });
+    if (!result.ok) {
+      editor.view.dispatch(done);
+      setError(result.error);
+      return;
+    }
+    // One step, so Undo takes the picture out again in one.
+    done.insert(place, editor.schema.nodes[PICTURE_TYPE].create({ documentId: result.id }));
+    done.setSelection(Selection.near(done.doc.resolve(Math.min(place + 1, done.doc.content.size)), 1));
+    editor.view.dispatch(done.scrollIntoView());
+  };
+  useEffect(() => {
+    addPictureRef.current = (files, at) => void addPicture(files, at);
+  });
+
+  /** "Picture": open the phone's or computer's own chooser. */
+  const choosePicture = () => {
+    if (!editor || sendingRef.current !== null) return;
+    // A phone may throw the page away while its camera is open: what was
+    // typed a moment ago goes into the copy on the device first. Text nobody
+    // touched gets no copy (it would later be taken for the person's own changes).
+    if (timer.current) {
+      stopTimer();
+      keepCopy(draftKey, docOf(editor), startsEmpty, baseRef.current);
+    }
+    fileInput.current?.click();
   };
 
   const openLink = () => {
@@ -617,6 +878,20 @@ export default function RichTextEditor({
             undefined,
             active.table,
           )}
+          {pictures === "add" && (
+            // (Written out, not through `tool`: its press reads what is being sent at that moment.)
+            <button
+              type="button"
+              className="tool"
+              title="Add a picture"
+              aria-label="Add a picture"
+              disabled={saving || sending}
+              onMouseDown={keepCursor}
+              onClick={choosePicture}
+            >
+              Picture
+            </button>
+          )}
           <span className="tool-group-end">
             {tool("Undo", "Undo", () => editor.chain().focus().undo().run(), undefined, !active.canUndo)}
             {tool("Redo", "Redo", () => editor.chain().focus().redo().run(), undefined, !active.canRedo)}
@@ -663,7 +938,32 @@ export default function RichTextEditor({
           </div>
         )}
 
+        {active.picture && (
+          // A phone shows no keyboard for a picture that is selected, so there is a button to take it out.
+          <div className="toolbar-extra" role="toolbar" aria-label="Picture">
+            <span className="muted">Picture:</span>
+            {tool("Remove picture", "Take this picture out of the text", () => editor.chain().focus().deleteSelection().run())}
+          </div>
+        )}
+
         <EditorContent editor={editor} />
+        {pictures === "add" && (
+          // The second file input of the app (the other is in `useUploads`): one picture, for this text.
+          <input
+            ref={fileInput}
+            type="file"
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+            accept={PICTURE_INPUT_ACCEPT}
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              // (Emptied, so that the same file can be chosen again.)
+              event.target.value = "";
+              void addPicture(files);
+            }}
+          />
+        )}
       </div>
 
       {error && (

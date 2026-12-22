@@ -1,5 +1,6 @@
 import { RichText } from "@/components/RichText";
-import { compareDocs } from "@/lib/diff";
+import { type DiffPart, compareDocs, partsForDrawing } from "@/lib/diff";
+import { PICTURE_ALT, documentFilePath, documentPath } from "@/lib/record-fields";
 import type { RichDoc } from "@/lib/richtext";
 
 type Props = {
@@ -56,6 +57,27 @@ function Changed({ kind, text, touches }: { kind: "added" | "removed"; text: str
 }
 
 /**
+ * A picture inside the compared text, small, on a line of its own, leading
+ * to its document's page. One that was added has the words "Picture added"
+ * above it, one that was taken out "Picture taken out" and is drawn at
+ * half strength; one that stayed has no words. The marks are words, never
+ * colour alone.
+ */
+function ChangedPicture({ kind, documentId }: { kind: DiffPart["kind"]; documentId: string }) {
+  return (
+    <span className={`diff-picture ${kind}`}>
+      {kind === "added" && <ins>Picture added</ins>}
+      {kind === "removed" && <del>Picture taken out</del>}
+      <a href={documentPath(documentId)}>
+        {/* Served by the app itself, only to people who are signed in: a plain picture, nothing to optimize. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={documentFilePath(documentId)} alt={PICTURE_ALT} loading="lazy" decoding="async" draggable={false} />
+      </a>
+    </span>
+  );
+}
+
+/**
  * What changed between two versions of official text, word by word, in
  * reading order: words taken out are crossed out in gray, words added are
  * underlined. Used on a proposal's page and in version history, so both
@@ -102,14 +124,18 @@ export function DiffView({
     );
   }
 
+  // (A picture is a block of its own: the line breaks around it are not drawn a second time.)
+  const parts = partsForDrawing(comparison.parts);
   return (
     <div className="diff-box">
       <p className="diff">
-        {comparison.parts.map((part, index) => {
+        {parts.map((part, index) => {
+          if (part.picture !== undefined) return <ChangedPicture key={index} kind={part.kind} documentId={part.picture} />;
           if (part.kind === "same") return <span key={index}>{part.text}</span>;
-          const before = comparison.parts[index - 1];
+          const before = parts[index - 1];
           // Straight after another changed piece that does not end in a space or a line break.
-          const touches = before !== undefined && before.kind !== "same" && !/\s$/.test(before.text);
+          const touches =
+            before !== undefined && before.picture === undefined && before.kind !== "same" && !/\s$/.test(before.text);
           return <Changed key={index} kind={part.kind} text={part.text} touches={touches} />;
         })}
       </p>

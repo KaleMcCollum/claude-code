@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
-import { type RichDoc, type RichNode, safeHref } from "@/lib/richtext";
+import { PICTURE_ALT, documentFilePath, documentPath } from "@/lib/record-fields";
+import { PICTURE_TYPE, type RichDoc, type RichNode, pictureIdOf, safeHref } from "@/lib/richtext";
 
 /**
  * Shows a saved rich text document. Each kind of block is drawn by this code
  * (no raw HTML is ever inserted), and the words are shown exactly as stored.
+ *
+ * A picture inside the text is drawn from its document's id alone: the
+ * file comes from the app's one file address, and a tap opens the
+ * document's page. So this piece is never placed inside a link or a
+ * button (a picture is itself a link).
  */
 export function RichText({ doc }: { doc: RichDoc }) {
   // The editor always leaves an empty line after a table or list so the
@@ -116,7 +122,35 @@ function renderNode(node: RichNode, key: number): ReactNode {
           {children()}
         </td>
       );
+    case PICTURE_TYPE: {
+      const id = pictureIdOf(node);
+      return id ? <TextPicture key={key} documentId={id} /> : null;
+    }
     default:
       return null;
   }
+}
+
+/**
+ * A picture of the library standing in a text: the file itself, never
+ * wider than the text, leading to the document's page (its name, its size
+ * and Download are there). `data-document-id` is what the editor reads
+ * when a picture is copied from a page and pasted into a text: the same
+ * document, named a second time.
+ */
+export function TextPicture({ documentId }: { documentId: string }) {
+  return (
+    <a className="rt-picture" href={documentPath(documentId)}>
+      {/* Served by the app itself, only to people who are signed in: a plain picture, nothing to optimize. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={documentFilePath(documentId)}
+        alt={PICTURE_ALT}
+        data-document-id={documentId}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+      />
+    </a>
+  );
 }
