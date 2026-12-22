@@ -3157,7 +3157,7 @@ async function main() {
   await kale.getByRole("heading", { level: 1, name: "Patio wall.png" }).waitFor();
   const shownInText = (page) => page.getByRole("region", { name: /^Shown in text/ });
   const shownRows = async (page) => (await rowsOf(shownInText(page).getByRole("list"))).join(" || ");
-  check("a click on the picture opens its document's page, which says which text shows it", (await shownInText(kale).getByRole("heading", { level: 2 }).innerText()) === "Shown in text (1)" && (await shownRows(kale)).startsWith(`Note by Kale, ${today()}`) && (await leadsTo(shownInText(kale).getByRole("link"))).startsWith(`/daily-log/${dateKey(new Date())}#note-`), `${await saysOf(shownInText(kale).getByRole("heading", { level: 2 }))} / ${await shownRows(kale)} / ${await leadsTo(shownInText(kale).getByRole("link"))}`);
+  check("a click on the picture opens its document's page, which says which text shows it", (await saysOf(shownInText(kale).getByRole("heading", { level: 2 }))) === "Shown in text (1)" && (await shownRows(kale)).startsWith(`Note by Kale, ${today()}`) && (await leadsTo(shownInText(kale).getByRole("link"))).startsWith(`/daily-log/${dateKey(new Date())}#note-`), `${await saysOf(shownInText(kale).getByRole("heading", { level: 2 }))} / ${await shownRows(kale)} / ${await leadsTo(shownInText(kale).getByRole("link"))}`);
   check("a picture that a text shows has no Remove: a sentence says why in its place", (await mainOf(kale).getByRole("button", { name: /^Remove/ }).count()) === 0 && (await saysOf(mainOf(kale).locator(".stays-in-documents"))) === STAYS && (await editLink(kale).count()) === 1, await saysOf(mainOf(kale).locator(".stays-in-documents")));
   await shot(kale, "p4-desktop-65-document-shown-in-text", { fullPage: true });
   await openDoc(kale, "Darker sample.png");
@@ -3323,7 +3323,7 @@ async function main() {
   await casey.getByRole("link", { name: "Show version 3" }).click();
   await versions(casey).nth(0).locator(".diff-box").waitFor();
   const versionDiff = async (page, index) => (await versions(page).nth(index).locator(".diff-picture").evaluateAll((all) => all.map((part) => `${part.className.replace("diff-picture ", "")}:${part.querySelector("ins, del")?.textContent ?? ""}`))).join("|");
-  check("the swap reads Picture taken out, then Picture added, at the same place", (await versionDiff(casey, 0)) === "removed:Picture taken out|added:Picture added" && (await picturesDrawn(versions(casey).nth(0).locator(".diff-box"))) === "240|200", `${await versionDiff(casey, 0)} / ${await picturesDrawn(versions(casey).nth(0).locator(".diff-box"))}`);
+  check("the swap reads Picture taken out, then Picture added, at the same place, each picture small", (await versionDiff(casey, 0)) === "removed:Picture taken out|added:Picture added" && (await picturesDrawn(versions(casey).nth(0).locator(".diff-box"))) === "240|200" && (await drawnSize(versions(casey).nth(0).locator(".diff-picture.added img"))).tall === 160, `${await versionDiff(casey, 0)} / ${await picturesDrawn(versions(casey).nth(0).locator(".diff-box"))}`);
   check("the picture taken out is drawn at half strength, and the words above it are not colour alone", (await versions(casey).nth(0).locator(".diff-picture.removed img").evaluate((img) => getComputedStyle(img).opacity)) === "0.5");
   await shot(casey, "p4-desktop-70-history-picture-swapped", { fullPage: true });
   await casey.getByRole("link", { name: "Show version 2" }).click();
@@ -4187,6 +4187,12 @@ async function main() {
   await tapAndType("between", "between");
   await tapAndType("above", "above");
   check("a tap above a picture that is first, and one between two pictures in a row, puts the cursor there: typed words land there", (await blocksOf(mobileBox)) === "P:above|IMG|P:between|IMG|P:", await blocksOf(mobileBox));
+  // A tall picture whose top has scrolled away: Remove picture stays on screen, under the bar at the top.
+  await mobileBox.locator("img").nth(0).evaluate((img) => window.scrollBy(0, img.getBoundingClientRect().top + 120));
+  await mobile.waitForTimeout(200);
+  await mobile.touchscreen.tap((await mobileBox.locator("img").nth(0).boundingBox()).x + 30, 260);
+  await removePicture(mobileEntry).waitFor();
+  check("Remove picture stays on screen when the top of the text has scrolled away", (await inView(removePicture(mobileEntry))) && (await removePicture(mobileEntry).evaluate((el) => el.getBoundingClientRect().top)) >= 52 && (await mobileBox.evaluate((el) => el.getBoundingClientRect().top)) < 0, `${await removePicture(mobileEntry).evaluate((el) => el.getBoundingClientRect().top)} / ${await mobileBox.evaluate((el) => el.getBoundingClientRect().top)}`);
   // A tap on a picture selects it: Remove picture is there without the keyboard.
   await mobileBox.locator("img").nth(1).evaluate((img) => img.scrollIntoView({ block: "center" }));
   await mobileBox.locator("img").nth(1).tap();
