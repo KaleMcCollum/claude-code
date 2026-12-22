@@ -963,7 +963,15 @@ rows: which texts show a document is read from the texts themselves.
   (`proposals.ts`), and a note and its comment (`notes.ts`). A proposal's
   "Why" and the long text of an operations record (`records.ts
   readLongText`: vendor, order, quote notes, a to-do's description) stay
-  closed. A text holds at most `MAX_PICTURES` (30).
+  closed. A text holds at most `MAX_PICTURES` (30). A picture is kept only
+  where the editor puts one, as a block of its own: straight in the text,
+  in a list item, a checkbox item or a table cell (`PICTURE_PARENTS`);
+  anywhere else it is dropped and the words around it stay. A `picture`
+  node that was sent with words inside it is not a picture: like any node
+  the editor does not produce, its words are kept as a plain paragraph.
+  `withoutPictures(doc)` takes the pictures out of a text and leaves the
+  rest alone; the editor uses it on a copy kept on the device when the
+  place takes no pictures (it could not read that copy at all otherwise).
 - `isEmptyDoc(doc)` is "no words and no picture". Anything that asks "is
   there text here" asks it (the first official text of a section, a note,
   `sectionsWithContent` in `today.ts`), never the plain copy alone: a text
@@ -972,7 +980,9 @@ rows: which texts show a document is read from the texts themselves.
   is called by every save of a text that takes pictures, on the `tx` of
   that save. For each picture that is not in one of the `alreadyThere`
   texts (what is stored now) it needs `manage_records`, a document that
-  exists and is not removed, and a kind that can be drawn (`photo`); it
+  exists and is not removed, and a kind that can stand inside text
+  (`isTextPictureKind` in `record-fields.ts`: jpeg, png or webp; not a
+  PDF, not HEIC); it
   holds those document rows with `for update`, in id order, so Remove
   cannot slip in between. A picture that is already in the stored text is
   kept without any of that, so someone without `manage_records` never
@@ -1019,21 +1029,39 @@ rows: which texts show a document is read from the texts themselves.
   keeps (and lets take out) the pictures of a stored text, for someone
   without `manage_records` who edits it; no role the app ships with gets
   there, it exists so a role added later cannot silently lose pictures.
-  Which one a place gets is decided once, in `TextPictures.tsx`: the
-  layout says whether the person may add pictures (`MayAddPictures`), and
-  each place asks `usePicturesFor("stored text" | "new text")`.
+  Which one a place gets is decided once: the layout says whether the
+  person may add pictures (`MayAddPictures` in `TextPictures.tsx`), each
+  place asks `usePicturesFor("stored text" | "new text")`, and the answer
+  is `picturesSetting` in `record-fields.ts`. No browser test reaches
+  `"keep"`, so `tests/editor-pictures.test.ts` pins it: the three answers,
+  and that the editor's list of extensions for `"keep"` (`EXTENSIONS`,
+  exported for that test) reads a text with a picture and writes it back
+  unchanged.
 - The editor holds the app's second file input (one file, no `capture`,
   `PICTURE_INPUT_ACCEPT`: three kinds, never `image/*`). A picture is sent
   first and put into the text only when its document id has arrived;
   meanwhile a line "Sending picture…" stands at its place, drawn over the
   text (a widget decoration), never part of the text and never in the copy
   kept on the device. Save, and a form's own button through
-  `EditorControl.problem()`, are refused while a picture is on its way.
+  `EditorControl.problem()`, are refused while that line stands. The way
+  out of a picture that is slow or stuck: once Save has been refused, the
+  button "Leave the picture out" is drawn under the editor
+  (`leavePictureOut`: the line goes, the bytes stop through the `signal`
+  of `uploadFile`, Save is free). Deleting the line's place, and Start
+  over, give the picture up the same way. A second picture pasted or
+  dropped meanwhile is answered with "Add pictures one at a time."
+- Why a picture did not arrive is kept in a state of its own
+  (`pictureError`), not in `error`, which the next key pressed clears: the
+  answer comes while the person types on. It goes when the next picture
+  is started, on Start over and after a save, and is brought into view.
 - A picture that has just come into the text is never left selected (the
   next key would type over it): the cursor goes to the line under it, and
   one is made if there is none. A tap or click selects a picture and shows
   the row "Picture: Remove picture", which stays on screen while the text
   scrolls; that button is the only way to take a picture out on a phone.
+  The formatting buttons and that row stick as one piece (`.editor-tools`),
+  the row under the buttons; neither sticks on its own, or the one would
+  lie over the other.
 - A paste that holds any words is left to the editor as before, whatever
   file comes with it (text copied from Word or Excel arrives with a
   picture of itself). A pasted `<img>` becomes a picture only when it
@@ -1050,7 +1078,9 @@ pictures block of "Phone" out of `e2e/phase4.cjs` into a short test).
 In the browser test, `picturesDrawn(scope)` waits for every picture of a
 part of the page and says how wide each file is (0 is one that did not
 load): ask it before reading a position or taking a picture of the page.
-`pasteInto` and `dropOn` hand a text box what a paste or a drop would.
+`pasteInto` and `dropOn` hand a text box what a paste or a drop would;
+`holdUploads` holds back the files a page sends until they are let go,
+and `refuseUpload` has the next one refused with a sentence.
 
 ## The proposal form never loses what was typed
 

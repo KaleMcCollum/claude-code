@@ -20,7 +20,7 @@ import {
   documentIdOfFileAddress,
   notAPictureForText,
 } from "@/lib/record-fields";
-import { PICTURE_TYPE, type RichDoc, isEmptyDoc, pictureIdOf } from "@/lib/richtext";
+import { PICTURE_TYPE, type RichDoc, isEmptyDoc, pictureIdOf, withoutPictures } from "@/lib/richtext";
 
 /**
  * The one text editor used everywhere text is entered.
@@ -201,7 +201,11 @@ function holdsText(data: DataTransfer): boolean {
 }
 
 const STILL_SENDING = "A picture is still being sent. Wait a moment, then save.";
+/** The way out when a picture is slow or stuck: the button drawn with the sentence above. */
+const LEAVE_OUT = "Leave the picture out";
 const ONE_AT_A_TIME = "Add pictures one at a time.";
+/** For a picture pasted or dropped in the short moment a text is on its way to be saved. (True afterwards too.) */
+const NOT_WHILE_SAVING = "That picture was not added, because your text was being saved at that moment. Add it again.";
 
 const baseExtensions = [
   StarterKit.configure({
@@ -228,8 +232,9 @@ const baseExtensions = [
  * What the editor accepts, one fixed list per place (never built while
  * drawing): no pictures (the notes of a record), pictures that are there
  * already (`keep`), and pictures that can be added (`add`).
+ * (Handed out for the unit tests, which read a text through each list.)
  */
-const EXTENSIONS = {
+export const EXTENSIONS = {
   none: baseExtensions,
   keep: [...baseExtensions, Picture],
   add: [...baseExtensions, Picture, SendingPicture],
@@ -330,8 +335,9 @@ type InsideForm = Shared & {
   onReady: (control: EditorControl | null) => void;
   /**
    * Called when the person has chosen what to do with text typed against
-   * something older (start over, or keep what they typed). The form takes
-   * its own message about that away then.
+   * something older (start over, or keep what they typed), or has left out
+   * a picture that was still being sent. The form takes its own message
+   * about that away then.
    */
   onChosen?: () => void;
   saveLabel?: undefined;
@@ -413,6 +419,13 @@ export default function RichTextEditor({
   const insideForm = onReady !== undefined;
   // This component only ever runs in the browser (it is loaded on demand).
   const [draft] = useState(() => readDraft(draftKey));
+  // What the editor opens on. An editor that takes no pictures cannot read a
+  // copy that holds one at all (it would open empty, words and all): the
+  // picture is taken out of what it is handed, the words stay.
+  const [startDoc] = useState<RichDoc>(() => {
+    if (!draft) return initialDoc;
+    return pictures === undefined ? (withoutPictures(draft.doc) ?? initialDoc) : draft.doc;
+  });
   const [openedAt] = useState(() => Date.now());
   const [restoredAt, setRestoredAt] = useState<number | null>(draft?.at ?? null);
   const [changed, setChanged] = useState(draft !== null);
@@ -449,6 +462,16 @@ export default function RichTextEditor({
   const sendingRef = useRef<number | null>(null);
   const sendingCount = useRef(0);
   const [sending, setSending] = useState(false);
+  // What stops the bytes of the picture that is on its way.
+  const stopSending = useRef<AbortController | null>(null);
+  // Save was refused for a picture on its way: the way out is offered until that picture is settled.
+  const [leaveOutOffered, setLeaveOutOffered] = useState(false);
+  // Why a picture did not arrive. Kept apart from `error`, which the next
+  // key pressed clears: this answer comes by itself while the person types.
+  // It goes when the next picture is started, on Start over and after a save.
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const leaveOutRef = useRef<() => void>(() => {});
   const fileInput = useRef<HTMLInputElement>(null);
   const addPictureRef = useRef<(files: File[], at?: number) => void>(() => {});
   // One file that was pasted or dropped, with no words beside it.
@@ -462,7 +485,7 @@ export default function RichTextEditor({
     // only from the toolbar and its keyboard shortcuts.
     enableInputRules: false,
     enablePasteRules: false,
-    content: draft?.doc ?? initialDoc,
+    content: startDoc,
     // Safe because this component never renders on the server (it is loaded
     // on demand, in the browser only).
     immediatelyRender: true,
@@ -506,6 +529,8 @@ export default function RichTextEditor({
     onUpdate: ({ editor: current }) => {
       setChanged(true);
       setError(null);
+      // The place of a picture on its way was deleted: that picture is given up.
+      if (sendingRef.current !== null && sendingPlace(current, sendingRef.current) === null) leaveOutRef.current();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
         timer.current = null;
@@ -591,7 +616,13 @@ export default function RichTextEditor({
       },
       getBase: () => baseRef.current ?? null,
       // (Asked at the moment of the form's press: the picture on its way is read then.)
-      problem: () => (sendingRef.current !== null ? STILL_SENDING : outOfDate ? CHOOSE_FIRST : null),
+      problem: () => {
+        if (sendingRef.current !== null && sendingPlace(editor, sendingRef.current) !== null) {
+          setLeaveOutOffered(true);
+          return STILL_SENDING;
+        }
+        return outOfDate ? CHOOSE_FIRST : null;
+      },
       saved: () => {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
@@ -604,9 +635,11 @@ export default function RichTextEditor({
   const save = () => {
     if (!editor || saving || !onSave) return;
     // Nothing is saved without a picture that is still on its way, and it
-    // does not land in the next note either.
-    if (sendingRef.current !== null) {
+    // does not land in the next note either. (Only while its line still
+    // stands in the text: a picture whose place is gone will not be put in.)
+    if (sendingRef.current !== null && sendingPlace(editor, sendingRef.current) !== null) {
       setError(STILL_SENDING);
+      setLeaveOutOffered(true);
       return;
     }
     if (outOfDate) {
@@ -639,6 +672,7 @@ export default function RichTextEditor({
         return;
       }
       clearDraft(draftKey);
+      setPictureError((now) => (now === NOT_WHILE_SAVING ? now : null));
       if (!onSaved) {
         onDone?.();
         return;
@@ -669,12 +703,33 @@ export default function RichTextEditor({
     onDone?.();
   };
 
+  /**
+   * Give up the picture that is on its way: its line goes, its bytes stop
+   * travelling, and Save is free again. (Whatever of it has arrived is a
+   * document nobody uses.) Does nothing when no picture is on its way.
+   */
+  const leavePictureOut = () => {
+    const id = sendingRef.current;
+    if (id === null) return;
+    sendingRef.current = null;
+    stopSending.current?.abort();
+    stopSending.current = null;
+    setSending(false);
+    setLeaveOutOffered(false);
+    setError((now) => (now === STILL_SENDING ? null : now));
+    if (editor && !editor.isDestroyed && sendingPlace(editor, id) !== null) editor.view.dispatch(editor.state.tr.setMeta(sendingKey, { remove: id }));
+  };
+  useEffect(() => {
+    leaveOutRef.current = leavePictureOut;
+  });
+
   /** Drop what was typed and begin again from the saved text as it is now. */
   const startOver = () => {
     if (!editor) return;
     stopTimer();
     // A picture on its way was chosen for the text that is thrown away here: it is not put in.
-    if (sendingRef.current !== null) editor.view.dispatch(editor.state.tr.setMeta(sendingKey, { remove: sendingRef.current }));
+    leavePictureOut();
+    setPictureError(null);
     editor.commands.setContent(initialDoc, { emitUpdate: false });
     clearDraft(draftKey);
     setRestoredAt(null);
@@ -707,9 +762,20 @@ export default function RichTextEditor({
    * simply a document nobody uses yet.
    */
   const addPicture = async (files: File[], at?: number) => {
-    if (!editor || editor.isDestroyed || pictures !== "add" || sendingRef.current !== null || saving) return;
+    if (!editor || editor.isDestroyed || pictures !== "add") return;
     const [file, ...rest] = files;
     if (!file) return;
+    // A picture pasted or dropped while another is on its way, or while the
+    // text is being saved, is not taken: said in a sentence, never swallowed.
+    if (sendingRef.current !== null) {
+      setError(ONE_AT_A_TIME);
+      return;
+    }
+    if (saving) {
+      setPictureError(NOT_WHILE_SAVING);
+      return;
+    }
+    setPictureError(null);
     // Said before a byte is sent, where the browser knows what the file is. (The app decides from the file itself.)
     if (file.type !== "" && !PICTURE_INPUT_TYPES.includes(file.type)) {
       setError(notAPictureForText(file.name));
@@ -723,16 +789,25 @@ export default function RichTextEditor({
     // (Said again once the picture is in: a change to the text clears the line.)
     const oneAtATime = rest.length > 0 ? ONE_AT_A_TIME : null;
     setError(oneAtATime);
-    const result = await uploadFile(file, undefined, { forText: true });
+    const stop = new AbortController();
+    stopSending.current = stop;
+    const result = await uploadFile(file, undefined, { forText: true, signal: stop.signal });
+    // Given up meanwhile (left out, started over): nothing more to do, and
+    // a later picture's line is not this answer's to clear.
+    if (sendingRef.current !== id) return;
     sendingRef.current = null;
+    stopSending.current = null;
     setSending(false);
+    setLeaveOutOffered(false);
+    setError((now) => (now === STILL_SENDING ? null : now));
     if (editor.isDestroyed) return;
     const place = sendingPlace(editor, id);
     if (place === null) return;
     const done = editor.state.tr.setMeta(sendingKey, { remove: id });
     if (!result.ok) {
       editor.view.dispatch(done);
-      setError(result.error);
+      // (Not `error`: the person may be typing, and the next key would take the reason away.)
+      setPictureError(result.error);
       return;
     }
     // One step of its own, so Undo takes the picture out again in one, and
@@ -751,6 +826,10 @@ export default function RichTextEditor({
   useEffect(() => {
     addPictureRef.current = (files, at) => void addPicture(files, at);
   });
+  // The reason a picture did not arrive may be under a long text: bring it into view.
+  useEffect(() => {
+    if (pictureError) noticeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [pictureError]);
 
   /** "Picture": open the phone's or computer's own chooser. */
   const choosePicture = () => {
@@ -874,6 +953,10 @@ export default function RichTextEditor({
         ))
       )}
       <div className={compact ? "editor compact" : "editor"}>
+        {(showTools || active.picture) && (
+        // One piece that stays on screen while the text scrolls: the formatting
+        // buttons and, under them, the row of a selected picture.
+        <div className="editor-tools">
         {showTools && (
         <div className="toolbar" role="toolbar" aria-label="Formatting">
           <select
@@ -928,6 +1011,15 @@ export default function RichTextEditor({
           </span>
         </div>
         )}
+        {active.picture && (
+          // A phone shows no keyboard for a picture that is selected, so there is a button to take it out.
+          <div className="toolbar-extra" role="toolbar" aria-label="Picture">
+            <span className="muted">Picture:</span>
+            {tool("Remove picture", "Take this picture out of the text", () => editor.chain().focus().deleteSelection().run())}
+          </div>
+        )}
+        </div>
+        )}
 
         {showTools && linkOpen && (
           <div className="toolbar-extra">
@@ -968,14 +1060,6 @@ export default function RichTextEditor({
           </div>
         )}
 
-        {active.picture && (
-          // A phone shows no keyboard for a picture that is selected, so there is a button to take it out.
-          <div className="toolbar-extra" role="toolbar" aria-label="Picture">
-            <span className="muted">Picture:</span>
-            {tool("Remove picture", "Take this picture out of the text", () => editor.chain().focus().deleteSelection().run())}
-          </div>
-        )}
-
         <EditorContent editor={editor} />
         {pictures === "add" && (
           // The second file input of the app (the other is in `useUploads`): one picture, for this text.
@@ -996,9 +1080,25 @@ export default function RichTextEditor({
         )}
       </div>
 
-      {error && (
-        <p className="notice error" role="alert" style={{ marginTop: 10 }}>
-          {error}
+      {(error ?? pictureError) && (
+        <p ref={noticeRef} className="notice error" role="alert" style={{ marginTop: 10 }}>
+          {error ?? pictureError}
+        </p>
+      )}
+      {sending && leaveOutOffered && (
+        // The way out when a picture is slow or stuck. (Inside a form, the sentence that goes with it is at the form's button.)
+        <p className="editor-leave-out">
+          <button
+            type="button"
+            className="btn-text"
+            onMouseDown={keepCursor}
+            onClick={() => {
+              leavePictureOut();
+              onChosen?.();
+            }}
+          >
+            {LEAVE_OUT}
+          </button>
         </p>
       )}
 

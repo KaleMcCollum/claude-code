@@ -751,10 +751,16 @@ p {
   border-color: var(--accent);
 }
 
-.toolbar {
+/* The formatting buttons and the row of a selected picture stay on screen
+   together while the text scrolls, one under the other (never one over
+   the other). */
+.editor-tools {
   position: sticky;
   top: 0;
   z-index: 5;
+}
+
+.toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -820,12 +826,12 @@ p {
   font-size: 14px;
 }
 
-/* "Remove picture" stays on screen while the text scrolls: a picture can
-   be taller than a phone's screen is, and far down a long text. */
-.toolbar-extra[aria-label="Picture"] {
-  position: sticky;
-  top: 0;
-  z-index: 6;
+/* ("Remove picture" stays on screen while the text scrolls, with
+   `.editor-tools`: a picture can be taller than a phone's screen is, and
+   far down a long text.) */
+
+.editor-leave-out {
+  margin: 6px 0 0;
 }
 
 .toolbar-extra .input {
@@ -1281,9 +1287,12 @@ mark {
     padding: 14px;
   }
 
-  .toolbar,
-  .toolbar-extra[aria-label="Picture"] {
+  .editor-tools {
     top: var(--topbar-height);
+  }
+
+  .editor-leave-out .btn-text {
+    min-height: 44px;
   }
 
   .editor .tool {

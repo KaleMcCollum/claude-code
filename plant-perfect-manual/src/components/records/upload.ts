@@ -43,8 +43,12 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * `forText`: the file was chosen as a picture for a text (the editor's
  * "Picture"). The app then keeps it only when it is one of the three kinds
  * a text can show, and says so in a sentence otherwise.
+ *
+ * `signal`: the person gave the file up while it was on its way. The bytes
+ * stop travelling and nothing is written down for it (the answer is then
+ * "not sent", which nobody reads).
  */
-export async function uploadFile(file: File, attachTo?: AttachTo, options: { forText?: boolean } = {}): Promise<UploadResult> {
+export async function uploadFile(file: File, attachTo?: AttachTo, options: { forText?: boolean; signal?: AbortSignal } = {}): Promise<UploadResult> {
   // Too big: said before a single byte is sent. (The app checks again when the file arrives.)
   if (file.size > MAX_FILE_BYTES) return { ok: false, error: fileTooLarge(file.name) };
   const notSent: UploadResult = { ok: false, error: fileNotSent(file.name) };
@@ -63,7 +67,7 @@ export async function uploadFile(file: File, attachTo?: AttachTo, options: { for
   // 2. The bytes, as the body of one request.
   let sent: unknown;
   try {
-    const response = await fetch(url, { method, headers, body: file });
+    const response = await fetch(url, { method, headers, body: file, signal: options.signal });
     // (Something between the browser and the app may answer for it: a file it finds too big, for one.)
     if (response.status === 413) return { ok: false, error: fileTooLarge(file.name) };
     sent = await response.json();
@@ -72,6 +76,8 @@ export async function uploadFile(file: File, attachTo?: AttachTo, options: { for
   }
   if (!isSent(sent)) return notSent;
   if (!sent.ok) return { ok: false, error: sent.error };
+
+  if (options.signal?.aborted) return notSent;
 
   // 3. Have it written down. The file has arrived, so a lost answer is
   // asked for again: the same file recorded twice is one document.

@@ -500,6 +500,23 @@ export function notAPictureForText(name: string): string {
   return `"${name}" cannot be shown inside text, so it was not added. Choose a photo or a screenshot. Any other file can be added with Upload in Documents.`;
 }
 
+/** The two kinds of place an editor that takes pictures opens in: on text that is stored already, or empty. */
+export type PicturePlace = "stored text" | "new text";
+
+/**
+ * What an editor in a place that takes pictures is told (`pictures` of
+ * `RichTextEditor`), decided here once:
+ *  - `"add"` for someone who may add pictures (whoever may manage records);
+ *  - `"keep"` for anyone else in an editor that opens on stored text: the
+ *    pictures in it stay and can be taken out, none can be added;
+ *  - nothing for anyone else in an editor that starts empty: a picture is
+ *    dropped and the words are kept.
+ */
+export function picturesSetting(mayAdd: boolean, place: PicturePlace): "add" | "keep" | undefined {
+  if (mayAdd) return "add";
+  return place === "stored text" ? "keep" : undefined;
+}
+
 /** The word a picture inside text is read out as, and shows when it cannot be loaded. Nobody types one. */
 export const PICTURE_ALT = "Picture";
 

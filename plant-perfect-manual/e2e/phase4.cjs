@@ -3053,7 +3053,8 @@ async function main() {
     const gate = new Promise((resolve) => (open = resolve));
     await page.route("**/documents/upload**", async (route) => {
       if (route.request().method() === "PUT") await gate;
-      await route.fallback();
+      // (A file the person gave up meanwhile is no longer on its way: there is nothing to let through.)
+      await route.fallback().catch(() => {});
     });
     return async () => {
       open();
@@ -3061,6 +3062,34 @@ async function main() {
       await page.unroute("**/documents/upload**");
     };
   };
+  /** Hold back the next file a page sends, then have it refused with a sentence (as the app refuses one) when `answer()` is called. */
+  const refuseUpload = async (page, sentence) => {
+    let open = () => {};
+    const gate = new Promise((resolve) => (open = resolve));
+    await page.route("**/documents/upload**", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await gate;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: false, error: sentence }) }).catch(() => {});
+    });
+    return async () => {
+      open();
+      await page.waitForTimeout(300);
+      await page.unroute("**/documents/upload**");
+    };
+  };
+  /** Drop files onto a text box, as from the computer's folders. */
+  const dropOn = (box, files) =>
+    box.evaluate(
+      (el, given) => {
+        const data = new DataTransfer();
+        for (const file of given) data.items.add(new File([Uint8Array.from(atob(file.base64), (letter) => letter.charCodeAt(0))], file.name, { type: file.type }));
+        const rect = el.getBoundingClientRect();
+        const at = { clientX: rect.left + 30, clientY: rect.bottom - 12, dataTransfer: data, bubbles: true, cancelable: true };
+        el.dispatchEvent(new DragEvent("dragover", at));
+        return !el.dispatchEvent(new DragEvent("drop", at));
+      },
+      files.map((file) => ({ name: file.name, type: file.mimeType, base64: file.buffer.toString("base64") })),
+    );
   const todayLog = () => `${BASE_URL}/daily-log/${dateKey(new Date())}`;
   const noteWith = (page, words) => page.getByRole("article", { name: /^Note by / }).filter({ hasText: words });
   const documentCount = async (page) => {
@@ -3226,6 +3255,81 @@ async function main() {
   await openNoteBox(kale);
   await kale.waitForTimeout(800);
   check("a note thrown away while a picture was on its way: the next note starts empty, with no picture", (await noteBox.locator("img").count()) === 0 && (await noteBox.innerText()).trim() === "", await blocksOf(noteBox));
+
+  // The place of a picture on its way is deleted: that picture is given up, and nothing waits for it.
+  const LEAVE_OUT = "Leave the picture out";
+  const leaveOut = (scope) => scope.getByRole("button", { name: LEAVE_OUT, exact: true });
+  await noteBox.click();
+  await kale.keyboard.type("First line to delete.");
+  await kale.keyboard.press("Enter");
+  await kale.keyboard.type("Second line to delete.");
+  await kale.keyboard.press("Control+Home");
+  await showTools(entry);
+  release = await holdUploads(kale);
+  await chooseFiles(kale, pictureTool(entry), [pngFile("Deleted place.png", SWATCH_PICTURE)]);
+  await sendingLine(entry).waitFor();
+  check("(while a picture is on its way Picture cannot be pressed)", await pictureTool(entry).isDisabled());
+  await noteBox.click();
+  await kale.keyboard.press("Control+A");
+  await kale.keyboard.press("Backspace");
+  check("when the place of a picture on its way is deleted, its line goes and Picture can be pressed again", (await eventually(async () => (await sendingLine(entry).count()) === 0 && (await pictureTool(entry).isEnabled()))) && (await blocksOf(noteBox)) === "P:", `${await sendingLine(entry).count()} lines / ${await blocksOf(noteBox)}`);
+  await kale.keyboard.type("Saved without its picture.");
+  const savedGivenUp = await sentWhile(kale, () => entry.getByRole("button", { name: "Save", exact: true }).click());
+  await noteWith(kale, "Saved without its picture.").waitFor();
+  await release();
+  await kale.waitForTimeout(800);
+  check("and Save goes through without waiting for that picture, which never arrives", savedGivenUp >= 1 && (await noteWith(kale, "Saved without its picture.").locator("img").count()) === 0 && (await noteBox.locator("img").count()) === 0 && (await noteBox.innerText()).trim() === "", `${savedGivenUp} sent / ${await blocksOf(noteBox)}`);
+
+  // A picture that is stuck on its way: a second one is refused in words, and the first can be left out.
+  await noteBox.click();
+  await kale.keyboard.type("The signal is poor out here.");
+  await showTools(entry);
+  release = await holdUploads(kale);
+  await chooseFiles(kale, pictureTool(entry), [pngFile("Stuck on its way.png", SAMPLE_PICTURE)]);
+  await sendingLine(entry).waitFor();
+  check("the way out is not offered before Save has been refused", (await leaveOut(entry).count()) === 0);
+  // (The first picture's own request has gone out before the second is counted.)
+  await kale.waitForTimeout(900);
+  let droppedSecond = false;
+  const sentSecond = await filesSentWhile(kale, async () => {
+    droppedSecond = await dropOn(noteBox, [pngFile("second while sending.png", SWATCH_PICTURE)]);
+    await kale.waitForTimeout(500);
+  });
+  check("a second picture dropped while one is on its way is not sent, and a line says to add them one at a time", droppedSecond && sentSecond === 0 && (await alertText(entry)) === "Add pictures one at a time." && (await sendingLine(entry).count()) === 1, `${droppedSecond} / ${sentSecond} sent / ${await alertText(entry)} / ${await sendingLine(entry).count()} lines`);
+  await entry.getByRole("button", { name: "Save", exact: true }).click();
+  check("Save refused for a picture on its way offers to leave the picture out, right under the sentence", (await alertText(entry)) === STILL_SENDING && (await leaveOut(entry).isVisible()) && (await leaveOut(entry).evaluate((el) => el.getBoundingClientRect().top)) >= (await entry.getByRole("alert").evaluate((el) => el.getBoundingClientRect().bottom)), await alertText(entry));
+  await shot(kale, "p4-desktop-66b-picture-stuck-leave-out");
+  await leaveOut(entry).click();
+  check("Leave the picture out takes the line, the sentence and the button away, and leaves the words", (await sendingLine(entry).count()) === 0 && (await entry.getByRole("alert").count()) === 0 && (await leaveOut(entry).count()) === 0 && (await blocksOf(noteBox)) === "P:The signal is poor out here." && (await pictureTool(entry).isEnabled()), `${await sendingLine(entry).count()} lines / ${await alertText(entry)} / ${await blocksOf(noteBox)}`);
+  await entry.getByRole("button", { name: "Save", exact: true }).click();
+  await noteWith(kale, "The signal is poor out here.").waitFor();
+  await release();
+  await kale.waitForTimeout(800);
+  check("the note is then saved without it, and the picture does not appear when its sending is let go", (await noteWith(kale, "The signal is poor out here.").locator("img").count()) === 0 && (await noteBox.locator("img").count()) === 0 && (await noteBox.innerText()).trim() === "", await blocksOf(noteBox));
+
+  // A picture that is refused while the person types on: the reason stays until the next picture.
+  const REFUSED_LATE = "That file did not arrive whole, so it was not kept. Add it again.";
+  await noteBox.click();
+  await kale.keyboard.type("Typing while it is sent");
+  await showTools(entry);
+  release = await refuseUpload(kale, REFUSED_LATE);
+  await chooseFiles(kale, pictureTool(entry), [pngFile("Refused late.png", SAMPLE_PICTURE)]);
+  await sendingLine(entry).waitFor();
+  await noteBox.locator("p").first().click();
+  await kale.waitForTimeout(300);
+  await kale.keyboard.press("Control+End");
+  await kale.keyboard.type(", and on");
+  await release();
+  check("a picture refused while the person types: its line goes and the reason is said", (await eventually(async () => (await alertText(entry)) === REFUSED_LATE)) && (await sendingLine(entry).count()) === 0 && (await noteBox.locator("img").count()) === 0, `${await alertText(entry)} / ${await blocksOf(noteBox)}`);
+  await kale.keyboard.type(" and on.");
+  await kale.waitForTimeout(600);
+  check("the reason is still there after the next keys pressed, and the words are all there", (await alertText(entry)) === REFUSED_LATE && (await noteBox.innerText()).trim() === "Typing while it is sent, and on and on.", `${await alertText(entry)} / ${await blocksOf(noteBox)}`);
+  await chooseFiles(kale, pictureTool(entry), [pdfFile("Not a picture either.pdf")]);
+  check("the next picture chosen takes the old reason away (it gets its own)", await eventually(async () => (await alertText(entry)) === notAPicture("Not a picture either.pdf")), await alertText(entry));
+  await entry.getByRole("button", { name: "Cancel", exact: true }).click();
+  await entry.getByRole("button", { name: "Throw away" }).click();
+  await kale.getByRole("button", { name: "Add note" }).waitFor();
+  await openNoteBox(kale);
   await entry.getByRole("button", { name: "Cancel", exact: true }).click();
 
   // Official text: Picture is one press away; a chooser that is closed again changes nothing.
@@ -3417,6 +3521,19 @@ async function main() {
   check("nor a quote's notes", where === NOT_TAKEN, where);
   where = await noPictureIn("/todo/new", "New to-do", "Description");
   check("nor a to-do's description", where === NOT_TAKEN, where);
+  // A file dropped on a box that takes no pictures: the page stays, with everything typed.
+  await kale.goto(`${BASE_URL}/vendors/new`);
+  const droppedOnNotes = kale.getByRole("form", { name: "New vendor" }).getByRole("textbox", { name: "Notes" });
+  await droppedOnNotes.waitFor();
+  await droppedOnNotes.click();
+  await kale.keyboard.type("Typed before a file was dropped here.");
+  const droppedOnAddress = kale.url();
+  let droppedOnForm = false;
+  const sentFromForm = await filesSentWhile(kale, async () => {
+    droppedOnForm = await dropOn(droppedOnNotes, [pngFile("dropped on a form.png", SAMPLE_PICTURE)]);
+    await kale.waitForTimeout(500);
+  });
+  check("a file dropped on a vendor's notes is taken by the box and goes nowhere: the page stays, nothing is sent, the words are still there", droppedOnForm && sentFromForm === 0 && kale.url() === droppedOnAddress && (await droppedOnNotes.locator("img").count()) === 0 && (await droppedOnNotes.innerText()).includes("Typed before a file was dropped here.") && (await kale.getByRole("form", { name: "New vendor" }).getByRole("alert").count()) === 0, `${droppedOnForm} / ${sentFromForm} sent / ${kale.url()} / ${(await droppedOnNotes.innerText()).trim()}`);
   await kale.goto(`${BASE_URL}/`);
   await kale.getByRole("heading", { level: 1, name: "Today" }).waitFor();
 
@@ -3435,19 +3552,6 @@ async function main() {
     await noteBox.locator("img").waitFor();
   });
   check("a screenshot pasted on its own is added as a picture", sentPasting === 1 && (await noteBox.locator("img").count()) === 1 && (await pictureAddresses(noteBox)) === "file of a document", `${sentPasting} / ${await blocksOf(noteBox)}`);
-  /** Drop files onto a text box, as from the computer's folders. */
-  const dropOn = (box, files) =>
-    box.evaluate(
-      (el, given) => {
-        const data = new DataTransfer();
-        for (const file of given) data.items.add(new File([Uint8Array.from(atob(file.base64), (letter) => letter.charCodeAt(0))], file.name, { type: file.type }));
-        const rect = el.getBoundingClientRect();
-        const at = { clientX: rect.left + 30, clientY: rect.bottom - 12, dataTransfer: data, bubbles: true, cancelable: true };
-        el.dispatchEvent(new DragEvent("dragover", at));
-        return !el.dispatchEvent(new DragEvent("drop", at));
-      },
-      files.map((file) => ({ name: file.name, type: file.mimeType, base64: file.buffer.toString("base64") })),
-    );
   let handled = false;
   sentPasting = await filesSentWhile(kale, async () => {
     handled = await dropOn(noteBox, [pngFile("dropped.png", WIDE_PICTURE), pngFile("second.png", SAMPLE_PICTURE)]);
@@ -4193,6 +4297,13 @@ async function main() {
   await mobile.touchscreen.tap((await mobileBox.locator("img").nth(0).boundingBox()).x + 30, 260);
   await removePicture(mobileEntry).waitFor();
   check("Remove picture stays on screen when the top of the text has scrolled away", (await inView(removePicture(mobileEntry))) && (await removePicture(mobileEntry).evaluate((el) => el.getBoundingClientRect().top)) >= 52 && (await mobileBox.evaluate((el) => el.getBoundingClientRect().top)) < 0, `${await removePicture(mobileEntry).evaluate((el) => el.getBoundingClientRect().top)} / ${await mobileBox.evaluate((el) => el.getBoundingClientRect().top)}`);
+  // (Formatting is open here: its buttons and the picture's row stay on screen as one piece, the one under the other.)
+  const rowsOnScreen = await mobileEntry.evaluate((el) => {
+    const formatting = el.querySelector('[role="toolbar"][aria-label="Formatting"]').getBoundingClientRect();
+    const picture = el.querySelector('[role="toolbar"][aria-label="Picture"]').getBoundingClientRect();
+    return { formattingTop: Math.round(formatting.top), formattingBottom: Math.round(formatting.bottom), pictureTop: Math.round(picture.top), pictureBottom: Math.round(picture.bottom), screen: window.innerHeight };
+  });
+  check("the row of a selected picture stands under the formatting buttons, never over them, with both on screen", rowsOnScreen.formattingTop >= 52 && rowsOnScreen.formattingBottom > rowsOnScreen.formattingTop + 40 && rowsOnScreen.pictureTop >= rowsOnScreen.formattingBottom - 1 && rowsOnScreen.pictureBottom <= rowsOnScreen.screen, JSON.stringify(rowsOnScreen));
   // A tap on a picture selects it: Remove picture is there without the keyboard.
   await mobileBox.locator("img").nth(1).evaluate((img) => img.scrollIntoView({ block: "center" }));
   await mobileBox.locator("img").nth(1).tap();

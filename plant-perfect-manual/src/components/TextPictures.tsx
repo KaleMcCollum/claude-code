@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import { type PicturePlace, picturesSetting } from "@/lib/record-fields";
 
 /**
  * Whether the signed-in person may put pictures into text: whoever may
@@ -18,7 +19,8 @@ export function MayAddPictures({ allowed, children }: { allowed: boolean; childr
 }
 
 /**
- * What an editor in a place that takes pictures is told:
+ * What an editor in a place that takes pictures is told (the decision itself
+ * is `picturesSetting` in `record-fields.ts`, where it is tested):
  *  - `"add"` for someone who may add pictures;
  *  - `"keep"` for anyone else in an editor that opens on stored text (a
  *    note being edited, official text, a proposal's text): the pictures in
@@ -29,8 +31,6 @@ export function MayAddPictures({ allowed, children }: { allowed: boolean; childr
  *  - nothing for anyone else in an editor that starts empty (a comment, a
  *    new note): a pasted picture is dropped and the words are kept.
  */
-export function usePicturesFor(place: "stored text" | "new text"): "add" | "keep" | undefined {
-  const allowed = useContext(MayAddPicturesContext);
-  if (allowed) return "add";
-  return place === "stored text" ? "keep" : undefined;
+export function usePicturesFor(place: PicturePlace): "add" | "keep" | undefined {
+  return picturesSetting(useContext(MayAddPicturesContext), place);
 }
