@@ -275,6 +275,12 @@ export type TextProposalInput = {
   baseVersionId?: string | null;
   /** Notes this proposal came from. */
   noteIds?: string[];
+  /**
+   * The person took a wording suggestion of the AI into the proposed text
+   * (Phase 5). The proposal is theirs and carries their approval as any
+   * other; it is marked "wording suggested by AI" for good.
+   */
+  aiAssisted?: boolean;
 };
 
 export type StructureProposalInput = {
@@ -1862,12 +1868,15 @@ export async function createProposalIn(
   tx: Tx,
   actor: Actor,
   input: ProposalInput,
-  options: { now?: Date; aiActionId?: string } = {},
+  /** `aiFromNoteId`: the one note the AI made it from; null for a draft from a whole discussion. Left out: the first of `noteIds`. */
+  options: { now?: Date; aiActionId?: string; aiFromNoteId?: string | null } = {},
 ): Promise<string> {
   assertCan(actor, "propose");
   assertCan(actor, "approve");
   const now = options.now ?? new Date();
   const byAi = isAiActor(actor);
+  // (A proposal the AI made itself has the one mark; this one is for a person's proposal.)
+  const wordingByAi = !byAi && input.kind !== "structure" && input.aiAssisted === true;
   {
     // A text proposal made from a page: the official text that page started
     // from must still be the current one, or the person would be proposing
@@ -1899,7 +1908,7 @@ export async function createProposalIn(
     }
     const [created] = await tx
       .insert(proposals)
-      .values({ ...prepared, proposedBy: actor.id, byAi, createdAt: now, updatedAt: now, updatedBy: actor.id })
+      .values({ ...prepared, proposedBy: actor.id, byAi, wordingByAi, createdAt: now, updatedAt: now, updatedBy: actor.id })
       .returning({ id: proposals.id });
     // Proposing counts as approving. The proposer's approval is given on
     // revision 1 and keeps that number even after they edit their proposal:
@@ -1918,12 +1927,12 @@ export async function createProposalIn(
       action: "proposal.created",
       entityType: "proposal",
       entityId: created.id,
-      summary: `${byAi ? "AI proposed" : "Proposed"}: ${prepared.title}`,
+      summary: `${byAi ? "AI proposed" : "Proposed"}: ${prepared.title}${wordingByAi ? " (with wording suggested by AI)" : ""}`,
       data: {
         type: prepared.type,
         sectionId: prepared.sectionId,
         noteIds,
-        ...(byAi && options.aiActionId ? aiLogData({ actionId: options.aiActionId, noteId: noteIds[0] ?? null }) : {}),
+        ...(byAi && options.aiActionId ? aiLogData({ actionId: options.aiActionId, noteId: options.aiFromNoteId !== undefined ? options.aiFromNoteId : (noteIds[0] ?? null) }) : {}),
       },
     });
     return created.id;
@@ -2024,9 +2033,12 @@ export async function editProposal(
       (prepared.proposedOfficial === null ||
         (row.proposedOfficial !== null && sameDoc(prepared.proposedOfficial, row.proposedOfficial as RichDoc)));
     if (sameContent && baseVersionId === row.baseVersionId) return;
+    // A wording suggestion of the AI taken into the text: marked once, with the change of the text itself.
+    const markWording = input.kind !== "structure" && input.aiAssisted === true && !row.wordingByAi && !sameContent;
     const [saved] = await tx
       .update(proposals)
       .set({
+        ...(markWording ? { wordingByAi: true } : {}),
         title: prepared.title,
         description: prepared.description,
         descriptionText: prepared.descriptionText,
@@ -2047,7 +2059,7 @@ export async function editProposal(
       entityId: id,
       summary: sameContent
         ? `Checked their proposal against the new official text: ${prepared.title}`
-        : `Changed their proposal: ${prepared.title}`,
+        : `Changed their proposal: ${prepared.title}${markWording ? " (with wording suggested by AI)" : ""}`,
       data: { revision: saved.revision, baseVersionId },
     });
   });

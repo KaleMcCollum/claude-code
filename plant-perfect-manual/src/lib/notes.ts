@@ -427,7 +427,18 @@ async function requireNote(tx: Tx, noteId: string, options: { allowRemoved?: boo
  * and the earlier wording is kept (the database stores it in note_revisions
  * by itself whenever a note's wording changes).
  */
-export async function editNote(actor: Actor, noteId: string, rawBody: unknown): Promise<{ changed: boolean }> {
+export async function editNote(
+  actor: Actor,
+  noteId: string,
+  rawBody: unknown,
+  /**
+   * `wordingByAi` (Phase 5): the author took a wording suggestion of the AI
+   * (as it stood, or after changing it). The edit is theirs, in their name;
+   * the note is marked "wording suggested by AI" for good. The earlier
+   * wording is kept as for any edit.
+   */
+  options: { wordingByAi?: boolean } = {},
+): Promise<{ changed: boolean }> {
   assertCan(actor, "write_notes");
   const { body, bodyText } = readBody(rawBody, "A note can't be empty. Write something, or cancel.");
   return asUser(actor.id, async (tx) => {
@@ -442,14 +453,14 @@ export async function editNote(actor: Actor, noteId: string, rawBody: unknown): 
     // itself whenever the wording changes.
     await tx
       .update(notes)
-      .set({ body, bodyText, updatedAt: new Date(), updatedBy: actor.id })
+      .set({ body, bodyText, updatedAt: new Date(), updatedBy: actor.id, ...(options.wordingByAi === true ? { wordingByAi: true } : {}) })
       .where(eq(notes.id, noteId));
     await logActivity(tx, actor.id, {
       action: "note.edited",
       entityType: "note",
       entityId: noteId,
-      summary: `Edited their note from ${formatDateKey(note.logDate)}`,
-      data: { logDate: note.logDate },
+      summary: `Edited their note from ${formatDateKey(note.logDate)}${options.wordingByAi === true ? ", with wording suggested by AI" : ""}`,
+      data: { logDate: note.logDate, ...(options.wordingByAi === true ? { wordingByAi: true } : {}) },
     });
     return { changed: true };
   });
