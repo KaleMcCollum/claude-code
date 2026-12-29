@@ -2,8 +2,9 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asSystem } from "@/db/client";
 import { exportHandbook, exportSections } from "@/lib/export";
-import { INTERNAL_COPY, MANUAL_TITLE, NO_DISCUSSION, NO_OFFICIAL_TEXT, fileNameFrom, loadExport, readOnly } from "@/lib/export/model";
+import { INTERNAL_COPY, MANUAL_TITLE, NO_DISCUSSION, NO_OFFICIAL_TEXT, fileNameFrom, loadExport, loadHandbookExport, readOnly } from "@/lib/export/model";
 import { EXPORT_PROBLEMS, ExportProblem } from "@/lib/export/problems";
+import { addHandbook } from "@/lib/handbooks";
 import { addComment, addNote, editNote, removeNote, sortNote } from "@/lib/notes";
 import { loadOfficial, saveOfficial } from "@/lib/official";
 import { type Actor, AppError } from "@/lib/permissions";
@@ -81,6 +82,28 @@ describe("what goes into an export", () => {
     const pdf = squash((await openPdf(file.bytes)).words);
     expect(pdf).toContain("Marker OFFICIAL-PEOPLE with two spaces");
     for (const marker of DISCUSSION_MARKERS) expect(pdf, marker).not.toContain(marker);
+  });
+
+  it("without the tick, discussion and endorsements are not even read: what the two writers are handed holds none", async () => {
+    const official = await readOnly(kale, (tx) => loadExport(tx, kale, { sectionIds: [people, wages], discussion: false }));
+    expect(official.internal).toBe(false);
+    expect(official.parts.map((part) => [part.title, part.discussion, part.endorsements])).toEqual([
+      ["People", [], []],
+      ["Wages", [], []],
+    ]);
+    // (The same read with the tick holds them, so the lines above are not empty for want of anything to find.)
+    const internal = await readOnly(kale, (tx) => loadExport(tx, kale, { sectionIds: [wages], discussion: true }));
+    expect(internal.internal).toBe(true);
+    expect(internal.parts[0].discussion).toHaveLength(2);
+    expect(internal.parts[0].endorsements).toEqual(["Endorsed by Karen, Dec 5, 2026"]);
+
+    // A handbook is read the same way, always.
+    const { id } = await addHandbook(kale, { title: "Made-up official only", sectionIds: [wages] });
+    const handbook = await readOnly(kale, (tx) => loadHandbookExport(tx, kale, id));
+    expect(handbook.internal).toBe(false);
+    expect(handbook.parts.map((part) => [part.title, part.number, part.approval, part.discussion, part.endorsements])).toEqual([
+      ["Wages", null, "Approved by Casey, Dec 3, 2026", [], []],
+    ]);
   });
 
   it("with the tick, has each section's endorsements and all of its discussion, newest first, and says it is an internal copy", async () => {
