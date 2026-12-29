@@ -3,12 +3,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { RichText } from "@/components/RichText";
+import { AiMark } from "@/components/ai/AiMark";
+import { AiUndo } from "@/components/ai/AiUndo";
 import { ActionButton } from "@/components/decisions/ActionButton";
 import { OnTimeline } from "@/components/records/OnTimeline";
 import { Fact, Facts, HistoryLine } from "@/components/records/RecordFacts";
 import { RemoveButton } from "@/components/records/RemoveButton";
 import { StatusSelect } from "@/components/records/StatusSelect";
 import { asUser } from "@/db/client";
+import { aiActionFor, toAiLine } from "@/lib/ai/log";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
 import { milestonesTiedTo } from "@/lib/milestones";
@@ -38,7 +41,14 @@ const loadPage = cache(async (id: string) => {
   return asUser(user.id, async (tx) => {
     const todo = await loadTodo(tx, id, today);
     if (!todo) return null;
-    return { user, today, todo, milestones: await milestonesTiedTo(tx, "todo", todo.id) };
+    return {
+      user,
+      today,
+      todo,
+      milestones: await milestonesTiedTo(tx, "todo", todo.id),
+      // The AI action that made this to-do (null when a person made it).
+      aiAction: todo.byAi ? await aiActionFor(tx, { todoId: todo.id }) : null,
+    };
   });
 });
 
@@ -59,7 +69,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function TodoRecordPage({ params }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, today, todo, milestones } = data;
+  const { user, today, todo, milestones, aiAction } = data;
   const canManage = can(user, "manage_records");
   const canChange = canEditRecord(user, todo);
   const removed = removedLine(todo, "time");
@@ -77,6 +87,13 @@ export default async function TodoRecordPage({ params }: PageProps) {
         <div className="notice notice-action">
           <p>{removed}. This to-do is hidden from the list and from Today. Nothing was deleted.</p>
           {canManage && <ActionButton label="Restore" action={restoreTodoAction.bind(null, todo.id)} />}
+        </div>
+      )}
+
+      {todo.byAi && (
+        <div className="ai-line small">
+          <AiMark /> Made by AI{todo.sourceNote ? ` from the ${todo.sourceNote.label.replace(/^Note/, "note")}` : ""}.{" "}
+          {aiAction && <AiUndo line={toAiLine(aiAction, user)} what="this to-do" />}
         </div>
       )}
 

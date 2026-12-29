@@ -49,6 +49,16 @@ export function noteDraftKey(owner: string, noteId: string): string {
   return draftKey(owner, `note:${noteId}`);
 }
 
+/**
+ * A wording suggestion of the AI that the note's author is changing before
+ * saving it (Phase 5, "Change it first"). Kept apart from their own unsaved
+ * edit of the note: text picked up from here is saved as "wording suggested
+ * by AI".
+ */
+export function noteWordingDraftKey(owner: string, noteId: string): string {
+  return draftKey(owner, `note-wording:${noteId}`);
+}
+
 /** An unsaved comment on a note. */
 export function commentDraftKey(owner: string, noteId: string): string {
   return draftKey(owner, `comment:${noteId}`);

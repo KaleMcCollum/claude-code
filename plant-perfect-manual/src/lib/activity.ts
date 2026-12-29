@@ -1,6 +1,7 @@
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { type Queryable, asUser } from "@/db/client";
-import { activityLog, aiActions, users } from "@/db/schema";
+import { alias } from "drizzle-orm/pg-core";
+import { activityLog, aiActions, notes, users } from "@/db/schema";
 import { type Actor, assertCan } from "./permissions";
 
 export type ActivityEntry = {
@@ -49,7 +50,15 @@ export type ActivityRow = {
   /** The AI action behind the line and whether it has been undone; null for a person's own line. */
   aiActionId: string | null;
   aiUndone: boolean;
+  /** Who pressed Undo on it and when, and what that did; null until undone. */
+  aiUndoneByName: string | null;
+  aiUndoneAt: Date | null;
+  aiUndoResult: string | null;
+  /** The note the AI worked from (not removed), for a link to it; null for a draft from a discussion. */
+  aiNote: { id: string; logDate: string } | null;
 };
+
+const undoer = alias(users, "undoer");
 
 /**
  * The global activity log, newest first, a page at a time. `before` is the id
@@ -71,6 +80,11 @@ export async function listActivity(
         byAi: sql<boolean>`coalesce(${activityLog.data} ->> 'ai', '') = 'true'`,
         aiActionId: aiActions.id,
         aiUndone: sql<boolean>`${aiActions.undoneAt} is not null`,
+        aiUndoneByName: undoer.name,
+        aiUndoneAt: aiActions.undoneAt,
+        aiUndoResult: aiActions.undoResult,
+        noteId: notes.id,
+        noteLogDate: notes.logDate,
       })
       .from(activityLog)
       .leftJoin(users, eq(users.id, activityLog.userId))
@@ -79,9 +93,17 @@ export async function listActivity(
         aiActions,
         and(sql`${activityLog.data} ->> 'ai' = 'true'`, sql`${aiActions.id}::text = ${activityLog.data} ->> 'aiActionId'`),
       )
+      .leftJoin(undoer, eq(undoer.id, aiActions.undoneBy))
+      .leftJoin(notes, and(eq(notes.id, aiActions.noteId), sql`${notes.removedAt} is null`))
       .where(options.before ? lt(activityLog.id, options.before) : undefined)
       .orderBy(desc(activityLog.id))
       .limit(limit + 1),
   );
-  return { rows: rows.slice(0, limit), more: rows.length > limit };
+  return {
+    rows: rows.slice(0, limit).map(({ noteId, noteLogDate, ...row }) => ({
+      ...row,
+      aiNote: noteId && noteLogDate ? { id: noteId, logDate: noteLogDate } : null,
+    })),
+    more: rows.length > limit,
+  };
 }

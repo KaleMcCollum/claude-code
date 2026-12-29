@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useId, useRef, useState, useTransition } from "react";
 import { createProposalAction, editProposalAction } from "@/app/(app)/proposals/actions";
 import { useDraftOwner } from "@/components/DraftOwner";
+import { FormWording } from "@/components/ai/FormWording";
 import { usePicturesFor } from "@/components/TextPictures";
 import type { EditorControl } from "@/components/RichTextEditor";
 import { BUSINESS_CHOICES, matchesSection } from "@/components/notes/NoteSortForm";
@@ -71,6 +72,8 @@ type Props = {
   fromNote?: React.ReactNode;
   /** The names of the other people who can approve (empty when there is nobody else). */
   otherApprovers: string[];
+  /** "Suggest wording" is offered under the proposed text (Phase 5): AI is on and can be asked. The page decides. */
+  aiWording?: boolean;
   /** Values to start from (editing). */
   initial?: {
     title?: string;
@@ -136,6 +139,7 @@ export function ProposalForm({
   noteId = null,
   fromNote,
   otherApprovers,
+  aiWording = false,
   initial = {},
 }: Props) {
   const router = useRouter();
@@ -187,6 +191,10 @@ export function ProposalForm({
       : section
         ? newProposalDraftKey(owner, section.id)
         : null;
+  // A wording suggestion of the AI was put into the text of this draft (and
+  // not taken out again): the proposal is sent as "wording suggested by AI".
+  const [assistedFor, setAssistedFor] = useState<string | null>(null);
+  const aiAssisted = draftKey !== null && assistedFor === draftKey;
   const needsSection = isText && !section;
   const fixedTarget = options.find((option) => option.id === initial.sectionId);
   // What a box shows is what is sent. The list of sections can change under
@@ -249,6 +257,7 @@ export function ProposalForm({
       // A new proposal says which official text it was typed against: the
       // one the editor started from, or the one its picked-up copy remembers.
       if (!editing) form.baseVersionId = control.getBase();
+      if (aiAssisted) form.aiAssisted = true;
     } else {
       // The place it was going to has gone: nothing is sent until one is chosen again.
       if (placeGone) {
@@ -532,6 +541,16 @@ export function ProposalForm({
                 // Editing: a copy on this device can only be older than the
                 // proposal as it was last saved (from another device).
                 baseWords={editing ? { name: "this proposal", heading: "The proposed text as it was last saved" } : undefined}
+              />
+            )}
+            {draftKey && aiWording && (
+              <FormWording
+                // Another section means another text: what was suggested for the last one is gone with it.
+                key={draftKey}
+                sectionId={section.id}
+                getDoc={() => editor.current?.getDoc() ?? null}
+                setDoc={(doc) => editor.current?.setDoc(doc)}
+                onAssisted={(assisted) => setAssistedFor(assisted ? draftKey : null)}
               />
             )}
           </div>

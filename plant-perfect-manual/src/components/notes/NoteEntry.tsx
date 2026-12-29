@@ -67,8 +67,21 @@ export function NoteEntry({ pageDate, noteCount }: Props) {
     if (savedCount > 0) box.current?.scrollIntoView({ block: "nearest" });
   }, [savedCount, noteCount]);
 
+  // The two looks at the page after a save that the AI is sorting.
+  const looks = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => looks.current.forEach(clearTimeout), []);
+
   const save = async (doc: RichDoc) => {
     const result = await addNoteAction(doc);
+    // The AI sorts the note after the save has been answered. The page is
+    // drawn again once after 4 seconds and once after 12, so the filing
+    // shows without a press. Nothing waits for it, and nothing spins.
+    if (result.ok && result.data?.sorting) {
+      looks.current.push(
+        setTimeout(() => router.refresh(), 4000),
+        setTimeout(() => router.refresh(), 12000),
+      );
+    }
     // Saved just after midnight, the note belongs to the new day: go there,
     // with the box open for the next note.
     if (result.ok && result.data && result.data.logDate !== pageDate) {

@@ -5,6 +5,7 @@ import { RichText } from "@/components/RichText";
 import { ProposalForm } from "@/components/decisions/ProposalForm";
 import { toSectionOptions } from "@/components/notes/data";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
 import { requireUser } from "@/lib/auth/session";
 import { loadOfficial } from "@/lib/official";
 import { PROPOSAL_TYPE_LABELS, canEditProposal, loadProposal, sectionText } from "@/lib/proposals";
@@ -12,6 +13,9 @@ import { docToLines, isEmptyDoc } from "@/lib/richtext";
 import { loadTree } from "@/lib/sections";
 
 export const metadata: Metadata = { title: "Edit proposal" };
+
+/** "Suggest wording" waits for the AI's answer: let a press on this page run that long where the app is hosted. */
+export const maxDuration = 60;
 
 /**
  * Changing a proposal that is still open. Only its proposer can, and only
@@ -33,10 +37,11 @@ export default async function EditProposalPage({ params }: { params: Promise<{ i
       // A text proposal is checked against the official text as it is now:
       // the form sends this version back with Save changes.
       official: view.type !== "structure" && view.sectionId ? await loadOfficial(tx, view.sectionId) : null,
+      aiOn: await aiAvailable(tx),
     };
   });
   if (!data) notFound();
-  const { view, tree, official } = data;
+  const { view, tree, official, aiOn } = data;
   if (!canEditProposal(view, user)) redirect(`/proposals/${view.id}`);
 
   const change = view.structureChange;
@@ -112,6 +117,7 @@ export default async function EditProposalPage({ params }: { params: Promise<{ i
           }
           options={toSectionOptions(tree)}
           otherApprovers={[]}
+          aiWording={aiOn}
           initial={{ title: view.title, businessTag: view.businessTag, why }}
         />
       )}

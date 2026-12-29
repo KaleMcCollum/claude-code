@@ -2,6 +2,7 @@
 
 import { asUser } from "@/db/client";
 import { type ActionResult, redrawFormPage, runAction } from "@/lib/actions";
+import { linkDocumentToRecord } from "@/lib/documents";
 import { type Actor, AppError, can } from "@/lib/permissions";
 import {
   type QuoteInput,
@@ -82,11 +83,23 @@ function editFormStillShown(quoteId: unknown) {
 
 /**
  * "Add quote". Hands back its id so the screen can go to its page. With
- * "New vendor" chosen, the vendor is added in the same step.
+ * "New vendor" chosen, the vendor is added in the same step. `fileId`: a
+ * document of the library to put on the new quote (left out otherwise).
  */
-export async function addQuoteAction(form: unknown): Promise<ActionResult<{ id: string }>> {
+export async function addQuoteAction(form: unknown, fileId?: unknown): Promise<ActionResult<{ id: string }>> {
   return runAction<{ id: string }>(async (actor) => {
     const { id } = await addQuote(actor, readForm(form));
+    // "Make a quote from it" (a file uploaded on the Documents page): the
+    // file is put on the new quote, by the same rule as "Choose from
+    // Documents". The quote is saved either way: when the file can no longer
+    // be chosen, the quote's page opens at its files, where one can be added.
+    if (typeof fileId === "string" && isUuid(fileId)) {
+      try {
+        await linkDocumentToRecord(actor, fileId, { kind: "quote", id });
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+      }
+    }
     return { data: { id } };
   }, redrawFormPage(newFormStillShown));
 }

@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useState } from "react";
 import { saveOfficialAction } from "@/app/(app)/sections/actions";
+import { DraftWithAiButton } from "@/components/ai/DraftWithAiButton";
 import { officialDraftKey, useHasDraft } from "@/lib/drafts";
 import { useDraftOwner } from "./DraftOwner";
 import { usePicturesFor } from "./TextPictures";
@@ -25,6 +26,12 @@ type Props = {
   canEdit: boolean;
   /** May the person propose a change for the other Owner to approve? */
   canPropose: boolean;
+  /**
+   * "Draft with AI" is offered (Phase 5): AI is on and can be asked, the
+   * person may propose and approve, and the section has a note in its
+   * Discussion. The page decides.
+   */
+  canDraftWithAi?: boolean;
   /** The official text as shown to readers (drawn on the server). */
   children: React.ReactNode;
 };
@@ -33,8 +40,10 @@ type Props = {
  * The Official area of a section page: the text, with "Propose a change"
  * (the usual way) and the quieter "Edit official" for Owners.
  */
-export function OfficialBlock({ sectionId, doc, versionId, canEdit, canPropose, children }: Props) {
+export function OfficialBlock({ sectionId, doc, versionId, canEdit, canPropose, canDraftWithAi = false, children }: Props) {
   const [editing, setEditing] = useState(false);
+  // Why a press of "Draft with AI" did nothing, in a sentence.
+  const [draftError, setDraftError] = useState<string | null>(null);
   // A copy of unsaved text is kept for the person who typed it, nobody else.
   const draftKey = officialDraftKey(useDraftOwner(), sectionId);
   const pictures = usePicturesFor("stored text");
@@ -51,6 +60,7 @@ export function OfficialBlock({ sectionId, doc, versionId, canEdit, canPropose, 
                 Edit official
               </button>
             )}
+            {canDraftWithAi && <DraftWithAiButton sectionId={sectionId} onError={setDraftError} />}
             {canPropose && (
               <Link className="btn btn-primary" href={`/proposals/new?section=${sectionId}`}>
                 Propose a change
@@ -59,6 +69,11 @@ export function OfficialBlock({ sectionId, doc, versionId, canEdit, canPropose, 
           </div>
         )}
       </div>
+      {draftError && !editing && (
+        <p className="notice error" role="alert">
+          {draftError}
+        </p>
+      )}
       {editing ? (
         <RichTextEditor
           initialDoc={doc ?? EMPTY_DOC}

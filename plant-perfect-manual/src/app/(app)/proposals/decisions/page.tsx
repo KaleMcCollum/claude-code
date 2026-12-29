@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
+import { AiMark } from "@/components/ai/AiMark";
 import { sectionOf } from "@/components/decisions/words";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
@@ -166,6 +167,12 @@ export default async function DecisionsLogPage({ searchParams }: { searchParams:
                   {" · "}
                   {PROPOSAL_TYPE_LABELS[view.type]}
                   {view.businessTag && ` · ${BUSINESS_LABELS[view.businessTag]}`}
+                  {view.byAi && (
+                    <>
+                      {" · "}
+                      <AiMark /> Proposed by AI
+                    </>
+                  )}
                 </p>
                 {/* On a line of its own, as on Today. */}
                 {view.superseded && <p className="muted small">No longer the current text</p>}

@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { RichText } from "@/components/RichText";
+import { AiMark } from "@/components/ai/AiMark";
+import { AiUndo } from "@/components/ai/AiUndo";
 import { DiffView } from "@/components/decisions/DiffView";
 import { ProposalActions } from "@/components/decisions/ProposalActions";
 import { ProposalCommentBox } from "@/components/decisions/ProposalCommentBox";
@@ -13,6 +15,7 @@ import { toNoteBlockData } from "@/components/notes/data";
 import { RecordFiles } from "@/components/records/RecordFiles";
 import { toAttachedFiles } from "@/components/records/attached";
 import { asUser } from "@/db/client";
+import { aiActionFor, aiActionsForNotes, toAiLine } from "@/lib/ai/log";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
 import { DECIDED_KEEPS_FILES, attachmentsFor, listAttachments, listDocumentChoices } from "@/lib/documents";
@@ -80,6 +83,12 @@ const loadPage = cache(async (id: string) => {
         tx,
         notes.map((note) => note.id),
       ),
+      // The AI action that made this proposal (null when a person made it), and what the AI did from its notes.
+      aiAction: view.byAi ? await aiActionFor(tx, { proposalId: view.id }) : null,
+      noteAi: await aiActionsForNotes(
+        tx,
+        notes.map((note) => note.id),
+      ),
       comments: await loadProposalComments(tx, id),
       // The supporting papers that were added to it, and the files on the notes it was made from.
       files: toAttachedFiles(await listAttachments(tx, "proposal", id)),
@@ -110,7 +119,8 @@ const COMPARED_WITH = {
 export default async function ProposalPage({ params, searchParams }: PageProps) {
   const data = await loadPage((await params).id);
   if (!data) notFound();
-  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, comments, files, documentChoices, noteFiles } = data;
+  const { user, view, tree, approvers, change, unapproved, notes, noteProposals, noteTodos, aiAction, noteAi, comments, files, documentChoices, noteFiles } = data;
+  const query = await searchParams;
   // Files are for whoever may manage records to add, in any state of the proposal.
   const canManageFiles = can(user, "manage_records");
 
@@ -134,7 +144,7 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
   // Just back from the edit page, where its proposer saved it again after
   // the official text had changed.
   const justChecked =
-    (await searchParams).checked === "1" && mine && view.type !== "structure" && waiting?.step === "approve";
+    query.checked === "1" && mine && view.type !== "structure" && waiting?.step === "approve";
   // The proposer has no Edit because someone else put their name on it: say who.
   const approvedByOthers = view.approvals.filter((a) => a.userId !== user.id).map((a) => a.name);
   const endorsedByOthers = view.endorsements.filter((e) => e.userId !== user.id).map((e) => e.name);
@@ -179,9 +189,24 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
     );
   }
   if (view.businessTag) facts.push(BUSINESS_LABELS[view.businessTag]);
+  // A proposal the AI made is in a person's name (the one it ran for), but it is the AI's: say so.
   facts.push(
-    `${view.direct ? "By" : "Proposed by"} ${view.proposedByName ?? "the app"}, ${formatDateTime(view.createdAt)}`,
+    view.byAi
+      ? `Proposed by AI, ${formatDateTime(view.createdAt)}`
+      : `${view.direct ? "By" : "Proposed by"} ${view.proposedByName ?? "the app"}, ${formatDateTime(view.createdAt)}`,
   );
+  // Where the AI's proposal came from: one note (sorting), or a section's discussion (Draft with AI).
+  const aiFromNote = aiAction?.noteId ? notes.find((note) => note.id === aiAction.noteId) : null;
+  const aiWords = !view.byAi
+    ? null
+    : aiAction?.noteId
+      ? `Proposed by AI from ${aiFromNote ? `${aiFromNote.authorName}’s note` : "a note"}.`
+      : `Drafted by AI from the discussion${aiAction?.forName ? `, asked for by ${aiAction.forName}` : ""}.`;
+  // Undo is offered while the proposal is still open; what an earlier Undo did stays.
+  const aiLine = aiAction ? toAiLine(aiAction, user) : null;
+  const aiUndo = aiLine && (aiLine.undone || open) ? aiLine : null;
+  // Just arrived from "Draft with AI": the person who pressed has not read it yet.
+  const justDrafted = query.drafted === "1" && mine && open && view.byAi && aiAction !== null && aiAction.noteId === null;
   if (view.revision > 1) facts.push("changed after it was proposed");
 
   return (
@@ -209,7 +234,24 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
             </span>
           ))}
         </p>
+        {aiWords && (
+          <div className="ai-line small">
+            <AiMark /> {aiWords} {aiUndo && <AiUndo line={aiUndo} what="this proposal" />}
+          </div>
+        )}
+        {view.wordingByAi && (
+          <p className="ai-line small">
+            <AiMark /> Wording suggested by AI
+          </p>
+        )}
       </header>
+
+      {justDrafted && (
+        <p className="notice" role="status">
+          The AI wrote this draft from the discussion. Nobody has approved it yet, you included. Read it first; Edit
+          lets you change it. Bold and italics were not kept.
+        </p>
+      )}
 
       {view.description && (
         <section className="block" aria-labelledby="why-heading">
@@ -324,7 +366,7 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
           {view.approvals.map((approval) => (
             <li key={approval.userId}>
               {approval.name} approved {formatDateTime(approval.at)}
-              {approval.userId === view.proposedById && !view.direct ? " (proposed it)" : ""}
+              {approval.userId === view.proposedById && !view.direct && !view.byAi ? " (proposed it)" : ""}
             </li>
           ))}
           {waitingLine && <li className="muted">{waitingLine}</li>}
@@ -362,6 +404,7 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
                   (noteProposals.get(note.id) ?? []).filter((proposal) => proposal.id !== view.id),
                   noteTodos.get(note.id),
                   noteFiles.get(note.id),
+                  { actions: noteAi.get(note.id), viewer: user },
                 )}
                 mode="discussion"
                 canWrite={false}

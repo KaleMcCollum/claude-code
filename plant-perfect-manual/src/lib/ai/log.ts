@@ -2,6 +2,7 @@ import { type SQL, asc, eq, inArray } from "drizzle-orm";
 import type { Queryable } from "@/db/client";
 import { aiActions, users } from "@/db/schema";
 import { isUuid } from "../sections";
+import { formatDateTime } from "../time";
 
 /**
  * Reading the log of what the AI did (Phase 5): for the small "AI" mark, the
@@ -11,6 +12,8 @@ export type AiActionView = {
   id: string;
   kind: "sort" | "todo" | "proposal";
   noteId: string | null;
+  /** Draft with AI: the section whose discussion was used. */
+  sectionId: string | null;
   todoId: string | null;
   proposalId: string | null;
   /** What the AI did, in plain words ("Filed under 6.1 Wages"). */
@@ -34,6 +37,7 @@ async function read(q: Queryable, where: SQL): Promise<AiActionView[]> {
     id: row.id,
     kind: row.kind,
     noteId: row.noteId,
+    sectionId: row.sectionId,
     todoId: row.todoId,
     proposalId: row.proposalId,
     summary: row.summary,
@@ -63,4 +67,44 @@ export async function aiActionFor(q: Queryable, thing: { todoId: string } | { pr
   if (!isUuid(id)) return null;
   const [action] = await read(q, "todoId" in thing ? eq(aiActions.todoId, id) : eq(aiActions.proposalId, id));
   return action ?? null;
+}
+
+// ------------------------------------------------------- words for screens
+
+/**
+ * The line under a note that says what the AI's sorting did: "AI filed this
+ * under 6.1 Tills and tagged it Coffee Shop." or "AI found no section for
+ * this note." (From the sentence kept on the action.)
+ */
+export function aiSortLine(summary: string): string {
+  if (summary.startsWith("Filed under ")) {
+    return `AI filed this under ${summary.slice("Filed under ".length).replace(/ and tagged ([^,]+)$/, " and tagged it $1")}.`;
+  }
+  if (summary.startsWith("Found no section")) return "AI found no section for this note.";
+  return `AI: ${summary}.`;
+}
+
+/**
+ * One AI action as a screen draws it, with every date already written out
+ * (US Central time): the mark, the Undo button for someone who may press
+ * it, and after Undo who pressed it, when, and what it did.
+ */
+export type AiLine = {
+  actionId: string;
+  /** May the person looking press Undo (an Owner, and it has not been undone)? */
+  canUndo: boolean;
+  /** "Undone by Kale, Nov 4, 2026, 2:15 PM. Undone in part. ..."; null until undone. */
+  undone: string | null;
+};
+
+export function toAiLine(action: AiActionView, viewer: { permissions: readonly string[] }): AiLine {
+  return {
+    actionId: action.id,
+    canUndo: action.undoneAt === null && viewer.permissions.includes("approve"),
+    undone: action.undoneAt
+      ? `Undone${action.undoneByName ? ` by ${action.undoneByName}` : ""}, ${formatDateTime(action.undoneAt)}.${
+          action.undoResult && action.undoResult !== "Undone." ? ` ${action.undoResult.replace(/^Undone\. /, "")}` : ""
+        }`
+      : null,
+  };
 }

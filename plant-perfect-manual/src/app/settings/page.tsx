@@ -5,8 +5,10 @@ import { SamePerson } from "@/components/SamePerson";
 import { asUser } from "@/db/client";
 import { requirePermission } from "@/lib/auth/session";
 import { formatDate, formatDateTime } from "@/lib/time";
+import { aiKeyState } from "@/lib/ai/client";
 import { loadSettings } from "@/lib/settings";
 import { listRoles, listUsers } from "@/lib/users";
+import { AiSettingsPanel } from "./AiSettingsPanel";
 import { TodaySettingsPanel } from "./TodaySettingsPanel";
 import { UsersPanel } from "./UsersPanel";
 
@@ -67,6 +69,12 @@ export default async function SettingsPage({
         <TodaySettingsPanel openingDate={settings.openingDate} staleDays={settings.staleDays} />
       </section>
 
+      <section className="settings-section" aria-labelledby="ai-heading">
+        <h2 id="ai-heading">AI</h2>
+        {/* Only whether a key is set is ever read here: the key itself never leaves the server's environment. */}
+        <AiSettingsPanel aiOn={settings.aiOn} aiSortAuto={settings.aiSortAuto} keyState={aiKeyState()} />
+      </section>
+
       <section className="settings-section" aria-labelledby="activity-heading">
         <h2 id="activity-heading">Activity log</h2>
         <p>
@@ -79,7 +87,7 @@ export default async function SettingsPage({
       <section className="settings-section" aria-labelledby="later-heading">
         <h2 id="later-heading">Coming in later phases</h2>
         <p className="muted">
-          AI on or off, backup status, export defaults and the one-page Owner Guide will be added
+          Backup status, export defaults and the one-page Owner Guide will be added
           here as those parts are built.
         </p>
       </section>

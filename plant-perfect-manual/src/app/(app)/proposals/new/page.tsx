@@ -5,6 +5,7 @@ import { RichText } from "@/components/RichText";
 import { ProposalForm, type ProposalKind } from "@/components/decisions/ProposalForm";
 import { toSectionOptions } from "@/components/notes/data";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
 import { requireUser } from "@/lib/auth/session";
 import { loadNote } from "@/lib/notes";
 import { loadOfficial } from "@/lib/official";
@@ -15,6 +16,9 @@ import { findNode, isUuid, loadTree } from "@/lib/sections";
 import { formatDateTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "New proposal" };
+
+/** "Suggest wording" waits for the AI's answer: let a press on this page run that long where the app is hosted. */
+export const maxDuration = 60;
 
 type Params = { [key: string]: string | string[] | undefined };
 
@@ -38,7 +42,7 @@ export default async function NewProposalPage({ searchParams }: { searchParams: 
   const kind: ProposalKind =
     kindParam === "structure" ? "structure" : kindParam === "wording" ? "official_text" : "decision";
 
-  const { options, node, guessed, official, note, suggested, others } = await asUser(user.id, async (tx) => {
+  const { options, node, guessed, official, note, suggested, others, aiOn } = await asUser(user.id, async (tx) => {
     const tree = await loadTree(tx);
     const sectionOptions = toSectionOptions(tree);
     const found = isUuid(noteParam) ? await loadNote(tx, tree, noteParam) : null;
@@ -57,6 +61,7 @@ export default async function NewProposalPage({ searchParams }: { searchParams: 
       note: sourceNote,
       suggested: filed,
       others: (await activeApprovers(tx)).filter((owner) => owner.id !== user.id).map((owner) => owner.name),
+      aiOn: await aiAvailable(tx),
     };
   });
   // The address always says which section the form is about. The form's
@@ -112,6 +117,7 @@ export default async function NewProposalPage({ searchParams }: { searchParams: 
           )
         }
         otherApprovers={others}
+        aiWording={aiOn}
       />
     </>
   );

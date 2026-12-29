@@ -6,7 +6,7 @@ import { getBaseUrl } from "@/lib/auth/session";
 import { sendEmail } from "@/lib/mailer";
 import { AppError } from "@/lib/permissions";
 import { isUuid } from "@/lib/sections";
-import { saveSettings } from "@/lib/settings";
+import { saveAiSettings, saveSettings } from "@/lib/settings";
 import { addUser, changeUserRole, listRoles, removeUser } from "@/lib/users";
 
 function text(value: unknown): string {
@@ -66,6 +66,14 @@ export async function saveSettingsAction(input: {
       openingDate: text(input?.openingDate),
       staleDays: text(input?.staleDays),
     });
+    return result.changed ? "Saved." : "No changes to save.";
+  });
+}
+
+/** The AI block of Settings: "Use AI", and when notes are sorted. (The key is not a setting and never travels through here.) */
+export async function saveAiSettingsAction(input: { aiOn: boolean; aiSortAuto: boolean }): Promise<ActionResult> {
+  return runAction(async (actor) => {
+    const result = await saveAiSettings(actor, { aiOn: input?.aiOn, aiSortAuto: input?.aiSortAuto });
     return result.changed ? "Saved." : "No changes to save.";
   });
 }

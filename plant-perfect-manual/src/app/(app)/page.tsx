@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AiMark } from "@/components/ai/AiMark";
+import { SortWithAiButton } from "@/components/ai/SortWithAiButton";
 import { ActionButton } from "@/components/decisions/ActionButton";
 import { NoteBlock } from "@/components/notes/NoteBlock";
 import { toNoteBlockData, toSectionOptions } from "@/components/notes/data";
@@ -7,6 +9,8 @@ import { RecordList } from "@/components/records/RecordList";
 import { TodoRow } from "@/components/records/TodoRow";
 import { DOT, TIED_DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
+import { aiActionsForNotes } from "@/lib/ai/log";
 import { requireUser } from "@/lib/auth/session";
 import { attachmentsFor } from "@/lib/documents";
 import { can } from "@/lib/permissions";
@@ -27,6 +31,9 @@ import { todosForNotes } from "@/lib/todos";
 import { addApprovalAction } from "./proposals/actions";
 
 export const metadata: Metadata = { title: "Today" };
+
+/** "Sort with AI" waits for the AI's answers: let a press on this page run that long where the app is hosted. */
+export const maxDuration = 120;
 
 /** How many stale sections are listed before the "Show all" line. */
 const STALE_SHOWN = 8;
@@ -74,8 +81,14 @@ export default async function TodayPage() {
   // Owners tick a to-do done right here, and add one.
   const canManage = can(user, "manage_records");
   // Titles of direct edits name their section, and the sorting form lists the sections.
-  const { tree, noteProposals, noteTodos, noteFiles } = await asUser(user.id, async (tx) => ({
+  const { tree, noteProposals, noteTodos, noteFiles, noteAi, aiOn } = await asUser(user.id, async (tx) => ({
     tree: await loadTree(tx),
+    // What the AI did from each note (its line, its marks, Undo), and whether AI can be asked right now.
+    noteAi: await aiActionsForNotes(
+      tx,
+      unsorted.notes.map((note) => note.id),
+    ),
+    aiOn: await aiAvailable(tx),
     noteProposals: await proposalsForNotes(
       tx,
       unsorted.notes.map((note) => note.id),
@@ -222,7 +235,14 @@ export default async function TodayPage() {
                   {displayTitle(view, tree)}
                 </Link>
                 <p className="muted small">
-                  Proposed{view.proposedByName ? ` by ${view.proposedByName}` : ""}, {formatDate(view.createdAt)}
+                  {view.byAi ? (
+                    <>
+                      <AiMark /> Proposed by AI
+                    </>
+                  ) : (
+                    `Proposed${view.proposedByName ? ` by ${view.proposedByName}` : ""}`
+                  )}
+                  , {formatDate(view.createdAt)}
                 </p>
                 <p className="small">{waitingText(view, approvers, user.id)}</p>
               </li>
@@ -296,6 +316,8 @@ export default async function TodayPage() {
           <h2 id="unsorted-heading">Unsorted notes ({unsorted.total})</h2>
           <Link href="/daily-log">Daily Log</Link>
         </div>
+        {/* Only while AI is on and can be asked; never drawn otherwise. */}
+        {canWrite && aiOn && <SortWithAiButton hasNotes={unsorted.total > 0} />}
         {unsorted.total === 0 ? (
           <p className="muted">Nothing waiting. Every note has been sorted.</p>
         ) : (
@@ -304,7 +326,11 @@ export default async function TodayPage() {
               {unsorted.notes.map((note) => (
                 <NoteBlock
                   key={note.id}
-                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id))}
+                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id), {
+                    actions: noteAi.get(note.id),
+                    viewer: user,
+                    available: aiOn,
+                  })}
                   mode="today"
                   canWrite={canWrite}
                   canComment={canComment}

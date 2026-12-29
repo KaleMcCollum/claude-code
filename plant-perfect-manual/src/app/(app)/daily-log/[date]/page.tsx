@@ -5,6 +5,8 @@ import { NoteBlock, RemovedNote } from "@/components/notes/NoteBlock";
 import { NoteEntry } from "@/components/notes/NoteEntry";
 import { toNoteBlockData, toRemovedNoteData, toSectionOptions } from "@/components/notes/data";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
+import { aiActionsForNotes } from "@/lib/ai/log";
 import { requireUser } from "@/lib/auth/session";
 import { attachmentsFor } from "@/lib/documents";
 import { adjacentLogDays, loadDay } from "@/lib/notes";
@@ -15,6 +17,9 @@ import { centralDateKey, formatDateKey, formatDateKeyLong, isDateKey } from "@/l
 import { todosForNotes } from "@/lib/todos";
 
 type PageProps = { params: Promise<{ date: string }> };
+
+/** "Suggest wording" waits for the AI's answer: let a press on this page run that long where the app is hosted. */
+export const maxDuration = 60;
 
 /**
  * The day an address stands for: "today" is today (US Central time), and a
@@ -42,7 +47,7 @@ export default async function DailyLogDayPage({ params }: PageProps) {
   const canComment = can(user, "comment");
   // Reading a day never creates anything: a day's log only comes into being
   // with its first note.
-  const { tree, notes, noteProposals, noteTodos, noteFiles, adjacent } = await asUser(user.id, async (tx) => {
+  const { tree, notes, noteProposals, noteTodos, noteFiles, noteAi, aiOn, adjacent } = await asUser(user.id, async (tx) => {
     const sectionTree = await loadTree(tx);
     // Owners see a one-line reminder where a removed note was. Advisors do not.
     const dayNotes = await loadDay(tx, sectionTree, day, { includeRemoved: canWrite });
@@ -64,6 +69,12 @@ export default async function DailyLogDayPage({ params }: PageProps) {
         "note",
         dayNotes.map((note) => note.id),
       ),
+      // What the AI did from each note (its line, its marks, Undo), and whether AI can be asked right now.
+      noteAi: await aiActionsForNotes(
+        tx,
+        dayNotes.map((note) => note.id),
+      ),
+      aiOn: await aiAvailable(tx),
       adjacent: await adjacentLogDays(tx, day),
     };
   });
@@ -94,7 +105,11 @@ export default async function DailyLogDayPage({ params }: PageProps) {
             ) : (
               <NoteBlock
                 key={note.id}
-                note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id))}
+                note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id), {
+                  actions: noteAi.get(note.id),
+                  viewer: user,
+                  available: aiOn,
+                })}
                 mode="log"
                 canWrite={canWrite}
                 canComment={canComment}

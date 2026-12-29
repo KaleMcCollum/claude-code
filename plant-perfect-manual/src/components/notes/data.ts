@@ -1,4 +1,7 @@
 import { type AttachedFile, toAttachedFiles } from "@/components/records/attached";
+import type { AiLineData } from "@/components/ai/types";
+import { type AiActionView, aiSortLine, toAiLine } from "@/lib/ai/log";
+import { canSuggestWordingFor } from "@/lib/ai/wording";
 import type { BusinessTag } from "@/lib/business";
 import type { AttachmentView } from "@/lib/documents";
 import type { NoteSectionLink, NoteView } from "@/lib/notes";
@@ -33,10 +36,20 @@ export type NoteBlockData = {
   sorted: boolean;
   sections: NoteSectionLink[];
   comments: { id: string; body: RichDoc; authorName: string; when: string }[];
-  /** Proposals made from this note, each with where it stands ("waiting for approval"). */
-  proposals: { id: string; title: string; status: string }[];
-  /** To-dos made from this note, oldest first, each with its status in small words ("open", "done"). */
-  todos: { id: string; title: string; status: string }[];
+  /** Proposals made from this note, each with where it stands ("waiting for approval"). `ai`: the AI made it (the mark, and Undo). */
+  proposals: { id: string; title: string; status: string; byAi: boolean; ai: AiLineData | null }[];
+  /** To-dos made from this note, oldest first, each with its status in small words ("open", "done"). `ai` as for proposals. */
+  todos: { id: string; title: string; status: string; byAi: boolean; ai: AiLineData | null }[];
+  /**
+   * What the AI's sorting of this note did, in a sentence ("AI filed this
+   * under 6.1 Tills and tagged it Coffee Shop."), with Undo. Null when the
+   * AI never sorted it.
+   */
+  aiSort: (AiLineData & { words: string }) | null;
+  /** The author took a wording suggestion of the AI into this note. */
+  wordingByAi: boolean;
+  /** "Suggest wording" is offered: AI is on, the person wrote the note, and the note holds nothing a suggestion would lose. */
+  canSuggestWording: boolean;
   /** The files added to this note, in the order they were added. */
   files: AttachedFile[];
   /** True when the person looking at it is the one who wrote it. */
@@ -74,7 +87,18 @@ export function toNoteBlockData(
   proposals: NoteProposalLine[] = [],
   todos: NoteTodoLine[] = [],
   files: AttachmentView[] = [],
+  /**
+   * Phase 5. `actions`: what the AI did from this note (one entry of
+   * `aiActionsForNotes`). `viewer`: the person looking, for Undo.
+   * `available`: AI is on and can be asked (`aiAvailable`), so the author
+   * is offered "Suggest wording".
+   */
+  ai: { actions?: AiActionView[]; viewer?: { permissions: readonly string[] }; available?: boolean } = {},
 ): NoteBlockData {
+  const actions = ai.actions ?? [];
+  const viewer = ai.viewer ?? { permissions: [] };
+  const lineFor = (action: AiActionView | undefined) => (action ? toAiLine(action, viewer) : null);
+  const sort = actions.find((action) => action.kind === "sort");
   return {
     id: note.id,
     logDate: note.logDate,
@@ -101,8 +125,19 @@ export function toNoteBlockData(
       id: proposal.id,
       title: displayTitle(proposal, tree),
       status: PROPOSAL_STATUS_LABELS[proposal.status].toLowerCase(),
+      byAi: proposal.byAi,
+      ai: lineFor(actions.find((action) => action.proposalId === proposal.id)),
     })),
-    todos: todos.map((todo) => ({ id: todo.id, title: todo.title, status: todo.statusWords })),
+    todos: todos.map((todo) => ({
+      id: todo.id,
+      title: todo.title,
+      status: todo.statusWords,
+      byAi: todo.byAi,
+      ai: lineFor(actions.find((action) => action.todoId === todo.id)),
+    })),
+    aiSort: sort ? { ...toAiLine(sort, viewer), words: aiSortLine(sort.summary) } : null,
+    wordingByAi: note.wordingByAi,
+    canSuggestWording: ai.available === true && note.authorId === viewerId && canSuggestWordingFor(note.body),
     files: toAttachedFiles(files),
     mine: note.authorId === viewerId,
   };

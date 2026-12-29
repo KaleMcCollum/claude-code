@@ -260,6 +260,13 @@ export type EditorControl = {
   problem: () => string | null;
   /** Call once the form has been saved: the safety copy is no longer needed. */
   saved: () => void;
+  /**
+   * Put this text in the box in place of what is there, as if the person
+   * had typed it (Phase 5: a wording suggestion they chose to use, or their
+   * own words put back). It goes into the safety copy like any typing, and
+   * one press of the editor's Undo brings the earlier text back.
+   */
+  setDoc: (doc: RichDoc) => void;
 };
 
 type Shared = {
@@ -627,6 +634,9 @@ export default function RichTextEditor({
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
         clearDraft(draftKey);
+      },
+      setDoc: (doc) => {
+        editor.commands.setContent(doc, { emitUpdate: true });
       },
     });
     return () => onReady(null);

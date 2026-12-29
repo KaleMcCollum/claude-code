@@ -45,6 +45,11 @@ type Props = {
   currentSection?: Choice | null;
   /** The project names other quotes already have, offered while typing in "Project". */
   projects: string[];
+  /**
+   * A new quote made from a file that is already in Documents ("Make a
+   * quote from it", Phase 5): the file is put on the quote when it is saved.
+   */
+  file?: { id: string; name: string } | null;
   /** Values to start from (editing). */
   initial?: {
     project?: string;
@@ -78,6 +83,7 @@ export function QuoteForm({
   sections,
   currentSection = null,
   projects,
+  file = null,
   initial = {},
 }: Props) {
   const router = useRouter();
@@ -116,7 +122,7 @@ export function QuoteForm({
       notes: readNotes(),
     };
     send(
-      () => (editing ? editQuoteAction(quoteId, form, seen) : addQuoteAction(form)),
+      () => (editing ? editQuoteAction(quoteId, form, seen) : addQuoteAction(form, file?.id)),
       (result) => {
         notesSaved();
         const id = editing ? quoteId : result.data?.id;
@@ -136,6 +142,12 @@ export function QuoteForm({
       submitLabel={editing ? "Save changes" : "Add quote"}
       cancelHref={editing ? `/quotes/${quoteId}` : "/quotes"}
     >
+      {!editing && file && (
+        <p className="notice">
+          The file &ldquo;{file.name}&rdquo; will be added to this quote when you save it. Fill in the quote from the
+          file yourself; nothing here was filled in for you.
+        </p>
+      )}
       <TextBox
         id={`${ids}-project`}
         label={QUOTE_LABELS.project}

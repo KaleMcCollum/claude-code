@@ -91,7 +91,9 @@ function anyOf(names: string[]): string {
  *                      businessTag ("" | garden_center | coffee_shop | both),
  *                      proposedOfficial (editor document), why, noteIds,
  *                      baseVersionId (a new proposal only: the official
- *                      version its text was typed against, null for none) }
+ *                      version its text was typed against, null for none),
+ *                      aiAssisted (true when a wording suggestion of the AI
+ *                      was put into the text; left out otherwise) }
  *   section changes  { kind: "structure", why, noteIds, change: one of
  *                      { action: "add", parentId ("" or null = top level), title }
  *                      { action: "rename", sectionId, title }
@@ -145,6 +147,8 @@ function readForm(raw: unknown, mode: "new" | "edit"): ProposalInput {
   // as if it had been written with that change in view. (An edit says what
   // its page showed in `seen` instead.)
   if (mode === "new") input.baseVersionId = versionOrNone(raw.baseVersionId, FORM_UNREADABLE);
+  // The person took a wording suggestion of the AI into the text (Phase 5): the proposal is marked so.
+  if (raw.aiAssisted === true) input.aiAssisted = true;
   return input;
 }
 

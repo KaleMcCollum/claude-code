@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { suggestForDocumentAction } from "@/app/(app)/ai-actions";
+import { UploadSuggestion, type UploadSuggestionData } from "@/components/ai/UploadSuggestion";
 import { UPLOAD_HINT, documentPath } from "@/lib/record-fields";
 import { RenameDocument } from "./RenameDocument";
 import { FileProgress, SENDING_WORDS, useUploads } from "./Uploads";
@@ -22,8 +24,37 @@ function carriesFiles(event: DragEvent): boolean {
  * names every photo alike). The list below the page's filters shows the
  * same documents in its own order.
  */
-export function LibraryUpload() {
-  const { files, send, rename, choose, fileInput } = useUploads();
+/** At most this many files of one upload are shown to the AI. */
+const FILES_LOOKED_AT = 5;
+
+export function LibraryUpload({ aiAssist = false }: { aiAssist?: boolean }) {
+  const { files, busy, send, rename, choose, fileInput } = useUploads();
+
+  // The AI's suggestions for the files added just now (Phase 5), by the
+  // file's place in the list. Asked once per file, after it was added;
+  // nothing is saved, a failure shows nothing, and a reload forgets them.
+  const [suggestions, setSuggestions] = useState<Record<number, UploadSuggestionData>>({});
+  const asked = useRef(new Set<number>());
+  const lookedAt = useRef(0);
+  useEffect(() => {
+    if (!aiAssist) return;
+    for (const file of files) {
+      if (file.state !== "added" || !file.id || asked.current.has(file.key)) continue;
+      asked.current.add(file.key);
+      if (lookedAt.current >= FILES_LOOKED_AT) continue;
+      lookedAt.current += 1;
+      const { key, id } = file;
+      void suggestForDocumentAction(id)
+        .then((result) => {
+          const suggestion = result.ok ? result.data?.suggestion : null;
+          if (suggestion) setSuggestions((all) => ({ ...all, [key]: suggestion }));
+        })
+        .catch(() => {});
+    }
+    // Every file of this upload has its answer: the next upload starts counting again.
+    if (!busy) lookedAt.current = 0;
+  }, [files, busy, aiAssist]);
+
   // True while files are being dragged over the page.
   const [dragging, setDragging] = useState(false);
 
@@ -99,6 +130,7 @@ export function LibraryUpload() {
                   </span>
                 </div>
                 <RenameDocument documentId={file.id} name={file.name} onRenamed={(name) => rename(file.key, name)} />
+                {suggestions[file.key] && <UploadSuggestion documentId={file.id} name={file.name} suggestion={suggestions[file.key]} />}
               </li>
             ) : (
               <li key={file.key}>

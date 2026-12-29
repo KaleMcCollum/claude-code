@@ -9,15 +9,19 @@ import {
   restoreNoteAction,
   setNoteSortedAction,
 } from "@/app/(app)/daily-log/actions";
+import { suggestNoteWordingAction, takeNoteWordingAction } from "@/app/(app)/ai-actions";
 import { takeOffDocumentAction } from "@/app/(app)/documents/actions";
+import { AiMark } from "@/components/ai/AiMark";
+import { AiUndo } from "@/components/ai/AiUndo";
+import { WordingCompare } from "@/components/ai/WordingCompare";
 import { ActionButton } from "@/components/decisions/ActionButton";
 import { SendingList, useUploads } from "@/components/records/Uploads";
 import { TAKE_OFF_ANSWERS, takeOffQuestion } from "@/components/records/words";
 import type { ActionResult } from "@/lib/actions";
 import { BUSINESS_LABELS } from "@/lib/business";
-import { commentDraftKey, noteDraftKey, useHasDraft } from "@/lib/drafts";
+import { commentDraftKey, noteDraftKey, noteWordingDraftKey, useHasDraft } from "@/lib/drafts";
 import { todoFromNotePath, todoPath } from "@/lib/record-fields";
-import { EMPTY_DOC } from "@/lib/richtext";
+import { EMPTY_DOC, type RichDoc } from "@/lib/richtext";
 import { useDraftOwner } from "../DraftOwner";
 import { usePicturesFor } from "../TextPictures";
 import { RichText } from "../RichText";
@@ -54,7 +58,8 @@ type Props = {
   sections?: SectionOption[];
 };
 
-type Open = "sort" | "edit" | "remove" | "comment" | null;
+/** "wording": the AI's suggestion beside the note's words. "wording-edit": that suggestion in the editor ("Change it first"). */
+type Open = "sort" | "edit" | "remove" | "comment" | "wording" | "wording-edit" | null;
 
 /** Run a change and hand back its result, even if the request never arrived. */
 async function attempt(work: () => Promise<ActionResult>): Promise<ActionResult> {
@@ -104,8 +109,35 @@ export function NoteBlock({
   const commentKey = commentDraftKey(owner, note.id);
   const editDraft = useHasDraft(editKey);
   const commentDraft = useHasDraft(commentKey);
+  // A suggestion of the AI this person was changing and has not saved (kept apart from their own edit).
+  const wordingKey = noteWordingDraftKey(owner, note.id);
+  const wordingDraft = useHasDraft(wordingKey);
+  // The suggestion that was asked for. It is held here only: nothing is saved until the author takes it.
+  const [suggestion, setSuggestion] = useState<RichDoc | null>(null);
   const open: Open =
-    opened ?? (canEdit && editDraft ? "edit" : canComment && commentDraft ? "comment" : null);
+    opened ??
+    (canEdit && wordingDraft ? "wording-edit" : canEdit && editDraft ? "edit" : canComment && commentDraft ? "comment" : null);
+  const suggestWording = canEdit && note.canSuggestWording;
+
+  const askForWording = () => {
+    setError(null);
+    setSuggestion(null);
+    setOpened("wording");
+    startWork(async () => {
+      let result: ActionResult<{ suggestion: RichDoc }>;
+      try {
+        result = await suggestNoteWordingAction(note.id);
+      } catch {
+        result = { ok: false, error: NOT_SENT };
+      }
+      if (result.ok && result.data) {
+        setSuggestion(result.data.suggestion);
+      } else {
+        setOpened(null);
+        setError(result.ok ? NOT_SENT : result.error);
+      }
+    });
+  };
 
   const run = (work: () => Promise<ActionResult>, onSuccess?: () => void) => {
     startWork(async () => {
@@ -167,22 +199,97 @@ export function NoteBlock({
           onSave={(doc) => editNoteAction(note.id, doc)}
           onDone={() => show(null)}
         />
+      ) : open === "wording-edit" ? (
+        // "Change it first": the suggestion in the editor. Saving is the author's own edit, marked as suggested by AI.
+        <NoteEditor
+          compact
+          initialDoc={suggestion ?? note.body}
+          draftKey={wordingKey}
+          label={`Change the suggested wording for ${label}`}
+          pictures={picturesInNote}
+          saveLabel="Save"
+          focusRequest={opened === "wording-edit" ? 1 : 0}
+          onSave={(doc) => takeNoteWordingAction(note.id, doc)}
+          onDone={() => {
+            setSuggestion(null);
+            show(null);
+          }}
+        />
+      ) : open === "wording" ? (
+        suggestion ? (
+          <WordingCompare
+            original={note.body}
+            suggestion={suggestion}
+            busy={busy}
+            onUse={() =>
+              run(
+                () => takeNoteWordingAction(note.id, suggestion),
+                () => {
+                  setSuggestion(null);
+                  setOpened(null);
+                },
+              )
+            }
+            onChangeFirst={() => show("wording-edit")}
+            onKeep={() => {
+              setSuggestion(null);
+              show(null);
+            }}
+          />
+        ) : (
+          <>
+            <RichText doc={note.body} />
+            <p className="muted small" role="status">
+              Asking the AI for a suggestion. Your words stay as they are.
+            </p>
+          </>
+        )
       ) : (
         <RichText doc={note.body} />
       )}
 
       <NoteFacts note={note} showDay={mode !== "log"} />
 
+      {note.aiSort && (
+        <div className="note-proposal ai-line muted small">
+          <AiMark /> {note.aiSort.words} <AiUndo line={note.aiSort} what={`sorting of the ${label}`} />
+        </div>
+      )}
+
       {note.proposals.map((proposal) => (
-        <p key={proposal.id} className="note-proposal muted small">
+        <div key={proposal.id} className="note-proposal ai-line muted small">
           Proposal: <Link href={`/proposals/${proposal.id}`}>{proposal.title}</Link> ({proposal.status})
-        </p>
+          {proposal.byAi && (
+            <>
+              {" "}
+              <AiMark title="Made by the AI" />
+            </>
+          )}
+          {proposal.ai && (
+            <>
+              {" "}
+              <AiUndo line={proposal.ai} what={`proposal ${proposal.title}`} />
+            </>
+          )}
+        </div>
       ))}
 
       {note.todos.map((todo) => (
-        <p key={todo.id} className="note-proposal muted small">
+        <div key={todo.id} className="note-proposal ai-line muted small">
           To-do: <Link href={todoPath(todo.id)}>{todo.title}</Link> ({todo.status})
-        </p>
+          {todo.byAi && (
+            <>
+              {" "}
+              <AiMark title="Made by the AI" />
+            </>
+          )}
+          {todo.ai && (
+            <>
+              {" "}
+              <AiUndo line={todo.ai} what={`to-do ${todo.title}`} />
+            </>
+          )}
+        </div>
       ))}
 
       {note.files.map((file) => (
@@ -208,7 +315,10 @@ export function NoteBlock({
 
       {note.edited && (
         <details className="note-edited">
-          <summary>Edited {note.edited}</summary>
+          <summary>
+            Edited {note.edited}
+            {note.wordingByAi && " · Wording suggested by AI"}
+          </summary>
           {note.revisions.map((revision, index) => (
             <div key={index} className="note-revision">
               <p className="muted small">Earlier wording, replaced {revision.replaced}</p>
@@ -299,6 +409,11 @@ export function NoteBlock({
               Edit
             </button>
           )}
+          {suggestWording && (
+            <button type="button" className="btn-text" aria-label={`Suggest wording for ${label}`} disabled={busy} onClick={askForWording}>
+              Suggest wording
+            </button>
+          )}
           {manage && (
             <button
               type="button"
@@ -367,9 +482,7 @@ function NoteFacts({ note, showDay }: { note: NoteBlockData; showDay: boolean })
             {section.byAi && (
               <>
                 {" "}
-                <span className="ai-mark" title="Filed here by the AI">
-                  AI
-                </span>
+                <AiMark title="Filed here by the AI" />
               </>
             )}
           </span>

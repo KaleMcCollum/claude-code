@@ -10,6 +10,7 @@ import { ListCut, RecordList, RecordRow, RemovedFold } from "@/components/record
 import { RenameDocument } from "@/components/records/RenameDocument";
 import { DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
 import {
@@ -29,6 +30,9 @@ import { loadTree } from "@/lib/sections";
 import { restoreDocumentAction } from "./actions";
 
 export const metadata: Metadata = { title: "Documents" };
+
+/** After an upload the AI may be asked about the file: let that run to its end where the app is hosted. */
+export const maxDuration = 60;
 
 type Params = { [key: string]: string | string[] | undefined };
 
@@ -70,7 +74,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const business = wantedBusiness === "garden_center" || wantedBusiness === "coffee_shop" ? wantedBusiness : null;
   const search = one(params.q).trim().slice(0, 100);
   const canManage = can(user, "manage_records");
-  const { list, removed, sections, sectionId } = await asUser(user.id, async (tx) => {
+  const { list, removed, sections, sectionId, aiOn } = await asUser(user.id, async (tx) => {
     const options = toSectionOptions(await loadTree(tx));
     const wantedSection = one(params.section);
     const section = options.some((option) => option.id === wantedSection) ? wantedSection : null;
@@ -78,6 +82,8 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
       list: await listDocuments(tx, { sort, business, sectionId: section, search }),
       // Only Owners can remove and restore, so only they see what was removed.
       removed: canManage ? await listRemovedDocuments(tx) : [],
+      // Whether the AI can be asked about a file that is uploaded here.
+      aiOn: canManage && (await aiAvailable(tx)),
       sections: options,
       sectionId: section,
     };
@@ -93,7 +99,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         <p className="meta">{DOCUMENT_SORT_WORDS[sort]}</p>
       </div>
 
-      {canManage && <LibraryUpload />}
+      {canManage && <LibraryUpload aiAssist={aiOn} />}
 
       {(list.rows.length > 0 || narrowed) && (
         // A new search or set of filters (or Clear) starts the boxes again from what is in use.

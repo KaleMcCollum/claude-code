@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SortWithAiButton } from "@/components/ai/SortWithAiButton";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
 import { requireUser } from "@/lib/auth/session";
 import { RemovedNote } from "@/components/notes/NoteBlock";
 import { toRemovedNoteData } from "@/components/notes/data";
@@ -11,6 +13,9 @@ import { addDays, centralDateKey, formatDateKeyLong } from "@/lib/time";
 import { DateJump } from "./DateJump";
 
 export const metadata: Metadata = { title: "Daily Log" };
+
+/** "Sort with AI" waits for the AI's answers: let a press on this page run that long where the app is hosted. */
+export const maxDuration = 120;
 
 /** "4 notes, 1 unsorted" */
 function countLine(noteCount: number, unsortedCount: number): string {
@@ -23,8 +28,9 @@ function countLine(noteCount: number, unsortedCount: number): string {
 export default async function DailyLogPage() {
   const user = await requireUser();
   const canWrite = can(user, "write_notes");
-  const { days, removed } = await asUser(user.id, async (tx) => ({
+  const { days, removed, aiOn } = await asUser(user.id, async (tx) => ({
     days: await listLogDays(tx),
+    aiOn: await aiAvailable(tx),
     // Only Owners can remove and restore notes, so only they see this list.
     removed: canWrite ? await listRemovedNotes(tx, await loadTree(tx)) : [],
   }));
@@ -45,6 +51,9 @@ export default async function DailyLogPage() {
         </Link>
       </div>
       <DateJump today={today} />
+
+      {/* Only while AI is on and can be asked; the button itself only while a note is unsorted. */}
+      {canWrite && aiOn && <SortWithAiButton hasNotes={days.some((day) => day.unsortedCount > 0)} />}
 
       <section className="block" aria-labelledby="days-heading">
         <div className="block-head">

@@ -11,6 +11,8 @@ import { toNoteBlockData } from "@/components/notes/data";
 import { HomeBlock } from "@/components/records/HomeBlock";
 import { LinkedRecords } from "@/components/records/LinkedRecords";
 import { asUser } from "@/db/client";
+import { aiAvailable } from "@/lib/ai/client";
+import { aiActionsForNotes } from "@/lib/ai/log";
 import { requireUser } from "@/lib/auth/session";
 import { BUSINESS_LABELS } from "@/lib/business";
 import { attachmentsFor } from "@/lib/documents";
@@ -39,6 +41,9 @@ type PageProps = {
   params: Promise<{ id: string }>;
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 };
+
+/** "Draft with AI" waits for the AI's answer: let a press on this page run that long where the app is hosted. */
+export const maxDuration = 120;
 
 type Order = "newest" | "oldest";
 type BusinessFilter = "garden_center" | "coffee_shop" | null;
@@ -113,10 +118,18 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
   const order: Order = query.order === "oldest" ? "oldest" : "newest";
   const business: BusinessFilter =
     query.business === "garden_center" || query.business === "coffee_shop" ? query.business : null;
-  const { thread, noteProposals, noteTodos, noteFiles } = await asUser(user.id, async (tx) => {
+  const { thread, noteProposals, noteTodos, noteFiles, noteAi, aiOn, hasDiscussion } = await asUser(user.id, async (tx) => {
     const notes = await loadDiscussion(tx, tree, node.id, { order, business });
     return {
       thread: notes,
+      // What the AI did from each note (its line, its marks, Undo), and whether AI can be asked right now.
+      noteAi: await aiActionsForNotes(
+        tx,
+        notes.map((note) => note.id),
+      ),
+      aiOn: await aiAvailable(tx),
+      // Draft with AI needs a note in the Discussion, whatever the filter above it shows.
+      hasDiscussion: notes.length > 0 || (business !== null && (await loadDiscussion(tx, tree, node.id)).length > 0),
       noteProposals: await proposalsForNotes(
         tx,
         notes.map((note) => note.id),
@@ -190,6 +203,7 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
         versionId={official?.id ?? null}
         canEdit={can(user, "edit_official")}
         canPropose={can(user, "propose")}
+        canDraftWithAi={aiOn && hasDiscussion && can(user, "propose") && can(user, "approve")}
       >
         {waiting.length > 0 && (
           <div className="official-notices">
@@ -299,7 +313,10 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
               {thread.map((note) => (
                 <NoteBlock
                   key={note.id}
-                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id))}
+                  note={toNoteBlockData(note, user.id, tree, noteProposals.get(note.id), noteTodos.get(note.id), noteFiles.get(note.id), {
+                    actions: noteAi.get(note.id),
+                    viewer: user,
+                  })}
                   mode="discussion"
                   canWrite={false}
                   canComment={canComment}

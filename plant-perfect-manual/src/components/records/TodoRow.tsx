@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AiMark } from "@/components/ai/AiMark";
 import { BUSINESS_LABELS } from "@/lib/business";
 import { TODO_STATUS_LABELS, type TodoView, todoDueWords, todoPath, todoPriorityWords } from "@/lib/todos";
 import { RecordRow } from "./RecordList";
@@ -45,6 +46,8 @@ export function TodoRow({ todo, today, canTick, hideAssignee = false, hideSectio
       ),
     );
   }
+  // A to-do the AI made carries the plain mark, last in its line.
+  if (todo.byAi) facts.push(<AiMark key="ai" title="Made by the AI" />);
   return (
     <RecordRow
       href={todoPath(todo.id)}

@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AiMark } from "@/components/ai/AiMark";
+import { AiUndo } from "@/components/ai/AiUndo";
 import { ArrowLeftIcon } from "@/components/icons";
 import { SamePerson } from "@/components/SamePerson";
 import { requirePermission } from "@/lib/auth/session";
 import { listActivity } from "@/lib/activity";
-import { formatDateTime } from "@/lib/time";
+import { notePath } from "@/lib/record-fields";
+import { formatDateKey, formatDateTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Activity log" };
 
@@ -54,9 +57,36 @@ export default async function ActivityLogPage({
           {rows.map((row) => (
             <li key={row.id}>
               <p className="byline">
-                {formatDateTime(row.at)} · <span className="who">{row.userName ?? "The app"}</span>
+                {formatDateTime(row.at)} ·{" "}
+                {row.byAi ? (
+                  // The AI's own line: the mark, and the person whose press or saved note it ran for.
+                  <>
+                    <AiMark /> <span className="who">for {row.userName ?? "someone"}</span>
+                  </>
+                ) : (
+                  <span className="who">{row.userName ?? "The app"}</span>
+                )}
               </p>
               <p>{row.summary}</p>
+              {row.byAi && row.aiActionId && (
+                <div className="ai-line muted small">
+                  {row.aiNote && (
+                    <>
+                      <Link href={notePath(row.aiNote)}>from the note of {formatDateKey(row.aiNote.logDate)}</Link>{" "}
+                    </>
+                  )}
+                  <AiUndo
+                    line={{
+                      actionId: row.aiActionId,
+                      canUndo: !row.aiUndone && user.permissions.includes("approve"),
+                      undone: row.aiUndoneAt
+                        ? `Undone${row.aiUndoneByName ? ` by ${row.aiUndoneByName}` : ""}, ${formatDateTime(row.aiUndoneAt)}.`
+                        : null,
+                    }}
+                    what={row.summary}
+                  />
+                </div>
+              )}
             </li>
           ))}
         </ul>

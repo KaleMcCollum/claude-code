@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { sectionOf } from "@/components/decisions/words";
+import { AiMark } from "@/components/ai/AiMark";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/permissions";
@@ -25,7 +26,8 @@ function factsLine(view: ProposalView, tree: SectionNode[]): string {
   return [
     PROPOSAL_TYPE_LABELS[view.type],
     section?.text,
-    `proposed${view.proposedByName ? ` by ${view.proposedByName}` : ""}, ${formatDate(view.createdAt)}`,
+    // (A proposal the AI made is in the name of the person it ran for; the list says whose work it is.)
+    `proposed${view.byAi ? " by AI" : view.proposedByName ? ` by ${view.proposedByName}` : ""}, ${formatDate(view.createdAt)}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -71,7 +73,14 @@ export default async function ProposalsPage() {
                 <Link className="title" href={`/proposals/${view.id}`}>
                   {displayTitle(view, tree)}
                 </Link>
-                <p className="muted small">{factsLine(view, tree)}</p>
+                <p className="muted small">
+                  {view.byAi && (
+                    <>
+                      <AiMark />{" "}
+                    </>
+                  )}
+                  {factsLine(view, tree)}
+                </p>
                 <p className="small">{waitingText(view, approvers, user.id)}</p>
               </li>
             ))}
@@ -90,7 +99,14 @@ export default async function ProposalsPage() {
                 <Link className="title" href={`/proposals/${view.id}`}>
                   {displayTitle(view, tree)}
                 </Link>
-                <p className="muted small">{factsLine(view, tree)}</p>
+                <p className="muted small">
+                  {view.byAi && (
+                    <>
+                      <AiMark />{" "}
+                    </>
+                  )}
+                  {factsLine(view, tree)}
+                </p>
                 <p className="small">{statusLine(view)}</p>
               </li>
             ))}
