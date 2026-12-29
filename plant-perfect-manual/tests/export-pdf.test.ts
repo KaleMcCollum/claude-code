@@ -157,6 +157,54 @@ describe("a PDF export", () => {
     expect(picturesIn(file)).toBe(2);
   });
 
+  it("keeps a table with many columns, or with one very long word, inside the page with every word in it", async () => {
+    const cell = (type: string, text: string): RichNode => ({ type, attrs: {}, content: [p(text)] });
+    const row = (type: string, texts: string[]): RichNode => ({ type: "tableRow", content: texts.map((text) => cell(type, text)) });
+    const days = ["Shift", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    const hours = days.map((_, at) => `Cell${at}End`);
+    const long = `https://example.com/${"made-up-page/".repeat(10)}end`;
+    expect(long.length).toBeGreaterThan(150);
+    const file = await buildPdf(
+      modelOf([
+        partOf(
+          docOf(
+            { type: "table", content: [row("tableHeader", days), row("tableCell", hours)] },
+            { type: "table", content: [row("tableHeader", ["First", "Second", "Third", "LastColumn"]), row("tableCell", ["a1", long, "c1", "LastCell"])] },
+          ),
+        ),
+      ]),
+      NO_PICTURES,
+      await testLogo(),
+    );
+    const pdf = await openPdf(file);
+    // A word too long for its column is broken over lines inside its cell; put together again every word is whole, and in its order.
+    const joined = pdf.words.replace(/\s+/g, "");
+    expect(joined).toContain(days.join("") + hours.join(""));
+    expect(joined).toContain(`FirstSecondThirdLastColumna1${long}c1LastCell`);
+    // Nothing is drawn right of the margin (the paper is 612 points wide, the margin one inch).
+    expect(pdf.rightEdge).toBeGreaterThan(400);
+    expect(pdf.rightEdge).toBeLessThanOrEqual(540);
+  });
+
+  it("keeps the line that says who approved a text on the page where that text ends", async () => {
+    const logo = await testLogo();
+    let movedOnce = false;
+    for (let lines = 22; lines <= 40; lines += 1) {
+      const text = docOf(...Array.from({ length: lines }, (_, at) => p(`Line${at + 1}of${lines}`)));
+      const model = modelOf([
+        partOf(text, { number: "1", title: "Made-up first", approval: "Approved by Kale, Dec 1, 2026" }),
+        partOf(docOf(p("NextPartWords")), { number: "2", title: "Made-up second" }),
+      ]);
+      const pdf = await openPdf(await buildPdf(model, NO_PICTURES, logo));
+      const page = pdf.pages.find((words) => words.includes("Approved by Kale"));
+      expect(page, `${lines} lines`).toContain(`Line${lines}of${lines}`);
+      for (let at = 1; at <= lines; at += 1) expect(pdf.words).toContain(`Line${at}of${lines}`);
+      if (pdf.pages.length > 1 && !pdf.pages[0].includes(`Line${lines}of${lines}`)) movedOnce = true;
+    }
+    // (Among these lengths is the one where the line alone would have gone over to the next page.)
+    expect(movedOnce).toBe(true);
+  });
+
   it("puts the pictures in, an interlaced PNG and a WebP too, and one line where a picture is missing", async () => {
     const rows = [
       await stored(ID(1), "Interlaced.png", "png", await tinyPicture("interlaced-png")),

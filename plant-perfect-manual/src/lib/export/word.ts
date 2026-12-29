@@ -113,6 +113,9 @@ function toChildren(runs: Run[], ctx: Context): ParagraphChild[] {
   return children;
 }
 
+/** The tallest a picture is written, in dots: the page's text height less some room, so that it fits a page with a heading above it or inside a table cell. */
+const PICTURE_MAX_HEIGHT = Math.floor((PAGE.height - 2 * PAGE.margin) / TWIPS_PER_DOT) - 64;
+
 const TEXT_HEADING = { 1: "TextHeading1", 2: "TextHeading2", 3: "TextHeading3" } as const;
 
 function pictureParagraph(documentId: string, ctx: Context): Paragraph {
@@ -121,9 +124,14 @@ function pictureParagraph(documentId: string, ctx: Context): Paragraph {
   if (!picture || !picture.ok) {
     return new Paragraph({ indent, children: [new TextRun({ text: exportText(missingLine(picture?.name ?? null)), italics: true })] });
   }
-  // Never wider than the place it stands in, never enlarged.
-  const width = Math.max(1, Math.min(picture.width, Math.floor(ctx.width / TWIPS_PER_DOT)));
-  const height = Math.max(1, Math.round((picture.height * width) / picture.width));
+  // Never wider than the place it stands in, never enlarged, never taller than a page
+  // (Word does not make a picture smaller to fit: what is below the page's end is cut off).
+  let width = Math.max(1, Math.min(picture.width, Math.floor(ctx.width / TWIPS_PER_DOT)));
+  let height = Math.max(1, Math.round((picture.height * width) / picture.width));
+  if (height > PICTURE_MAX_HEIGHT) {
+    height = PICTURE_MAX_HEIGHT;
+    width = Math.max(1, Math.round((picture.width * height) / picture.height));
+  }
   return new Paragraph({ indent, children: [new ImageRun({ type: picture.type, data: picture.data, transformation: { width, height } })] });
 }
 

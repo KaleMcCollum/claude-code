@@ -135,14 +135,19 @@ export function isCleanXml(xml: string): boolean {
 // ----------------------------------------------------------- opening a PDF
 
 /** A PDF read back: the words of each page, as a reader program finds them. */
-export async function openPdf(bytes: Uint8Array): Promise<{ pages: string[]; words: string }> {
+export async function openPdf(bytes: Uint8Array): Promise<{ pages: string[]; words: string; rightEdge: number }> {
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, verbosity: 0 });
   const pdf = await task.promise;
   const pages: string[] = [];
+  /** How far right the words of the body reach on any page, in points from the paper's left edge. */
+  let rightEdge = 0;
   for (let number = 1; number <= pdf.numPages; number += 1) {
     const page = await pdf.getPage(number);
     const content = await page.getTextContent();
+    for (const item of content.items) {
+      if ("str" in item && item.str.trim() !== "") rightEdge = Math.max(rightEdge, item.transform[4] + item.width);
+    }
     pages.push(
       content.items
         .map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""))
@@ -150,7 +155,7 @@ export async function openPdf(bytes: Uint8Array): Promise<{ pages: string[]; wor
     );
   }
   await task.destroy();
-  return { pages, words: pages.join("\n") };
+  return { pages, words: pages.join("\n"), rightEdge };
 }
 
 /** A PDF draws spacing, it does not store it: words are compared with every run of spaces and line ends counted as one space. */

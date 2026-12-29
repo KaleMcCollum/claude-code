@@ -109,6 +109,8 @@ type Context = {
   pictures: Pictures;
   /** The pictures of the file by a short name; each is put in once. */
   images: Record<string, string>;
+  /** Counts the approval lines of the file, to name each with the end of its text. */
+  kept: { count: number };
 };
 
 function runsToText(runs: Run[], ctx: Context): ContentText[] {
@@ -148,26 +150,34 @@ function pictureOf(documentId: string, ctx: Context): Content {
   return { image: name, fit: [width, TEXT_HEIGHT - 80], margin: [0, 2, 0, 8] };
 }
 
+/** The lines of a table are half a point wide, and each cell keeps 5 points clear on its left and right. */
+const TABLE_LINE = 0.5;
+const CELL_PADDING = 5;
+
 const TABLE_LAYOUT = {
-  hLineWidth: () => 0.5,
-  vLineWidth: () => 0.5,
+  hLineWidth: () => TABLE_LINE,
+  vLineWidth: () => TABLE_LINE,
   hLineColor: () => BRAND.line,
   vLineColor: () => BRAND.line,
-  paddingLeft: () => 5,
-  paddingRight: () => 5,
+  paddingLeft: () => CELL_PADDING,
+  paddingRight: () => CELL_PADDING,
   paddingTop: () => 4,
   paddingBottom: () => 1,
 };
 
 function tableOf(block: Extract<Block, { kind: "table" }>, ctx: Context): Content {
   const { columns, grid } = tableGrid(block.rows);
-  const column = ctx.width / columns;
+  // Every column has a set width, and together they fill the place the table
+  // stands in and no more: a word too long for its column is broken inside
+  // the cell. (Left to the PDF writer, a column is as wide as its longest
+  // word, and the table runs off the paper with the words of its last columns.)
+  const column = Math.max(1, (ctx.width - (columns + 1) * TABLE_LINE) / columns - 2 * CELL_PADDING);
   const body: TableCell[][] = grid.map((row) =>
     row.map((cell): TableCell => {
       // (Where a cell from above or from the left reaches in, the PDF writer wants an empty place.)
       if (!cell) return {};
       return {
-        stack: toPdf(cell.blocks, { ...ctx, width: Math.max(20, column * cell.colspan - 11), bold: cell.header }),
+        stack: toPdf(cell.blocks, { ...ctx, width: column * cell.colspan + (cell.colspan - 1) * (2 * CELL_PADDING + TABLE_LINE), bold: cell.header }),
         colSpan: cell.colspan > 1 ? cell.colspan : undefined,
         rowSpan: cell.rowspan > 1 ? cell.rowspan : undefined,
         fillColor: cell.header ? BRAND.headerFill : undefined,
@@ -175,7 +185,7 @@ function tableOf(block: Extract<Block, { kind: "table" }>, ctx: Context): Conten
     }),
   );
   return {
-    table: { widths: Array.from({ length: columns }, () => "*"), body, dontBreakRows: true },
+    table: { widths: Array.from({ length: columns }, () => column), body, dontBreakRows: true },
     layout: TABLE_LAYOUT,
     margin: [0, 2, 0, 8],
   };
@@ -220,6 +230,28 @@ function toPdf(blocks: Block[], ctx: Context): Content[] {
   });
 }
 
+const TEXT_END = "text-end-";
+const APPROVAL = "approval-";
+
+type NodeOnPage = { id?: string; pageNumbers: number[]; startPosition?: { verticalRatio?: number } };
+
+/**
+ * Asked by the PDF writer for every piece once the pages are laid out:
+ * should this piece start a new page? Yes for the last piece of a part's
+ * official text when its approval line did not fit under it, so that the
+ * line never stands alone at the top of the next page, above the next
+ * part's heading. A piece that itself runs over a page end is left as it
+ * is (its last lines are on the page of the approval line anyway, unless
+ * it ends exactly at the foot of a page), and so is one already at the
+ * top of its page.
+ */
+function keepsApprovalWithItsText(node: NodeOnPage, others: { getFollowingNodesOnPage(): NodeOnPage[] }): boolean {
+  if (!node.id?.startsWith(TEXT_END) || node.pageNumbers.length !== 1) return false;
+  if ((node.startPosition?.verticalRatio ?? 0) < 0.05) return false;
+  const approval = `${APPROVAL}${node.id.slice(TEXT_END.length)}`;
+  return !others.getFollowingNodesOnPage().some((other) => other.id === approval);
+}
+
 const PART_HEADING_SIZE = { 1: 16, 2: 13, 3: 12 } as const;
 
 /** One part; a character that cannot be drawn is refused with the part it is in. */
@@ -250,7 +282,13 @@ function partContent(part: ExportPart, model: ExportModel, base: Omit<Context, "
   ];
   if (part.official) out.push(...toPdf(toBlocks(part.official), ctx));
   else out.push(quiet(NO_OFFICIAL_TEXT));
-  if (part.approval) out.push(quiet(part.approval));
+  if (part.approval) {
+    // The line that says who approved the text stays on the page where the text ends (`keepsApprovalWithItsText`).
+    const number = (base.kept.count += 1);
+    const last = out.at(-1);
+    if (last && typeof last === "object" && !Array.isArray(last)) (last as { id?: string }).id = `${TEXT_END}${number}`;
+    out.push(quiet(part.approval, { id: `${APPROVAL}${number}` }));
+  }
   if (!model.internal) return out;
 
   for (const endorsement of part.endorsements) out.push(quiet(endorsement));
@@ -302,7 +340,7 @@ function opening(model: ExportModel): Content[] {
 
 export async function buildPdf(model: ExportModel, pictures: Pictures, logo: Logo): Promise<Buffer> {
   const images: Record<string, string> = { logo: `data:image/png;base64,${logo.data.toString("base64")}` };
-  const base = { width: TEXT_WIDTH, bold: false, pictures, images };
+  const base = { width: TEXT_WIDTH, bold: false, pictures, images, kept: { count: 0 } };
   const content: Content[] = [...opening(model), ...model.parts.flatMap((part) => partOf(part, model, base))];
   const exported = `${model.internal ? `${INTERNAL_COPY} · ` : ""}Exported ${formatDate(model.madeAt)}`;
   const definition: TDocumentDefinitions = {
@@ -318,6 +356,7 @@ export async function buildPdf(model: ExportModel, pictures: Pictures, logo: Log
     }),
     images,
     content,
+    pageBreakBefore: keepsApprovalWithItsText as TDocumentDefinitions["pageBreakBefore"],
   };
   return pdfmake.createPdf(definition).getBuffer();
 }

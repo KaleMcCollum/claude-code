@@ -200,6 +200,27 @@ describe("a Word export", () => {
     expect(Math.max(...widths)).toBe(624 * 9525);
   });
 
+  it("never writes a picture taller than a page, on a line of its own or in a table cell, and keeps its proportions", async () => {
+    // As tall as a long phone screenshot or a photo of a long receipt.
+    const data = Buffer.from(await tinyPicture("png", { width: 300, height: 4000 }));
+    const pictures = new Map([[ID(1), { ok: true as const, type: "png" as const, width: 300, height: 4000, data }]]);
+    const inCell: RichNode = {
+      type: "table",
+      content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: {}, content: [picture(ID(1))] }, { type: "tableCell", attrs: {}, content: [p("beside")] }] }],
+    };
+    const file = await buildWord(modelOf([partOf(docOf(picture(ID(1)), inCell))]), pictures, await testLogo());
+    const word = await openWord(file);
+    const sizes = [...word.xml.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g)].map((match) => ({ wide: Number(match[1]), tall: Number(match[2]) }));
+    const tall = sizes.filter((size) => size.tall > size.wide * 5);
+    expect(tall).toHaveLength(2);
+    for (const size of tall) {
+      // The text of a US Letter page with one-inch margins is 9 inches tall: 8229600 EMU.
+      expect(size.tall).toBeLessThan(8229600);
+      expect(size.tall).toBeGreaterThan(7000000);
+      expect(size.wide / size.tall).toBeCloseTo(300 / 4000, 2);
+    }
+  });
+
   it("turns a photo the way the phone that took it says", async () => {
     // A wide picture marked "turn me a quarter": it is tall when shown.
     const sideways = await sharp({ create: { width: 60, height: 20, channels: 3, background: "#336699" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
