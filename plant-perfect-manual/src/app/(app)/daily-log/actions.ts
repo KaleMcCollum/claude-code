@@ -1,7 +1,9 @@
 "use server";
 
+import { after } from "next/server";
 import { asUser } from "@/db/client";
 import { type ActionResult, runAction } from "@/lib/actions";
+import { sortAfterSave } from "@/lib/ai/sort";
 import {
   addComment,
   addNote,
@@ -41,10 +43,13 @@ function requireDoc(value: unknown): Record<string, unknown> {
  * Save a new note to today's Daily Log. Hands back the day it was saved to,
  * which can differ from the page it was typed on just after midnight.
  */
-export async function addNoteAction(doc: unknown): Promise<ActionResult<{ logDate: string }>> {
-  return runAction<{ logDate: string }>(async (actor) => {
-    const { logDate } = await addNote(actor, { body: requireDoc(doc) });
-    return { data: { logDate } };
+export async function addNoteAction(doc: unknown): Promise<ActionResult<{ logDate: string; sorting: boolean }>> {
+  return runAction<{ logDate: string; sorting: boolean }>(async (actor) => {
+    const { id, logDate } = await addNote(actor, { body: requireDoc(doc) });
+    // The note is saved. When AI sorting on save is on, it runs after this
+    // answer has been sent; the save never waits for it or fails with it.
+    const sorting = await sortAfterSave(actor, id, after);
+    return { data: { logDate, sorting } };
   });
 }
 

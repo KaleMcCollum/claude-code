@@ -2,7 +2,10 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
 import { type Db, sqlErrorText } from "@/db/client";
 import * as schema from "@/db/schema";
 import { SEED_RECORDS_HOMES, SEED_SECTIONS } from "@/db/seed";
@@ -17,6 +20,10 @@ import {
   startUpload,
   takeOffDocument,
 } from "@/lib/documents";
+import { FakeAi } from "@/lib/ai/fake";
+import { aiActionsForNotes } from "@/lib/ai/log";
+import { sortNoteWithAi } from "@/lib/ai/sort";
+import { undoAiAction } from "@/lib/ai/undo";
 import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { addMilestone, listMilestones, loadTimeline, tieValue } from "@/lib/milestones";
 import { approvalLine, listVersions, loadOfficial, saveOfficial } from "@/lib/official";
@@ -41,6 +48,7 @@ import { addQuote, compareQuotes, listQuotes, listQuotesOfVendor, removeQuote, r
 import { homeSection, loadRecordsHomes } from "@/lib/records";
 import { docToText } from "@/lib/richtext";
 import { search } from "@/lib/search";
+import { loadSettings, saveAiSettings } from "@/lib/settings";
 import { archiveSection, flattenTree, loadTree, renameSection, restoreSection } from "@/lib/sections";
 import { loadComingUp, loadTodayTodos } from "@/lib/today";
 import { addTodo, listTodos, tickTodo, todoStartFromNote, todosForNotes } from "@/lib/todos";
@@ -1852,5 +1860,126 @@ describe("a database with Phase 4 as first built that gets the step from its rev
     expect(await one<{ by: string }>(sql`select removed_by as by from documents where id = ${scan}`)).toEqual({ by: casey });
     // What nobody pressed is as it was.
     expect(await one<{ by: string; status: string }>(sql`select status_by as by, status::text as status from order_deadlines where id = ${posts}`)).toEqual({ by: casey, status: "submitted" });
+  });
+});
+
+/** The last database step before Phase 5 (AI). */
+const LAST_STEP_BEFORE_AI = "0020_records_removed_once_security";
+
+describe("a database from before the AI features that gets the steps of Phase 5", () => {
+  it("keeps every record exactly as it was, marks nothing as the AI's, starts with AI off, and people carry on", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_STEP_BEFORE_AI));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    const casey = await person("Casey", "casey@example.com", "owner");
+    const top = (await one<{ id: string }>(sql`insert into sections (title, position) values ('People', 1) returning id`)).id;
+    const wages = (await one<{ id: string }>(sql`insert into sections (title, position, parent_id) values ('Wages', 1, ${top}) returning id`)).id;
+    const hiring = (await one<{ id: string }>(sql`insert into sections (title, position, parent_id) values ('Hiring', 2, ${top}) returning id`)).id;
+
+    // Notes: one sorted by hand and filed, one edited by its author, one still unsorted.
+    await db.execute(sql`insert into daily_logs (log_date, created_by) values ('2026-11-20', ${kale})`);
+    const note = async (text: string, by: string) =>
+      (
+        await one<{ id: string }>(sql`
+          insert into notes (body, body_text, log_date, created_by, updated_by, created_at)
+          values (${doc(text)}::jsonb, ${text}, '2026-11-20', ${by}, ${by}, '2026-11-20T18:00:00Z') returning id`)
+      ).id;
+    const filed = await note("Seasonal wages go up in spring", kale);
+    await db.execute(sql`insert into note_sections (note_id, section_id, created_by) values (${filed}, ${wages}, ${casey})`);
+    await db.execute(sql`update notes set sorted_at = now() - interval '1 day', sorted_by = ${casey}, business_tag = 'both' where id = ${filed}`);
+    const edited = await note("Hirng starts in March", casey);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('app.user_id', ${casey}, true)`);
+      await tx.execute(sql`update notes set body = ${doc("Hiring starts in March")}::jsonb, body_text = 'Hiring starts in March' where id = ${edited}`);
+    });
+    const waiting = await note("Wages for the weekend crew", kale);
+    // A proposal, a to-do from a note, and a line in the log.
+    await db.execute(sql`
+      insert into proposals (type, title, section_id, proposed_official, proposed_official_text, proposed_by, created_at)
+      values ('decision', 'Hire in March', ${hiring}, ${doc("We hire in March.")}::jsonb, 'We hire in March.', ${casey}, now() - interval '1 day')`);
+    await db.execute(sql`
+      insert into todos (title, status, status_at, status_by, source_note_id, section_id, created_by, updated_by, created_at, updated_at)
+      values ('Post the hiring ad', 'open', now() - interval '2 days', ${kale}, ${edited}, ${hiring}, ${kale}, ${kale}, now() - interval '2 days', now() - interval '2 days')`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'note.added', 'note', ${waiting}, 'Added a note')`);
+
+    const newer = sql`'{sorted_by_ai,wording_by_ai,by_ai}'::text[]`;
+    const whole = async (table: ReturnType<typeof sql>, without = sql`'{}'::text[]`) =>
+      rowsOf<{ row: Record<string, unknown> }>(await db.execute(sql`select to_jsonb(t) - ${without} as row from ${table} t order by t.id`)).map((r) => r.row);
+    const everything = async (without = sql`'{}'::text[]`) => ({
+      notes: await whole(sql`notes`, without),
+      revisions: await whole(sql`note_revisions`),
+      filings: await whole(sql`note_sections`),
+      proposals: await whole(sql`proposals`, without),
+      todos: await whole(sql`todos`),
+      sections: await whole(sql`sections`),
+      users: await whole(sql`users`),
+      log: await whole(sql`activity_log`),
+      settings: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(s) as row from settings s order by s.key`)).map((r) => r.row),
+    });
+    const before = await everything();
+    expect(Object.values(before).map((rows) => rows.length)).toEqual([3, 1, 1, 1, 1, 3, 2, 1, 0]);
+
+    // Now the steps of Phase 5.
+    await handle.migrate(REAL_FOLDER);
+
+    // Not one row changed; the only difference is the new marks, and every one of them says "not the AI".
+    expect(await everything(newer)).toEqual(before);
+    const after = await everything();
+    expect(after.notes.map((row) => [row.sorted_by_ai, row.wording_by_ai])).toEqual([[false, false], [false, false], [false, false]]);
+    expect(after.proposals.map((row) => [row.by_ai, row.wording_by_ai])).toEqual([[false, false]]);
+    expect(after.filings.map((row) => row.by_ai)).toEqual([false]);
+    expect(after.todos.map((row) => row.by_ai)).toEqual([false]);
+    expect(await whole(sql`ai_actions`)).toEqual([]);
+    // AI is off until an Owner turns it on, and no setting was written for anyone.
+    expect(await loadSettings(db)).toMatchObject({ aiOn: false, aiSortAuto: true });
+
+    // And people carry on: with AI off nothing happens to the note that was waiting.
+    useAsTheAppDatabase(handle);
+    const actor = async (email: string): Promise<Actor> => {
+      const [row] = await db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          email: schema.users.email,
+          roleKey: schema.users.roleKey,
+          roleName: schema.roles.name,
+          permissions: schema.roles.permissions,
+        })
+        .from(schema.users)
+        .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+        .where(eq(schema.users.email, email));
+      return row;
+    };
+    const [kaleNow, caseyNow] = [await actor("kale@example.com"), await actor("casey@example.com")];
+    const ai = new FakeAi();
+    expect(await sortNoteWithAi(kaleNow, waiting, { ai })).toEqual({ outcome: "off" });
+    expect((await everything(newer)).notes).toEqual(before.notes);
+
+    // An Owner turns it on: the old note is filed by the AI, its words as they were, and Undo puts it back.
+    await saveAiSettings(caseyNow, { aiOn: true, aiSortAuto: true });
+    expect(await sortNoteWithAi(kaleNow, waiting, { ai })).toEqual({ outcome: "sorted" });
+    expect(await one(sql`select body_text, sorted_by_ai, sorted_by, edited_at from notes where id = ${waiting}`)).toEqual({
+      body_text: "Wages for the weekend crew",
+      sorted_by_ai: true,
+      sorted_by: kale,
+      edited_at: null,
+    });
+    const [action] = (await aiActionsForNotes(db, [waiting])).get(waiting)!;
+    expect(action.summary).toBe("Filed under 1.1 Wages");
+    expect(await undoAiAction(caseyNow, action.id)).toEqual({ done: true, words: "Undone." });
+    expect(await one(sql`select body_text, sorted_at, sorted_by_ai from notes where id = ${waiting}`)).toEqual({
+      body_text: "Wages for the weekend crew",
+      sorted_at: null,
+      sorted_by_ai: false,
+    });
+    // The notes people sorted and edited before are untouched by all of it.
+    const others = (rows: Record<string, unknown>[]) => rows.filter((row) => row.id !== waiting);
+    expect(others((await everything(newer)).notes)).toEqual(others(before.notes));
+    expect((await everything()).filings.filter((row) => row.note_id === filed)).toEqual(after.filings);
   });
 });

@@ -1,6 +1,6 @@
-import { desc, eq, lt } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { type Queryable, asUser } from "@/db/client";
-import { activityLog, users } from "@/db/schema";
+import { activityLog, aiActions, users } from "@/db/schema";
 import { type Actor, assertCan } from "./permissions";
 
 export type ActivityEntry = {
@@ -44,6 +44,11 @@ export type ActivityRow = {
   /** Who did it (empty for the app itself). */
   userName: string | null;
   summary: string;
+  /** The AI did this, for the person named (shown with the small mark "AI"). */
+  byAi: boolean;
+  /** The AI action behind the line and whether it has been undone; null for a person's own line. */
+  aiActionId: string | null;
+  aiUndone: boolean;
 };
 
 /**
@@ -63,9 +68,17 @@ export async function listActivity(
         at: activityLog.at,
         userName: users.name,
         summary: activityLog.summary,
+        byAi: sql<boolean>`coalesce(${activityLog.data} ->> 'ai', '') = 'true'`,
+        aiActionId: aiActions.id,
+        aiUndone: sql<boolean>`${aiActions.undoneAt} is not null`,
       })
       .from(activityLog)
       .leftJoin(users, eq(users.id, activityLog.userId))
+      // (Only the AI's own lines point at an action: the line for an Undo does not get the mark or a second Undo.)
+      .leftJoin(
+        aiActions,
+        and(sql`${activityLog.data} ->> 'ai' = 'true'`, sql`${aiActions.id}::text = ${activityLog.data} ->> 'aiActionId'`),
+      )
       .where(options.before ? lt(activityLog.id, options.before) : undefined)
       .orderBy(desc(activityLog.id))
       .limit(limit + 1),
