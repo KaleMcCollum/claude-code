@@ -18,7 +18,12 @@ import { EXPORT_PROBLEMS, ExportProblem, type ExportProblemCode, characterSenten
  */
 
 export const EXPORT_SIGNED_OUT = "You have been signed out. Sign in again, then press Export again.";
-export const EXPORT_NOT_FROM_THE_APP = "That did not come from a page of this app, so no file was made.";
+/**
+ * (The second sentence is for a browser from before 2023, which does not
+ * say where a plain form was sent from: the person did press Export here.)
+ */
+export const EXPORT_NOT_FROM_THE_APP =
+  "That did not come from a page of this app, so no file was made. If you pressed Export in this app, update this browser or use another one, then try again.";
 
 /** The names of the form's boxes, and of the same values in the Export page's address. */
 export const EXPORT_FIELDS = { section: "s", discussion: "discussion", format: "format" } as const;
@@ -37,6 +42,11 @@ export const MOST_TICKS_KEPT = 120;
  * `Sec-Fetch-Site`, whether the form was on this same site; a page cannot
  * set that header itself. So: the named site must be this one, or no site
  * is named and the browser says "same-origin".
+ *
+ * (Seen with a real browser: Chromium sends `Origin: null` here. Browsers
+ * send `Sec-Fetch-Site` only to an https address or to localhost, which is
+ * where the app runs. A form from another site never arrives signed in
+ * anyway: the sign-in cookie is not sent with one.)
  */
 export function fromOwnForm(request: Request): boolean {
   const origin = request.headers.get("origin");

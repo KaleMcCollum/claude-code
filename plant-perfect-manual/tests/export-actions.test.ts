@@ -119,6 +119,11 @@ describe("the handbook form", () => {
     expect(emptied.result).toMatchObject({ ok: false, error: expect.stringContaining("has no official text right now") });
     expect(emptied.redrawn).toBe(true);
     expect((await view(id)).parts).toEqual(before.parts);
+
+    // Someone who is not an Owner (any more): refused, and the page, which would send them away, is left as it is.
+    signedIn.actor = karen;
+    const advisor = await press(async () => editHandbookAction(id, form, await seenOf(id)));
+    expect(advisor).toEqual({ result: { ok: false, error: NO_PERMISSION }, redrawn: false });
   });
 
   it("is not drawn again where its page would no longer show it: removed meanwhile, not there, not an Owner, signed out", async () => {
