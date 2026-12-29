@@ -944,6 +944,113 @@ and of the Quotes list is the state the earlier parts leave behind. The slice 1 
 added its seed data: quotes and payments in the seed hang on the vendors
 that were already there.
 
+## What the database guarantees for AI actions (Phase 5)
+
+These hold whatever the app code does (see `drizzle/0021` and `0022`;
+tests in `tests/db-security-ai.test.ts`):
+
+- The database knows no "AI user". Everything the AI does is done in the
+  name of the person it runs for (who saved the note, or pressed the
+  button), with that person's rights and nothing more. What marks it as
+  the AI's is a column, set when the row is added and never changeable:
+  `note_sections.by_ai`, `todos.by_ai`, `proposals.by_ai`. `notes.sorted_by_ai`
+  is true only while the Sorted mark is the AI's, and can change only
+  together with `sorted_at`.
+- **No rule lets the AI write a note's words.** A note's wording still
+  changes only through its author, as before. `notes.wording_by_ai` and
+  `proposals.wording_by_ai` say that a person took a wording suggestion: they
+  go from false to true only, only by the author (the proposer, while the
+  proposal is open), only together with a change of the words, and never
+  back.
+- `ai_actions` holds one row per thing the AI did (`sort`, `todo`,
+  `proposal`): the note it came from (or the section, for Draft with AI),
+  what it made, one plain sentence, the model that answered, when, and for
+  whom. A check makes each kind point at exactly what it made. At most one
+  `sort` row per note (a unique index), so two runs at the same moment
+  cannot both sort a note. Adding one needs `write_notes` and your own
+  name; it is added "not undone".
+- Undo is recorded once: `undone_at`, `undone_by` and `undo_result` are the
+  only columns that can change, only from "not undone", only by someone
+  with `approve`, in their own name. Both times are checked to be the real
+  time. Nothing in `ai_actions` can be deleted.
+- A proposal with `by_ai` starts with nobody's approval (the person the AI
+  ran for is its proposer but has not approved it). Everything else about
+  proposals, approvals and official text is unchanged: the AI has no way
+  to official text or to the sections other than a proposal a person
+  approves.
+- Nothing stores the key, what was sent, or an answer. A suggestion nobody
+  takes leaves no trace.
+
+## How the AI rules are built (Phase 5)
+
+Everything is in `src/lib/ai/`. Read this before touching it.
+
+- **One door.** `client.ts` is the only file that imports the Anthropic
+  SDK, and it starts with `import "server-only"`. The SDK reads
+  `ANTHROPIC_API_KEY` from the environment itself; the code only ever
+  tests whether it is set (`aiKeyState()`), and never returns, logs or
+  stores it. `tests/source-scan.test.ts` holds this in place: no other file
+  imports the SDK, the two variable names appear nowhere else in `src/`,
+  and **no file with `"use client"` imports anything from `src/lib/ai/`,
+  not even a type**. A screen component takes its types from
+  `src/components/ai/types.ts` and reaches the rules through the actions in
+  `src/app/(app)/ai-actions.ts`.
+- **The interface.** `Ai` in `shapes.ts` has four jobs: `sortNote`,
+  `draftOfficial`, `suggestWording`, `lookAtUpload`. Each hands back parsed
+  JSON that is not trusted yet. The real client asks for JSON in a fixed
+  shape (the schemas in `shapes.ts`); `askValidated` then checks the answer
+  strictly (shape, lengths, and that every id it names was in what was
+  sent), throws a bad answer away whole and asks once more. A second bad
+  answer, a refusal, a time-out or a cut-off answer is a failure
+  (`AiUnavailable`). Each job has one deadline for all its tries
+  (`AI_DEADLINES`). The models are constants at the top of `client.ts`.
+- **Never a network call inside a transaction.** Every job reads what it
+  needs in one `asUser`, closes it, asks, and applies the answer in a
+  second `asUser`. The second one checks again that things are as they
+  were (the note is still unsorted, the official text is still the version
+  that was sent). The rule functions the AI uses are the same ones people
+  use, in their `...In(tx, ...)` forms, with `aiActorFor(actor)` as the
+  actor: the same person, marked as the AI.
+- **Off means off.** `aiAvailable(q)` is false when AI is switched off in
+  Settings, or when there is neither a key nor the stand-in. Then no AI
+  button is drawn, a saved note is simply not sorted, and every function
+  in `src/lib/ai/` answers "off" without sending anything. A failure of
+  the service is never an error for a save: the note is saved before the
+  AI is asked (`after()` in `addNoteAction`), and stays Unsorted.
+- **What the AI may do, and where.** `sort.ts` files a note under existing
+  sections, sets the business tag when there is none, makes to-dos, and
+  makes proposals (a new section, a decision). It never changes a note's
+  words: the test in `tests/ai-sort.test.ts` compares them byte for byte.
+  `draft.ts` makes one open proposal from a section's discussion.
+  `wording.ts` and `upload.ts` save nothing at all: they hand a suggestion
+  to the screen, and a person's own action (`editNote` with
+  `wordingByAi`, a proposal sent with `aiAssisted`, "Link it") is what
+  saves.
+- **Rich text travels as blocks** (`blocks.ts`): headings, paragraphs and
+  list lines as plain text. `docToBlocks` answers `null` for a text with
+  anything that form cannot carry (a table, a picture, a link, a checkbox,
+  a list inside a list), and then the AI button is not offered for that
+  text, because the answer would replace the whole text and drop it. Bold
+  and italics are not carried; the screens say so.
+- **Undo** (`undo.ts`) takes back only what is still as the AI left it,
+  and says in one sentence what it did (`undo_result`). A filing a person
+  changed since, a proposal that was approved since, a to-do already
+  removed: these stay, and the sentence says why. `toAiLine` in `log.ts`
+  writes "Undone by ..." only when something was taken back, "Undo pressed
+  by ..." otherwise.
+- **Tests never reach the service.** Unit tests pass their own scripted
+  `Ai` as an argument (`{ ai }`). `AI_FAKE=1` picks `FakeAi` (`fake.ts`),
+  which answers from the words it is sent; it is set only by
+  `scripts/run-e2e.sh`, which also unsets the key. While it is in use
+  Settings says "test stand-in, no real AI" and every action's model is
+  `fake`, so it can never pass for the real thing. Do not add a way to
+  choose the stand-in from inside the app.
+- **Screens.** The mark is `<AiMark>`: the two letters, no icon. Undo is
+  `<AiUndo>`, drawn only for someone who may press it. A page whose button
+  waits for an answer exports `maxDuration`. On screen say "AI", never the
+  company's or the model's name, except in the Settings paragraph that
+  says where the words are sent.
+
 ## Pictures inside text (Phase 4, slice 5)
 
 A picture in a note, a comment, official text or a proposal's text is a

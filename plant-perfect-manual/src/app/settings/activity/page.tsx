@@ -6,6 +6,7 @@ import { ArrowLeftIcon } from "@/components/icons";
 import { SamePerson } from "@/components/SamePerson";
 import { requirePermission } from "@/lib/auth/session";
 import { listActivity } from "@/lib/activity";
+import { undoTookBack } from "@/lib/ai/log";
 import { notePath } from "@/lib/record-fields";
 import { formatDateKey, formatDateTime } from "@/lib/time";
 
@@ -80,7 +81,7 @@ export default async function ActivityLogPage({
                       actionId: row.aiActionId,
                       canUndo: !row.aiUndone && user.permissions.includes("approve"),
                       undone: row.aiUndoneAt
-                        ? `Undone${row.aiUndoneByName ? ` by ${row.aiUndoneByName}` : ""}, ${formatDateTime(row.aiUndoneAt)}.`
+                        ? `${undoTookBack(row.aiUndoResult) ? "Undone" : "Undo pressed"}${row.aiUndoneByName ? ` by ${row.aiUndoneByName}` : ""}, ${formatDateTime(row.aiUndoneAt)}.`
                         : null,
                     }}
                     what={row.summary}

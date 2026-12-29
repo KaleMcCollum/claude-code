@@ -97,12 +97,18 @@ export type AiLine = {
   undone: string | null;
 };
 
+/** Did a press of Undo take anything back? Its result starts with "Undone" when it did. */
+export function undoTookBack(result: string | null): boolean {
+  return result === null || result.startsWith("Undone");
+}
+
 export function toAiLine(action: AiActionView, viewer: { permissions: readonly string[] }): AiLine {
   return {
     actionId: action.id,
     canUndo: action.undoneAt === null && viewer.permissions.includes("approve"),
     undone: action.undoneAt
-      ? `Undone${action.undoneByName ? ` by ${action.undoneByName}` : ""}, ${formatDateTime(action.undoneAt)}.${
+      ? // (When the press took nothing back, the line must not say "Undone": it says Undo was pressed, and why nothing changed.)
+        `${undoTookBack(action.undoResult) ? "Undone" : "Undo pressed"}${action.undoneByName ? ` by ${action.undoneByName}` : ""}, ${formatDateTime(action.undoneAt)}.${
           action.undoResult && action.undoResult !== "Undone." ? ` ${action.undoResult.replace(/^Undone\. /, "")}` : ""
         }`
       : null,

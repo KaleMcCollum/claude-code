@@ -546,7 +546,7 @@ export function ProposalForm({
             {draftKey && aiWording && (
               <FormWording
                 // Another section means another text: what was suggested for the last one is gone with it.
-                key={draftKey}
+                key={`wording:${draftKey}`}
                 sectionId={section.id}
                 getDoc={() => editor.current?.getDoc() ?? null}
                 setDoc={(doc) => editor.current?.setDoc(doc)}

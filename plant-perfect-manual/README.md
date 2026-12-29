@@ -15,7 +15,7 @@ confirmed with the owner before the next one starts.
 | 2. Capture | Daily Log, notes, sorting notes into sections, search, Today page | Built and tested. |
 | 3. Decisions | Proposals, approvals by one or both owners, endorsements, Decisions Log, version history | Built and tested. |
 | 4. Operations records | To-dos, order deadlines, quotes, payments, vendors, timeline, documents, pictures inside text | Built and tested. |
-| 5. AI | Automatic sorting, to-do extraction, proposals from notes, Draft with AI, Suggest wording, undo | Not started |
+| 5. AI | Automatic sorting, to-do extraction, proposals from notes, Draft with AI, Suggest wording, undo | Built and tested with a stand-in. Not yet tried with the real AI service: that needs a key, which has a cost to approve first. |
 | 6. Output and safety | Word and PDF export, handbook builder, notifications, backups, full export | Not started |
 
 The app is **not online yet**. It runs on a developer machine only. Putting it
@@ -183,9 +183,59 @@ online needs the owner to create a few accounts (hosting, database, email).
   deleted, keeps who removed it and when, and can be restored from its
   list.
 
+### What Phase 5 added
+
+AI is **switched off** until an Owner switches it on in Settings, and it
+cannot run until a key for the AI service is set where the app is hosted.
+With it off, or with the service down, everything else works as before
+and notes simply stay unsorted.
+
+- **Sorting notes.** The AI files a note under the sections it belongs
+  to, tags the business, and makes a to-do when the note asks for one.
+  Either as soon as a note is saved, or only when someone presses "Sort
+  with AI" on Today or the Daily Log. Settings chooses which.
+- **The AI never changes a note's words.** It also cannot change official
+  text or the sections. When a note holds a decision, or fits no section,
+  the AI makes a proposal, and a proposal counts only once the Owners
+  approve it.
+- **Everything the AI does is marked and can be undone.** Each thing
+  carries a small plain "AI" mark and a line saying what was done. An
+  Owner takes it back with one press of Undo. Undo leaves alone whatever
+  a person has changed since, and says so. The activity log lists every
+  AI action and every Undo.
+- **Draft with AI.** On a section page, the AI writes a first draft of
+  the official text from the section's discussion. The draft is a
+  proposal waiting for approval like any other; nobody has approved it,
+  the person who pressed the button included.
+- **Suggest wording.** For your own note, or the text of a proposal you
+  are writing. The suggestion is shown beside your words: use it, change
+  it first, or keep yours. Nothing is saved until you choose.
+- **Help with an uploaded file.** In Documents, the AI may suggest a
+  section to link a new file to, and say when it looks like a quote.
+  Nothing is linked or made until you press.
+- **Settings.** AI on or off; sort on save or only by hand; and whether a
+  key is set. The key itself is never shown, never stored by the app and
+  never sent to a browser.
+
+While AI is on, the words of a note (or of a discussion, a text you ask
+about, an uploaded file) are sent to Anthropic's service to get the
+answer. Nothing is sent while it is off.
+
 ### Known gaps
 
-- Notes are sorted by hand. Sorting with AI is Phase 5.
+- The AI features have only been run against a stand-in that the tests
+  use, never against the real service. The first run with a real key
+  should be watched: how well it sorts, how long it takes, what it costs.
+- A note the AI found no section for is not sent again by "Sort with
+  AI". It waits to be sorted by hand.
+- A draft or a wording suggestion does not keep bold and italics, and the
+  AI buttons are not offered for a text with a table, a picture, a link
+  or a checklist in it.
+- If the proposal form is reloaded after "Use this wording" and before
+  the proposal is sent, the proposal is not marked "Wording suggested by
+  AI".
+- When Undo removes a to-do the AI made, the to-do's line leaves the
+  note. The activity log keeps the record.
 - Nothing has been tried on a real iPhone or Android phone yet, only in a
   phone-sized browser. Still to check there: choosing the camera for a
   file or a picture, and the date boxes. iPhone photos in the HEIC format
@@ -281,6 +331,7 @@ settings, never in files.
 | `DATABASE_URL` | Postgres address. Required in production. |
 | `APP_URL` | The app's public address, used in sign-in emails. Required in production. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email sending (Resend). Required in production. |
+| `ANTHROPIC_API_KEY` | The key for the AI service (Claude, from Anthropic). Optional: without it the AI features stay off and everything else works. Set it only in the hosting service's settings, never in a file. |
 | `FILES_DIR` | Folder where uploaded files are kept. Unset locally means `.data/files`. In production nothing can be uploaded until it names a folder that survives restarts. |
 | `SEED_OWNERS` | Owners to create the first time, e.g. `Kale <kale@example.com>, Casey <casey@example.com>`. Only used while there are no users. |
 
@@ -356,7 +407,13 @@ The plan, to be confirmed with the owner before any sign-up or cost:
    approve first, and the daily backup has to cover the files as well as
    the database. Also check the hosting service's limit on the size of
    one upload: the app accepts files up to 25 MB.
-5. Set the variables above, then the build runs `npm run db:setup` before
+5. The AI service (optional). It needs an account with Anthropic and a
+   key, set in the hosting settings as `ANTHROPIC_API_KEY`. It is paid by
+   use, as prepaid credit: at about 30 notes a day, roughly $5 a month,
+   $60 a year. A cost to approve first. Until then AI stays off and
+   nothing else is affected. Check the hosting service's limit on how
+   long one request may run: a draft can take up to 90 seconds.
+6. Set the variables above, then the build runs `npm run db:setup` before
    `npm run build`.
-6. Try everything on a real iPhone and a real Android phone.
-7. Last of all, connect the custom web address.
+7. Try everything on a real iPhone and a real Android phone.
+8. Last of all, connect the custom web address.

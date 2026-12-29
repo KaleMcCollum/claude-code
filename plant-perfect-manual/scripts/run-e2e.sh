@@ -70,6 +70,13 @@ for name in "${TESTS[@]}"; do
   # The activity log shows 50 rows a page. A smaller page lets the test turn
   # the page without making 50 changes first.
   export ACTIVITY_PAGE_SIZE="${ACTIVITY_PAGE_SIZE:-20}"
+  # No browser test may reach the real AI service: the app is given the
+  # test stand-in (it answers from the words it is sent and makes no network
+  # call) and no key, whatever the shell that started this had set. The
+  # stand-in writes one line per call into a file of the test's own.
+  export AI_FAKE=1
+  export AI_FAKE_LOG="$PWD/$DATA/ai-calls.log"
+  unset ANTHROPIC_API_KEY
 
   # Test-only starting data, if this test has any (e2e/<name>.seed.ts). It is
   # written straight into the new database before the app opens it.
