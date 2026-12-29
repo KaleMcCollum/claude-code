@@ -277,6 +277,10 @@ export const notes = pgTable(
     /** Set when the note is marked Sorted; null means Unsorted. */
     sortedAt: ts("sorted_at"),
     sortedBy: uuid("sorted_by").references(() => users.id),
+    /** True while the Sorted mark was put there by the AI (Phase 5). A person's sort clears it. */
+    sortedByAi: boolean("sorted_by_ai").notNull().default(false),
+    /** True once the author has taken a wording suggestion of the AI as their own edit. It never goes back. */
+    wordingByAi: boolean("wording_by_ai").notNull().default(false),
     createdAt: ts("created_at").notNull().defaultNow(),
     createdBy: uuid("created_by")
       .notNull()
@@ -428,8 +432,16 @@ export const proposals = pgTable(
     decidedTitle: text("decided_title"),
     /** True for "Edit official" saves and restores. */
     direct: boolean("direct").notNull().default(false),
-    /** Who proposed it. Empty is reserved for the AI (Phase 5). */
+    /** Who proposed it. For a proposal the AI made: the person it ran for. */
     proposedBy: uuid("proposed_by").references(() => users.id),
+    /**
+     * True when the AI made the proposal (Phase 5). It then starts with
+     * nobody's approval, its proposer's included. Set when it is added and
+     * never changed.
+     */
+    byAi: boolean("by_ai").notNull().default(false),
+    /** True once its proposer took a wording suggestion of the AI into it. It never goes back. */
+    wordingByAi: boolean("wording_by_ai").notNull().default(false),
     /** Goes up by one each time the proposer edits it. */
     revision: integer("revision").notNull().default(1),
     status: proposalStatus("status").notNull().default("open"),
@@ -876,5 +888,58 @@ export const documentLinks = pgTable(
     index("document_links_quote_idx").on(t.quoteId),
     index("document_links_payment_idx").on(t.paymentId),
     index("document_links_proposal_idx").on(t.proposalId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Phase 5: what the AI did
+// ---------------------------------------------------------------------------
+
+/** What an AI action was: filing a note, making a to-do, making a proposal. */
+export const aiActionKind = pgEnum("ai_action_kind", ["sort", "todo", "proposal"]);
+
+/**
+ * One row for each thing the AI did: what, when, from which note, for whom,
+ * and what is needed to take it back. The key, what was sent to the AI and
+ * what it answered are never stored. A row is added once; afterwards it can
+ * only be marked undone, once. Nothing is deleted.
+ */
+export const aiActions = pgTable(
+  "ai_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: aiActionKind("kind").notNull(),
+    /** The note it came from (empty only for a draft made from a section's discussion). */
+    noteId: uuid("note_id").references(() => notes.id),
+    /** For a draft: the section whose discussion was used. */
+    sectionId: uuid("section_id").references(() => sections.id),
+    /** Kind "todo": the to-do that was made. */
+    todoId: uuid("todo_id").references(() => todos.id),
+    /** Kind "proposal": the proposal that was made. */
+    proposalId: uuid("proposal_id").references(() => proposals.id),
+    /** Kind "sort": `{ linkIds, tagSet }`, exactly what was added, which is what Undo may take back. Others: `{}`. */
+    detail: jsonb("detail").notNull(),
+    /** One plain sentence, as shown. */
+    summary: text("summary").notNull(),
+    /** The model that answered, or "fake". */
+    model: text("model").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** The person the job ran for. */
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    undoneAt: ts("undone_at"),
+    undoneBy: uuid("undone_by").references(() => users.id),
+    /** One plain sentence saying what Undo did. */
+    undoResult: text("undo_result"),
+  },
+  (t) => [
+    index("ai_actions_note_idx").on(t.noteId),
+    index("ai_actions_todo_idx").on(t.todoId),
+    index("ai_actions_proposal_idx").on(t.proposalId),
+    // A note is sorted by the AI once: two runs at the same moment cannot both apply.
+    uniqueIndex("ai_actions_one_sort_per_note")
+      .on(t.noteId)
+      .where(sql`${t.kind} = 'sort'`),
   ],
 );

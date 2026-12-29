@@ -530,6 +530,8 @@ describe("database rules: times are the real time", () => {
     expect(found.every((t) => t.before && t.enabled === "O")).toBe(true);
     expect(found.map((t) => `${t.table}.${t.column} on ${t.on_insert ? "insert" : ""}${t.on_update ? "update" : ""}`).sort()).toEqual([
       "activity_log.at on insert",
+      "ai_actions.created_at on insert",
+      "ai_actions.undone_at on update",
       "approvals.created_at on insert",
       "comments.created_at on insert",
       "daily_logs.created_at on insert",

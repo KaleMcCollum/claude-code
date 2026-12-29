@@ -303,7 +303,7 @@ describe("database rules: notes", () => {
     expect(row.createdBy).toBe(kale.id);
   });
 
-  it("refuses a new filing that is already taken out or marked as the AI's", async () => {
+  it("refuses a new filing that is already taken out (one marked as the AI's is accepted since Phase 5: tests/db-security-ai.test.ts)", async () => {
     const { kale, casey } = await setup();
     const { id } = await addNote(kale, { body: doc("file me properly") });
     const sectionId = await wages();
@@ -312,9 +312,8 @@ describe("database rules: notes", () => {
         tx.insert(noteSections).values({ noteId: id, sectionId, createdBy: kale.id, removedAt: new Date(), removedBy: casey.id }),
       ),
     ).rejects.toThrow();
-    await expect(
-      asUser(kale.id, (tx) => tx.insert(noteSections).values({ noteId: id, sectionId, createdBy: kale.id, byAi: true })),
-    ).rejects.toThrow();
+    // Phase 5 (step 0022): the AI's filings arrive, in the name of the person the job runs for.
+    await asUser(kale.id, (tx) => tx.insert(noteSections).values({ noteId: id, sectionId, createdBy: kale.id, byAi: true }));
   });
 });
 

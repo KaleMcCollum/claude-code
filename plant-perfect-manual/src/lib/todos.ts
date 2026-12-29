@@ -2,10 +2,10 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne } from "drizzle
 import { alias } from "drizzle-orm/pg-core";
 import { type Queryable, type Tx, asUser } from "@/db/client";
 import { notes, sections, todos, users } from "@/db/schema";
-import { logActivity } from "./activity";
+import { aiLogData, logActivity } from "./activity";
 import { type BusinessTag, parseBusinessTag } from "./business";
 import { loadNote } from "./notes";
-import { type Actor, AppError, assertCan } from "./permissions";
+import { type Actor, AppError, assertCan, isAiActor } from "./permissions";
 import {
   NAME_MAX,
   TODO_LABELS,
@@ -180,6 +180,8 @@ export type NoteTodoLine = {
   status: TodoStatus;
   /** The status in words, small: "open", "in progress", "done". */
   statusWords: string;
+  /** True when the AI made it (Phase 5): the line then carries the plain mark "AI". */
+  byAi: boolean;
 };
 
 /** What the form that makes a to-do from a note starts with. */
@@ -469,13 +471,13 @@ export async function todosForNotes(q: Queryable, noteIds: string[]): Promise<Ma
   const ids = noteIds.filter(isUuid);
   if (ids.length === 0) return result;
   const rows = await q
-    .select({ noteId: todos.sourceNoteId, id: todos.id, title: todos.title, status: todos.status })
+    .select({ noteId: todos.sourceNoteId, id: todos.id, title: todos.title, status: todos.status, byAi: todos.byAi })
     .from(todos)
     .where(and(inArray(todos.sourceNoteId, ids), isNull(todos.removedAt)))
     .orderBy(asc(todos.createdAt), asc(todos.id));
-  for (const { noteId, id, title, status } of rows) {
+  for (const { noteId, id, title, status, byAi } of rows) {
     if (!noteId) continue;
-    result.set(noteId, [...(result.get(noteId) ?? []), { id, title, status, statusWords: TODO_STATUS_LABELS[status].toLowerCase() }]);
+    result.set(noteId, [...(result.get(noteId) ?? []), { id, title, status, statusWords: TODO_STATUS_LABELS[status].toLowerCase(), byAi }]);
   }
   return result;
 }
@@ -613,50 +615,91 @@ export async function addTodo(
   input: TodoInput & { sourceNoteId?: unknown; now?: Date },
 ): Promise<{ id: string }> {
   assertCan(actor, "manage_records");
-  const todo = readTodo(input);
-  const sourceNoteId = parseSourceNote(input.sourceNoteId);
-  const now = input.now ?? new Date();
-  return asUser(actor.id, async (tx) => {
-    if (sourceNoteId) {
-      const [note] = await tx.select({ removedAt: notes.removedAt }).from(notes).where(eq(notes.id, sourceNoteId));
-      if (!note || note.removedAt) throw new AppError(SOURCE_NOTE_GONE);
-    }
-    const sectionId = await sectionForRecord(tx, todo.sectionId);
-    const assignedTo = await assigneeForRecord(tx, todo.assignedTo);
-    const status = todo.status ?? "open";
-    const priority = todo.priority ?? "normal";
-    const [created] = await tx
-      .insert(todos)
-      .values({
-        title: todo.title,
-        description: todo.description?.doc ?? null,
-        descriptionText: todo.description?.text ?? "",
-        assignedTo,
-        dueDate: todo.dueDate,
-        status,
-        priority,
-        businessTag: todo.businessTag,
-        sectionId,
-        sourceNoteId,
-        createdAt: now,
-        createdBy: actor.id,
-        updatedAt: now,
-        updatedBy: actor.id,
-      })
-      .returning({ id: todos.id })
-      .catch(notAllowedByDatabase);
-    await logActivity(tx, actor.id, {
-      action: "todo.added",
-      entityType: "todo",
-      entityId: created.id,
-      summary:
-        `Added the to-do "${todo.title}"` +
-        (sourceNoteId ? " from a note" : "") +
-        (status === "open" ? "" : `, already ${TODO_STATUS_LABELS[status]}`),
-      data: { assignedTo, dueDate: todo.dueDate, status, priority, businessTag: todo.businessTag, sectionId, sourceNoteId },
-    });
-    return { id: created.id };
+  const read = readNewTodo(input);
+  return asUser(actor.id, (tx) => insertTodo(tx, actor, read, input.now ?? new Date()));
+}
+
+/**
+ * `addTodo` inside a transaction that is already open (Phase 5: the AI's
+ * to-dos are added in the same transaction as everything else it made from
+ * a note, and a second handle inside a transaction waits forever on the
+ * embedded database). The same checks, in the same order.
+ *
+ * With the AI as actor (`AiActor`, never reachable from a form) the to-do
+ * is marked as made by the AI and its activity line is worded as the AI's;
+ * `aiActionId` is the AI action it belongs to.
+ */
+export async function addTodoIn(
+  tx: Tx,
+  actor: Actor,
+  input: TodoInput & { sourceNoteId?: unknown; now?: Date },
+  options: { aiActionId?: string } = {},
+): Promise<{ id: string }> {
+  assertCan(actor, "manage_records");
+  return insertTodo(tx, actor, readNewTodo(input), input.now ?? new Date(), options.aiActionId);
+}
+
+function readNewTodo(input: TodoInput & { sourceNoteId?: unknown }) {
+  return { todo: readTodo(input), sourceNoteId: parseSourceNote(input.sourceNoteId) };
+}
+
+async function insertTodo(
+  tx: Tx,
+  actor: Actor,
+  { todo, sourceNoteId }: ReturnType<typeof readNewTodo>,
+  now: Date,
+  aiActionId?: string,
+): Promise<{ id: string }> {
+  const byAi = isAiActor(actor);
+  if (sourceNoteId) {
+    const [note] = await tx.select({ removedAt: notes.removedAt }).from(notes).where(eq(notes.id, sourceNoteId));
+    if (!note || note.removedAt) throw new AppError(SOURCE_NOTE_GONE);
+  }
+  const sectionId = await sectionForRecord(tx, todo.sectionId);
+  const assignedTo = await assigneeForRecord(tx, todo.assignedTo);
+  const status = todo.status ?? "open";
+  const priority = todo.priority ?? "normal";
+  const [created] = await tx
+    .insert(todos)
+    .values({
+      title: todo.title,
+      description: todo.description?.doc ?? null,
+      descriptionText: todo.description?.text ?? "",
+      assignedTo,
+      dueDate: todo.dueDate,
+      status,
+      priority,
+      businessTag: todo.businessTag,
+      sectionId,
+      sourceNoteId,
+      byAi,
+      createdAt: now,
+      createdBy: actor.id,
+      updatedAt: now,
+      updatedBy: actor.id,
+    })
+    .returning({ id: todos.id })
+    .catch(notAllowedByDatabase);
+  await logActivity(tx, actor.id, {
+    action: "todo.added",
+    entityType: "todo",
+    entityId: created.id,
+    summary:
+      `${byAi ? "AI added" : "Added"} the to-do "${todo.title}"` +
+      (sourceNoteId ? " from a note" : "") +
+      (status === "open" ? "" : `, already ${TODO_STATUS_LABELS[status]}`),
+    data: {
+      assignedTo,
+      dueDate: todo.dueDate,
+      status,
+      priority,
+      businessTag: todo.businessTag,
+      sectionId,
+      sourceNoteId,
+      ...(byAi && aiActionId ? aiLogData({ actionId: aiActionId, noteId: sourceNoteId }) : {}),
+    },
   });
+  return { id: created.id };
 }
 
 /**
@@ -827,23 +870,37 @@ export async function tickTodo(actor: Actor, todoId: string, done: unknown): Pro
 export async function removeTodo(actor: Actor, todoId: string): Promise<void> {
   assertCan(actor, "manage_records");
   await asUser(actor.id, async (tx) => {
-    const row = await requireTodo(tx, todoId, { allowRemoved: true, lock: true });
-    if (row.removedAt) return;
-    const now = new Date();
-    requireChanged(
-      await tx
-        .update(todos)
-        .set({ removedAt: now, removedBy: actor.id, updatedAt: now, updatedBy: actor.id })
-        .where(eq(todos.id, todoId))
-        .returning({ id: todos.id }),
-    );
+    await removeTodoIn(tx, actor, todoId);
+  });
+}
+
+/**
+ * `removeTodo` inside a transaction that is already open (Phase 5: Undo).
+ * Says whether it removed the to-do (false: it was removed already).
+ * `quiet` leaves the activity line to the caller, who then writes one line
+ * for the whole of what it did.
+ */
+export async function removeTodoIn(tx: Tx, actor: Actor, todoId: string, options: { quiet?: boolean } = {}): Promise<boolean> {
+  assertCan(actor, "manage_records");
+  const row = await requireTodo(tx, todoId, { allowRemoved: true, lock: true });
+  if (row.removedAt) return false;
+  const now = new Date();
+  requireChanged(
+    await tx
+      .update(todos)
+      .set({ removedAt: now, removedBy: actor.id, updatedAt: now, updatedBy: actor.id })
+      .where(eq(todos.id, todoId))
+      .returning({ id: todos.id }),
+  );
+  if (!options.quiet) {
     await logActivity(tx, actor.id, {
       action: "todo.removed",
       entityType: "todo",
       entityId: todoId,
       summary: `Removed the to-do "${row.title}"`,
     });
-  });
+  }
+  return true;
 }
 
 /** Put a removed to-do back, with everything it had. A second press changes nothing. */

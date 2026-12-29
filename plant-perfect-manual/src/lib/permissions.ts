@@ -29,6 +29,24 @@ export type Actor = {
   permissions: string[];
 };
 
+/**
+ * The AI acting for a signed-in person (Phase 5). The AI has no rights of
+ * its own and is not a user: every AI job is started by a person, and what
+ * the AI produces is written in that person's name, under every rule that
+ * binds them. This only says "the AI made this": the rules then mark the
+ * row as the AI's and word the activity line as the AI's. It is built in
+ * the rules layer (`src/lib/ai`), never from anything a browser sent.
+ */
+export type AiActor = Actor & { readonly ai: true };
+
+export function aiActorFor(actor: Actor): AiActor {
+  return { ...actor, ai: true };
+}
+
+export function isAiActor(actor: Actor): actor is AiActor {
+  return (actor as { ai?: unknown }).ai === true;
+}
+
 /** An error whose message is safe and useful to show to the user as-is. */
 export class AppError extends Error {
   constructor(message: string) {

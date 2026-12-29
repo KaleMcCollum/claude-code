@@ -631,7 +631,7 @@ describe("a hardened database that gets the steps from the second review", () =>
     /** Every proposal exactly as stored, leaving out the one field the new steps add. */
     const stored = async () =>
       rowsOf<{ row: Record<string, unknown> }>(
-        await db.execute(sql`select to_jsonb(p) - 'decided_title' as row from proposals p order by p.id`),
+        await db.execute(sql`select to_jsonb(p) - 'decided_title' - 'by_ai' - 'wording_by_ai' as row from proposals p order by p.id`),
       ).map((r) => r.row);
     const before = await stored();
     expect(before).toHaveLength(9);
@@ -867,7 +867,7 @@ describe("a database from before operations records that gets the first steps of
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'section.renamed', 'section', 'Renamed section "Opening Timeline" to "Road to opening"')`);
 
     const everything = async () => ({
-      proposals: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(p) as row from proposals p order by p.id`)).map((r) => r.row),
+      proposals: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(p) - 'by_ai' - 'wording_by_ai' as row from proposals p order by p.id`)).map((r) => r.row),
       log: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(a) as row from activity_log a order by a.id`)).map((r) => r.row),
       sections: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(s) - 'records_home' as row from sections s order by s.id`)).map((r) => r.row),
       owner: rowsOf<{ permissions: string[] }>(await db.execute(sql`select permissions from roles where key = 'owner'`))[0].permissions,
@@ -1077,13 +1077,14 @@ describe("a database with vendors and order deadlines that gets the steps for qu
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'vendor.added', 'vendor', ${roasters}, 'Added the vendor "Sam, Red River Roasters"')`);
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'vendor.removed', 'vendor', ${pottery}, 'Removed the vendor "Old Mill Pottery"')`);
 
-    const whole = async (table: ReturnType<typeof sql>) =>
-      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    // (Left out: the marks the Phase 5 steps add to notes and proposals, each false on every row that was there.)
+    const whole = async (table: ReturnType<typeof sql>, newer = sql`'{sorted_by_ai,wording_by_ai}'::text[]`) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) - ${newer} as row from ${table} t order by t.id`)).map((r) => r.row);
     const everything = async () => ({
       vendors: await whole(sql`vendors`),
       orders: await whole(sql`order_deadlines`),
       sections: await whole(sql`sections`),
-      proposals: await whole(sql`proposals`),
+      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai}'::text[]`),
       versions: await whole(sql`official_versions`),
       notes: await whole(sql`notes`),
       users: await whole(sql`users`),
@@ -1293,15 +1294,16 @@ describe("a database with quotes and payments that gets the steps for to-dos and
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'quote.added', 'quote', ${frontSign}, 'Added the quote "Front sign" (Sam, Prairie Sign Works)')`);
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${casey}, 'quote.status_set', 'quote', ${frontSign}, 'Set the quote "Front sign" (Sam, Prairie Sign Works) to Approved')`);
 
-    const whole = async (table: ReturnType<typeof sql>) =>
-      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    // (Left out: the marks the Phase 5 steps add to notes and proposals, each false on every row that was there.)
+    const whole = async (table: ReturnType<typeof sql>, newer = sql`'{sorted_by_ai,wording_by_ai}'::text[]`) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) - ${newer} as row from ${table} t order by t.id`)).map((r) => r.row);
     const everything = async () => ({
       vendors: await whole(sql`vendors`),
       orders: await whole(sql`order_deadlines`),
       quotes: await whole(sql`quotes`),
       payments: await whole(sql`payments`),
       sections: await whole(sql`sections`),
-      proposals: await whole(sql`proposals`),
+      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai}'::text[]`),
       versions: await whole(sql`official_versions`),
       notes: await whole(sql`notes`),
       filings: await whole(sql`note_sections`),
@@ -1355,7 +1357,7 @@ describe("a database with quotes and payments that gets the steps for to-dos and
     const second = await addTodo(caseyNow, { title: "Ask for a second sign quote", dueDate: "2026-11-28", assignedTo: kale, businessTag: "garden_center", sectionId: signage, sourceNoteId: note });
     const call = await addTodo(kaleNow, { title: "Call the electrician" });
     await expect(addTodo(karenNow, { title: "Sneaky" })).rejects.toThrow("You don't have permission to do that.");
-    expect((await todosForNotes(db, [note])).get(note)).toEqual([{ id: second.id, title: "Ask for a second sign quote", status: "open", statusWords: "open" }]);
+    expect((await todosForNotes(db, [note])).get(note)).toEqual([{ id: second.id, title: "Ask for a second sign quote", status: "open", statusWords: "open", byAi: false }]);
     expect((await listTodos(db, today)).rows.map((todo) => [todo.title, todo.overdue, todo.assignedTo?.name ?? null, todo.section?.label ?? null])).toEqual([
       ["Ask for a second sign quote", true, "Kale", "5.2 Signage"],
       ["Call the electrician", false, null, null],
@@ -1551,8 +1553,9 @@ describe("a database with every kind of record that gets the steps for the docum
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'quote.added', 'quote', ${frontSign}, 'Added the quote "Front sign" (Sam, Prairie Sign Works)')`);
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${casey}, 'todo.status_set', 'todo', ${todo}, 'Set the to-do "File the sign permit" to In progress')`);
 
-    const whole = async (table: ReturnType<typeof sql>) =>
-      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    // (Left out: the marks the Phase 5 steps add to notes and proposals, each false on every row that was there.)
+    const whole = async (table: ReturnType<typeof sql>, newer = sql`'{sorted_by_ai,wording_by_ai}'::text[]`) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) - ${newer} as row from ${table} t order by t.id`)).map((r) => r.row);
     const everything = async () => ({
       vendors: await whole(sql`vendors`),
       orders: await whole(sql`order_deadlines`),
@@ -1561,7 +1564,7 @@ describe("a database with every kind of record that gets the steps for the docum
       todos: await whole(sql`todos`),
       milestones: await whole(sql`milestones`),
       sections: await whole(sql`sections`),
-      proposals: await whole(sql`proposals`),
+      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai}'::text[]`),
       approvals: await whole(sql`approvals`),
       versions: await whole(sql`official_versions`),
       notes: await whole(sql`notes`),
@@ -1760,8 +1763,9 @@ describe("a database with Phase 4 as first built that gets the step from its rev
     ).id;
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'payment.removed', 'payment', ${oldPayment}, 'Removed the payment of $85.50 to County permit office')`);
 
-    const whole = async (table: ReturnType<typeof sql>) =>
-      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+    // (Left out: the marks the Phase 5 steps add to notes and proposals, each false on every row that was there.)
+    const whole = async (table: ReturnType<typeof sql>, newer = sql`'{sorted_by_ai,wording_by_ai}'::text[]`) =>
+      rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) - ${newer} as row from ${table} t order by t.id`)).map((r) => r.row);
     const everything = async () => ({
       vendors: await whole(sql`vendors`),
       orders: await whole(sql`order_deadlines`),

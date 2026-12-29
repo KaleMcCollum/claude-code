@@ -13,11 +13,11 @@ import {
   sections,
   users,
 } from "@/db/schema";
-import { logActivity } from "./activity";
+import { aiLogData, logActivity } from "./activity";
 import { type BusinessTag, parseBusinessTag } from "./business";
 import { type CommentView, businessFilterTags } from "./notes";
 import { DIRECT_EDIT_TITLE, addVersion, approvalLine, joinNames, latestVersionRow, lockSection } from "./official";
-import { type Actor, AppError, assertCan, can } from "./permissions";
+import { type Actor, AppError, assertCan, can, isAiActor } from "./permissions";
 import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
 import {
   MAX_DEPTH,
@@ -137,6 +137,14 @@ export type ProposalView = {
   direct: boolean;
   proposedById: string | null;
   proposedByName: string | null;
+  /**
+   * True when the AI made the proposal (Phase 5). `proposedBy` is then the
+   * person the job ran for, and the proposal started with nobody's
+   * approval, theirs included.
+   */
+  byAi: boolean;
+  /** True once its proposer took a wording suggestion of the AI into it. */
+  wordingByAi: boolean;
   revision: number;
   status: ProposalStatus;
   createdAt: Date;
@@ -394,7 +402,7 @@ function sectionIsGone(tree: SectionNode[], sectionId: string | null): boolean {
  * to propose such a text (`prepare`) and `ProposalView.sameAsOfficial`, so
  * the two can never disagree.
  */
-function saysWhatIsOfficial(current: RichDoc | null, proposed: RichDoc): boolean {
+export function saysWhatIsOfficial(current: RichDoc | null, proposed: RichDoc): boolean {
   return current ? sameDoc(current, proposed) : isEmptyDoc(proposed);
 }
 
@@ -476,6 +484,8 @@ async function toViews(q: Queryable, joined: Joined[]): Promise<ProposalView[]> 
       direct: row.direct,
       proposedById: row.proposedBy,
       proposedByName,
+      byAi: row.byAi,
+      wordingByAi: row.wordingByAi,
       revision: row.revision,
       status: row.status,
       createdAt: row.createdAt,
@@ -1249,7 +1259,7 @@ export async function titleFieldsFor(q: Queryable, proposalIds: string[]): Promi
 }
 
 /** A proposal made from a note: its id and what `displayTitle` needs to name it. */
-export type NoteProposalLine = { id: string } & ProposalTitleFields;
+export type NoteProposalLine = { id: string; /** True when the AI made it (Phase 5): the line carries the plain mark "AI". */ byAi: boolean } & ProposalTitleFields;
 
 /**
  * Proposals (not direct edits) made from each of these notes, oldest first.
@@ -1260,7 +1270,7 @@ export async function proposalsForNotes(q: Queryable, noteIds: string[]): Promis
   const result = new Map<string, NoteProposalLine[]>();
   if (noteIds.length === 0) return result;
   const rows = await q
-    .select({ noteId: proposalNotes.noteId, id: proposals.id })
+    .select({ noteId: proposalNotes.noteId, id: proposals.id, byAi: proposals.byAi })
     .from(proposalNotes)
     .innerJoin(proposals, eq(proposals.id, proposalNotes.proposalId))
     .where(inArray(proposalNotes.noteId, noteIds))
@@ -1269,9 +1279,9 @@ export async function proposalsForNotes(q: Queryable, noteIds: string[]): Promis
     q,
     rows.map((row) => row.id),
   );
-  for (const { noteId, id } of rows) {
+  for (const { noteId, id, byAi } of rows) {
     const line = fields.get(id);
-    if (line) result.set(noteId, [...(result.get(noteId) ?? []), { id, ...line }]);
+    if (line) result.set(noteId, [...(result.get(noteId) ?? []), { id, byAi, ...line }]);
   }
   return result;
 }
@@ -1411,6 +1421,11 @@ function cleanTitle(input: unknown): string {
     throw new AppError(`Keep the title under ${MAX_TITLE_LENGTH} characters. Put the rest in the description.`);
   }
   return title;
+}
+
+/** Check a proposal's title without saving anything: hands back the title as it would be stored, or refuses in a sentence. */
+export function checkProposalTitle(input: unknown): string {
+  return cleanTitle(input);
 }
 
 function readDescription(raw: unknown): { description: RichDoc | null; descriptionText: string } {
@@ -1827,8 +1842,33 @@ export async function createProposal(
 ): Promise<string> {
   assertCan(actor, "propose");
   assertCan(actor, "approve");
+  return asUser(actor.id, (tx) => createProposalIn(tx, actor, input, options));
+}
+
+/**
+ * `createProposal` inside a transaction that is already open (Phase 5: what
+ * the AI makes from a note is saved together or not at all, and a second
+ * handle inside a transaction waits forever on the embedded database). The
+ * same checks, in the same order.
+ *
+ * With the AI as actor (`AiActor`, never reachable from a form) the
+ * proposal is marked as made by the AI, its activity line is worded as the
+ * AI's, and NO approval is recorded: it is in the name of the person the
+ * job ran for, but that person has not read it. It then needs the usual
+ * approvals from scratch, theirs included. `aiActionId` is the AI action it
+ * belongs to.
+ */
+export async function createProposalIn(
+  tx: Tx,
+  actor: Actor,
+  input: ProposalInput,
+  options: { now?: Date; aiActionId?: string } = {},
+): Promise<string> {
+  assertCan(actor, "propose");
+  assertCan(actor, "approve");
   const now = options.now ?? new Date();
-  return asUser(actor.id, async (tx) => {
+  const byAi = isAiActor(actor);
+  {
     // A text proposal made from a page: the official text that page started
     // from must still be the current one, or the person would be proposing
     // to replace words they have never seen.
@@ -1859,12 +1899,16 @@ export async function createProposal(
     }
     const [created] = await tx
       .insert(proposals)
-      .values({ ...prepared, proposedBy: actor.id, createdAt: now, updatedAt: now, updatedBy: actor.id })
+      .values({ ...prepared, proposedBy: actor.id, byAi, createdAt: now, updatedAt: now, updatedBy: actor.id })
       .returning({ id: proposals.id });
     // Proposing counts as approving. The proposer's approval is given on
     // revision 1 and keeps that number even after they edit their proposal:
     // that is fine, the new words are their own.
-    await tx.insert(approvals).values({ proposalId: created.id, userId: actor.id, revision: 1, createdAt: now });
+    // A proposal the AI made carries nobody's approval: the person it is
+    // in the name of has not read it. Their name is never their approval.
+    if (!byAi) {
+      await tx.insert(approvals).values({ proposalId: created.id, userId: actor.id, revision: 1, createdAt: now });
+    }
     if (noteIds.length > 0) {
       await tx
         .insert(proposalNotes)
@@ -1874,11 +1918,16 @@ export async function createProposal(
       action: "proposal.created",
       entityType: "proposal",
       entityId: created.id,
-      summary: `Proposed: ${prepared.title}`,
-      data: { type: prepared.type, sectionId: prepared.sectionId, noteIds },
+      summary: `${byAi ? "AI proposed" : "Proposed"}: ${prepared.title}`,
+      data: {
+        type: prepared.type,
+        sectionId: prepared.sectionId,
+        noteIds,
+        ...(byAi && options.aiActionId ? aiLogData({ actionId: options.aiActionId, noteId: noteIds[0] ?? null }) : {}),
+      },
     });
     return created.id;
-  });
+  }
 }
 
 /**
@@ -2366,9 +2415,28 @@ export async function declineProposal(
   if (typed.length > MAX_REASON_LENGTH) {
     throw new AppError(`Keep the reason under ${MAX_REASON_LENGTH} characters, or leave a comment instead.`);
   }
+  await asUser(actor.id, (tx) => declineProposalIn(tx, actor, id, typed, options));
+}
+
+/**
+ * `declineProposal` inside a transaction that is already open (Phase 5:
+ * Undo). `quiet` leaves the activity line to the caller, who then writes
+ * one line for the whole of what it did.
+ */
+export async function declineProposalIn(
+  tx: Tx,
+  actor: Actor,
+  id: string,
+  typed: string,
+  options: { now?: Date; quiet?: boolean } = {},
+): Promise<void> {
+  assertCan(actor, "approve");
+  if (typed.length > MAX_REASON_LENGTH) {
+    throw new AppError(`Keep the reason under ${MAX_REASON_LENGTH} characters, or leave a comment instead.`);
+  }
   const text = typed.trim().length === 0 ? "" : typed;
   const now = options.now ?? new Date();
-  await asUser(actor.id, async (tx) => {
+  {
     const row = await lockProposal(tx, id);
     requireOpen(row);
     if (row.proposedBy === actor.id) {
@@ -2378,6 +2446,7 @@ export async function declineProposal(
       .update(proposals)
       .set({ status: "declined", decidedAt: now, decidedBy: actor.id, declineReason: text || null })
       .where(eq(proposals.id, id));
+    if (options.quiet) return;
     await logActivity(tx, actor.id, {
       action: "proposal.declined",
       entityType: "proposal",
@@ -2385,14 +2454,25 @@ export async function declineProposal(
       summary: `Declined: ${row.title}`,
       data: text ? { reason: text } : undefined,
     });
-  });
+  }
 }
 
 /** Take back your own open proposal. Nothing is applied. */
 export async function withdrawProposal(actor: Actor, id: string, options: { now?: Date } = {}): Promise<void> {
   assertCan(actor, "propose");
+  await asUser(actor.id, (tx) => withdrawProposalIn(tx, actor, id, options));
+}
+
+/** `withdrawProposal` inside a transaction that is already open (Phase 5: Undo). `quiet` as in `declineProposalIn`. */
+export async function withdrawProposalIn(
+  tx: Tx,
+  actor: Actor,
+  id: string,
+  options: { now?: Date; quiet?: boolean } = {},
+): Promise<void> {
+  assertCan(actor, "propose");
   const now = options.now ?? new Date();
-  await asUser(actor.id, async (tx) => {
+  {
     const row = await lockProposal(tx, id);
     requireOpen(row);
     if (row.proposedBy !== actor.id) {
@@ -2402,13 +2482,14 @@ export async function withdrawProposal(actor: Actor, id: string, options: { now?
       .update(proposals)
       .set({ status: "withdrawn", decidedAt: now, decidedBy: actor.id })
       .where(eq(proposals.id, id));
+    if (options.quiet) return;
     await logActivity(tx, actor.id, {
       action: "proposal.withdrawn",
       entityType: "proposal",
       entityId: id,
       summary: `Withdrew their proposal: ${row.title}`,
     });
-  });
+  }
 }
 
 /**

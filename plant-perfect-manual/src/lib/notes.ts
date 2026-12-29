@@ -2,9 +2,9 @@ import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } fr
 import { alias } from "drizzle-orm/pg-core";
 import { type Queryable, type Tx, asUser } from "@/db/client";
 import { comments, dailyLogs, noteRevisions, noteSections, notes, sections, users } from "@/db/schema";
-import { logActivity } from "./activity";
+import { aiLogData, logActivity } from "./activity";
 import { BUSINESS_LABELS, type BusinessTag, parseBusinessTag } from "./business";
-import { type Actor, AppError, assertCan } from "./permissions";
+import { type Actor, type AiActor, AppError, assertCan } from "./permissions";
 import { type RichDoc, docToText, isEmptyDoc, sameDoc, sanitizeDoc } from "./richtext";
 import { checkPictures } from "./text-pictures";
 import { type SectionNode, flattenTree, isUuid } from "./sections";
@@ -56,6 +56,10 @@ export type NoteView = {
   revisions: NoteRevision[];
   businessTag: BusinessTag | null;
   sorted: boolean;
+  /** True while the Sorted mark was put there by the AI (Phase 5); a person's sort clears it. */
+  sortedByAi: boolean;
+  /** True once the author has taken a wording suggestion of the AI as their own edit. */
+  wordingByAi: boolean;
   sections: NoteSectionLink[];
   comments: CommentView[];
   /** Set when the note has been removed (it is then hidden from lists). */
@@ -80,6 +84,8 @@ const noteColumns = {
   editedAt: notes.editedAt,
   businessTag: notes.businessTag,
   sortedAt: notes.sortedAt,
+  sortedByAi: notes.sortedByAi,
+  wordingByAi: notes.wordingByAi,
   removedAt: notes.removedAt,
   removedByName: remover.name,
 };
@@ -94,6 +100,8 @@ type NoteRow = {
   editedAt: Date | null;
   businessTag: BusinessTag | null;
   sortedAt: Date | null;
+  sortedByAi: boolean;
+  wordingByAi: boolean;
   removedAt: Date | null;
   removedByName: string | null;
 };
@@ -194,6 +202,8 @@ async function withDetails(q: Queryable, tree: SectionNode[], rows: NoteRow[]): 
       .map((revision) => ({ body: revision.body as RichDoc, replacedAt: revision.replacedAt })),
     businessTag: row.businessTag,
     sorted: row.sortedAt !== null,
+    sortedByAi: row.sortedByAi,
+    wordingByAi: row.wordingByAi,
     sections: links.get(row.id) ?? [],
     comments: commentRows
       .filter((comment) => comment.noteId === row.id)
@@ -536,6 +546,8 @@ export async function sortNote(
         businessTag,
         sortedAt: sorted ? (note.sortedAt ?? now) : null,
         sortedBy: sorted ? (note.sortedBy ?? actor.id) : null,
+        // A person has sorted it now: the Sorted mark is no longer the AI's.
+        sortedByAi: false,
         updatedAt: now,
         updatedBy: actor.id,
       })
@@ -556,6 +568,165 @@ export async function sortNote(
   });
 }
 
+/** What the AI's filing of a note added, which is exactly what Undo may take back. */
+export type AiFiling = {
+  /** The ids of the filings (`note_sections`) the AI added. Empty when it found no section. */
+  linkIds: string[];
+  /** The business tag the AI set, or null when it set none (the note had one, or it named none). */
+  tagSet: BusinessTag | null;
+};
+
+/**
+ * The AI's filing of one note (Phase 5), inside the transaction of the
+ * person the job runs for. It only ever adds: the note is filed under the
+ * given sections it is not filed under yet (each filing marked as the
+ * AI's), gets the business tag only if it has none, and is marked Sorted
+ * with the mark "sorted by the AI". With no section to add, nothing at all
+ * is changed and the note stays Unsorted. The note's words are not part of
+ * any statement here. Writes one activity line, worded as the AI's.
+ *
+ * `note` is the note's row, read and held by the caller.
+ */
+export async function fileNoteIn(
+  tx: Tx,
+  actor: AiActor,
+  note: Pick<typeof notes.$inferSelect, "id" | "logDate" | "businessTag">,
+  tree: SectionNode[],
+  input: { sectionIds: string[]; businessTag: BusinessTag | null; aiActionId: string; now: Date },
+): Promise<AiFiling & { filed: SectionNode[] }> {
+  assertCan(actor, "write_notes");
+  const byId = new Map(flattenTree(tree).map((node) => [node.id, node]));
+  const live = await tx
+    .select({ sectionId: noteSections.sectionId })
+    .from(noteSections)
+    .where(and(eq(noteSections.noteId, note.id), isNull(noteSections.removedAt)));
+  const filed = [...new Set(input.sectionIds)]
+    .map((id) => byId.get(id))
+    .filter((node): node is SectionNode => node !== undefined)
+    .filter((node) => !live.some((link) => link.sectionId === node.id))
+    .sort((a, b) => a.number.localeCompare(b.number, "en", { numeric: true }));
+  const day = formatDateKey(note.logDate);
+  const logData = { ...aiLogData({ actionId: input.aiActionId, noteId: note.id }), logDate: note.logDate };
+  if (filed.length === 0) {
+    await logActivity(tx, actor.id, {
+      action: "ai.sorted",
+      entityType: "note",
+      entityId: note.id,
+      summary: `AI looked at a note from ${day} and found no section for it`,
+      data: { ...logData, addedSectionIds: [], businessTag: null },
+    });
+    return { linkIds: [], tagSet: null, filed: [] };
+  }
+  const linkIds: string[] = [];
+  for (const node of filed) {
+    const [link] = await tx
+      .insert(noteSections)
+      .values({ noteId: note.id, sectionId: node.id, createdAt: input.now, createdBy: actor.id, byAi: true })
+      .returning({ id: noteSections.id });
+    linkIds.push(link.id);
+    // New discussion is activity in that section.
+    await tx
+      .update(sections)
+      .set({ updatedAt: input.now, updatedBy: actor.id })
+      .where(eq(sections.id, node.id));
+  }
+  const tagSet = note.businessTag === null ? input.businessTag : null;
+  requireChanged(
+    await tx
+      .update(notes)
+      .set({
+        ...(tagSet ? { businessTag: tagSet } : {}),
+        sortedAt: input.now,
+        sortedBy: actor.id,
+        sortedByAi: true,
+        updatedAt: input.now,
+        updatedBy: actor.id,
+      })
+      .where(eq(notes.id, note.id))
+      .returning({ id: notes.id }),
+  );
+  const under = filed.map((node) => `${node.number} ${node.title}`).join(", ");
+  await logActivity(tx, actor.id, {
+    action: "ai.sorted",
+    entityType: "note",
+    entityId: note.id,
+    summary: `AI filed a note from ${day} under ${under}` + (tagSet ? ` and tagged it ${BUSINESS_LABELS[tagSet]}` : ""),
+    data: { ...logData, addedSectionIds: filed.map((node) => node.id), businessTag: tagSet },
+  });
+  return { linkIds, tagSet, filed };
+}
+
+/** What taking back the AI's filing of a note did, and what it left because a person had changed it since. */
+export type FilingUndone = {
+  /** How many of the AI's filings were still there and were taken out. */
+  tookOut: number;
+  tagCleared: boolean;
+  /** The AI had set a tag and it is a different one now: left as it is. */
+  tagLeft: boolean;
+  markedUnsorted: boolean;
+  /** The note is still Sorted: a person sorted it again by hand, or it is filed elsewhere too. */
+  leftSorted: boolean;
+};
+
+/**
+ * Take back the AI's filing of a note, inside the transaction of the Owner
+ * who pressed Undo. Only what is still as the AI left it is taken back: a
+ * filing a person already took out is left alone, a tag a person changed
+ * stays, and a note a person sorted again or filed elsewhere stays Sorted.
+ * Writes no activity line (the caller writes the one line for the undo).
+ */
+export async function undoFilingIn(tx: Tx, actor: Actor, noteId: string, filing: AiFiling): Promise<FilingUndone> {
+  const [note] = await tx.select().from(notes).where(eq(notes.id, noteId)).for("update");
+  if (!note) throw new AppError(NOTE_GONE);
+  const now = new Date();
+  let tookOut = 0;
+  if (filing.linkIds.length > 0) {
+    const stillThere = await tx
+      .select({ id: noteSections.id })
+      .from(noteSections)
+      .where(
+        and(
+          eq(noteSections.noteId, noteId),
+          inArray(noteSections.id, filing.linkIds),
+          eq(noteSections.byAi, true),
+          isNull(noteSections.removedAt),
+        ),
+      );
+    for (const link of stillThere) {
+      requireChanged(
+        await tx
+          .update(noteSections)
+          .set({ removedAt: now, removedBy: actor.id })
+          .where(eq(noteSections.id, link.id))
+          .returning({ id: noteSections.id }),
+      );
+      tookOut += 1;
+    }
+  }
+  const tagCleared = filing.tagSet !== null && note.businessTag === filing.tagSet;
+  const tagLeft = filing.tagSet !== null && !tagCleared;
+  const [{ left }] = await tx
+    .select({ left: count() })
+    .from(noteSections)
+    .where(and(eq(noteSections.noteId, noteId), isNull(noteSections.removedAt)));
+  const markedUnsorted = note.sortedAt !== null && note.sortedByAi && left === 0;
+  if (tagCleared || markedUnsorted) {
+    requireChanged(
+      await tx
+        .update(notes)
+        .set({
+          ...(tagCleared ? { businessTag: null } : {}),
+          ...(markedUnsorted ? { sortedAt: null, sortedBy: null, sortedByAi: false } : {}),
+          updatedAt: now,
+          updatedBy: actor.id,
+        })
+        .where(eq(notes.id, noteId))
+        .returning({ id: notes.id }),
+    );
+  }
+  return { tookOut, tagCleared, tagLeft, markedUnsorted, leftSorted: note.sortedAt !== null && !markedUnsorted };
+}
+
 /** Tick or untick a note's Sorted checkbox without changing anything else. */
 export async function setNoteSorted(actor: Actor, noteId: string, sorted: boolean): Promise<void> {
   assertCan(actor, "write_notes");
@@ -569,6 +740,7 @@ export async function setNoteSorted(actor: Actor, noteId: string, sorted: boolea
         .set({
           sortedAt: sorted ? now : null,
           sortedBy: sorted ? actor.id : null,
+          sortedByAi: false,
           updatedAt: now,
           updatedBy: actor.id,
         })

@@ -347,8 +347,8 @@ describe("a to-do made from a note", () => {
     const lines = await asSystem((db) => todosForNotes(db, [noteId, other.id, "not-an-id"]));
     // Oldest first, each with its status in small words.
     expect(lines.get(noteId)).toEqual([
-      { id: first.id, title: "Call the electrician again", status: "open", statusWords: "open" },
-      { id: second.id, title: "Get a second electrician's number", status: "in_progress", statusWords: "in progress" },
+      { id: first.id, title: "Call the electrician again", status: "open", statusWords: "open", byAi: false },
+      { id: second.id, title: "Get a second electrician's number", status: "in_progress", statusWords: "in progress", byAi: false },
     ]);
     expect(lines.has(other.id)).toBe(false);
     expect(await asSystem((db) => todosForNotes(db, []))).toEqual(new Map());

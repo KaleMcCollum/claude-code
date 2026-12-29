@@ -148,6 +148,20 @@
       "when": 1797894358617,
       "tag": "0020_records_removed_once_security",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798570530872,
+      "tag": "0021_ai",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798570581666,
+      "tag": "0022_ai_security",
+      "breakpoints": true
     }
   ]
 }

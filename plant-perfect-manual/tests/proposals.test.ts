@@ -797,6 +797,7 @@ describe("notes, comments and the log", () => {
     expect(byNote.get(first.id)).toEqual([
       {
         id,
+        byAi: false,
         title: "Coffee staff start at $16/hr",
         status: "open",
         type: "decision",

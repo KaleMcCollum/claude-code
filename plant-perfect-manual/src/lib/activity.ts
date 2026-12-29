@@ -12,6 +12,16 @@ export type ActivityEntry = {
   data?: Record<string, unknown>;
 };
 
+/**
+ * What an activity line about something the AI did carries in its `data`
+ * (Phase 5): the mark, the AI action it belongs to (`ai_actions.id`), and
+ * the note it came from, if any. The line's `userId` is the person the job
+ * ran for; its sentence starts with "AI".
+ */
+export function aiLogData(run: { actionId: string; noteId: string | null }): Record<string, unknown> {
+  return { ai: true, aiActionId: run.actionId, noteId: run.noteId };
+}
+
 /** Record who did what, when. Every change in the app writes one of these. */
 export async function logActivity(
   q: Queryable,
