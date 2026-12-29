@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { asUser } from "@/db/client";
 import { type ActionResult, runAction } from "@/lib/actions";
+import { sendNoticesAfterThis } from "@/lib/notices/after";
 import { type Actor, AppError, can } from "@/lib/permissions";
 import {
   type ProposalInput,
@@ -217,6 +218,8 @@ function editFormStillShown(proposalId: unknown) {
 export async function createProposalAction(form: unknown): Promise<ActionResult<{ id: string }>> {
   return runAction<{ id: string }>(async (actor) => {
     const id = await createProposal(actor, readForm(form, "new"));
+    // (Whoever it now waits for is emailed once this answer has been sent.)
+    await sendNoticesAfterThis();
     return { data: { id } };
   }, redrawFormPage(newFormStillShown(form)));
 }
@@ -255,6 +258,7 @@ export async function approveProposalAction(
 ): Promise<ActionResult<{ approved: boolean }>> {
   return runAction<{ approved: boolean }>(async (actor) => {
     const outcome = await approveProposal(actor, requireProposalId(proposalId), readSeen(seen));
+    await sendNoticesAfterThis();
     return {
       message: outcome.approved
         ? "Approved. It is official now."
@@ -268,6 +272,8 @@ export async function approveProposalAction(
 export async function approveAloneAction(proposalId: unknown, seen: unknown): Promise<ActionResult> {
   return runAction(async (actor) => {
     await approveAlone(actor, requireProposalId(proposalId), readSeen(seen));
+    // (The other Owners are emailed once this answer has been sent.)
+    await sendNoticesAfterThis();
     return "Approved. It is official now.";
   });
 }

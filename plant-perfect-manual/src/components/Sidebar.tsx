@@ -220,6 +220,9 @@ export function Sidebar({
               Settings
             </NavLink>
           )}
+          <NavLink href="/your-emails" current={pathname === "/your-emails"} onClick={closeMenu}>
+            Your emails
+          </NavLink>
           <div className="whoami">
             <span>Signed in as {userName}</span>
             <form action={signOutAction}>

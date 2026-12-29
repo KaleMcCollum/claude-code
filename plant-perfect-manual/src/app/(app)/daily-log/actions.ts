@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { asUser } from "@/db/client";
 import { type ActionResult, runAction } from "@/lib/actions";
 import { sortAfterSave } from "@/lib/ai/sort";
+import { noticeSweep } from "@/lib/notices/after";
 import {
   addComment,
   addNote,
@@ -48,7 +49,14 @@ export async function addNoteAction(doc: unknown): Promise<ActionResult<{ logDat
     const { id, logDate } = await addNote(actor, { body: requireDoc(doc) });
     // The note is saved. When AI sorting on save is on, it runs after this
     // answer has been sent; the save never waits for it or fails with it.
-    const sorting = await sortAfterSave(actor, id, after);
+    // (What the AI makes from it, a proposal or a to-do, can call for an email: those go out after the sorting.)
+    const sweep = await noticeSweep().catch(() => null);
+    const sorting = await sortAfterSave(actor, id, (work) =>
+      after(async () => {
+        await work();
+        await sweep?.();
+      }),
+    );
     return { data: { logDate, sorting } };
   });
 }

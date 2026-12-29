@@ -2,6 +2,7 @@
 
 import { asUser } from "@/db/client";
 import { type ActionResult, redrawFormPage, runAction } from "@/lib/actions";
+import { sendNoticesAfterThis } from "@/lib/notices/after";
 import { type Actor, AppError, can } from "@/lib/permissions";
 import { FORM_UNREADABLE, canEditRecord, goneSentence, goneWhileEditing } from "@/lib/records";
 import { isUuid } from "@/lib/sections";
@@ -101,6 +102,8 @@ function editFormStillShown(todoId: unknown) {
 export async function addTodoAction(form: unknown): Promise<ActionResult<{ id: string }>> {
   return runAction<{ id: string }>(async (actor) => {
     const { id } = await addTodo(actor, readForm(form));
+    // (Whoever it was given to is emailed once this answer has been sent.)
+    await sendNoticesAfterThis();
     return { data: { id } };
   }, redrawFormPage(newFormStillShown(form)));
 }
@@ -118,6 +121,7 @@ export async function editTodoAction(todoId: unknown, form: unknown, seen: unkno
     const id = requireTodoId(todoId, goneWhileEditing("to-do"));
     // (The note a to-do was made from never changes: `editTodo` does not read it.)
     const result = await editTodo(actor, id, readForm(form), seen);
+    await sendNoticesAfterThis();
     return { message: result.changed ? "Saved." : "No changes to save.", data: { id } };
   }, redrawFormPage(editFormStillShown(todoId)));
 }

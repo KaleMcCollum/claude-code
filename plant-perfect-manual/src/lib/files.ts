@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { type FileHandle, link, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -193,6 +193,37 @@ export class LocalFileStore implements FileStore {
       if (hasCode(error, "ENOENT")) return null;
       throw error;
     }
+  }
+
+  /**
+   * Put a file back under its key from a backup (`src/lib/restore.ts`
+   * only). Write-once like every stored file: when the key is taken,
+   * nothing is written and the answer is false.
+   */
+  async restoreFile(key: string, bytes: Readable): Promise<boolean> {
+    await mkdir(this.folder, { recursive: true });
+    if ((await this.size(key)) !== null) {
+      bytes.resume();
+      return false;
+    }
+    const part = this.at(key, ".part");
+    try {
+      await pipeline(bytes, createWriteStream(part, { flags: "wx", flush: true }));
+      await link(part, this.at(key));
+      return true;
+    } catch (error) {
+      if (hasCode(error, "EEXIST")) return false;
+      throw error;
+    } finally {
+      await rm(part, { force: true });
+    }
+  }
+
+  /** The fingerprint (SHA-256) of a stored file's bytes. */
+  async sha256(key: string): Promise<string> {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(this.at(key))) hash.update(chunk as Buffer);
+    return hash.digest("hex");
   }
 }
 

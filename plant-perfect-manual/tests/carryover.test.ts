@@ -2123,7 +2123,8 @@ describe("a database as Phase 5 left it that gets the steps for exports and save
     await handle.migrate(REAL_FOLDER);
 
     // One new table, empty and protected; every row from before as it was, apart from the Owners' one new permission.
-    expect((await tables()).filter((name) => !oldTables.includes(name))).toEqual(["handbook_configs"]);
+    // (The other three are from the steps after these, 0027 and 0028: emails and backups.)
+    expect((await tables()).filter((name) => !oldTables.includes(name))).toEqual(["backup_runs", "handbook_configs", "notices_sent", "notification_choices"]);
     expect(await db.select().from(schema.handbookConfigs)).toEqual([]);
     expect(await one<{ protected: boolean }>(sql`select relrowsecurity as protected from pg_class where relname = 'handbook_configs'`)).toEqual({ protected: true });
     expect(await everything(oldTables)).toEqual(withLaterPermissions(before as typeof before & { roles: unknown[] }));

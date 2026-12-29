@@ -10,6 +10,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -979,3 +980,90 @@ export const handbookConfigs = pgTable("handbook_configs", {
   removedAt: ts("removed_at"),
   removedBy: uuid("removed_by").references(() => users.id),
 });
+
+// ---------------------------------------------------------------------------
+// Phase 6: emails about what needs you, and the daily backup
+// ---------------------------------------------------------------------------
+
+/** The kinds of email the app sends about the manual (sign-in emails are not among them). */
+export const noticeKind = pgEnum("notice_kind", ["proposal_waiting", "decided_alone", "todo_assigned", "digest"]);
+
+/**
+ * A person's own choice for one kind of email: on or off. There is a row
+ * only once the person has chosen; no row means the usual choice for that
+ * kind (see `src/lib/notices/choices.ts`).
+ */
+export const notificationChoices = pgTable(
+  "notification_choices",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: noticeKind("kind").notNull(),
+    isOn: boolean("is_on").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind] })],
+);
+
+/**
+ * What was emailed, so that nothing is emailed twice: one row per person,
+ * kind and thing (`key`: a proposal's id, a to-do's id with the change
+ * that gave it, or the day of a morning email). It holds ids only: no
+ * address, no words. Written by the sender, which acts for no signed-in
+ * person; the app's limited role cannot read or write it.
+ */
+export const noticesSent = pgTable(
+  "notices_sent",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: noticeKind("kind").notNull(),
+    key: text("key").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** When a sender last took it to send. One that failed is taken again later. */
+    claimedAt: ts("claimed_at").notNull().defaultNow(),
+    /** How many times sending was tried (at most three). */
+    attempts: integer("attempts").notNull().default(1),
+    /** When the email service took it; null until then. */
+    sentAt: ts("sent_at"),
+  },
+  (t) => [uniqueIndex("notices_sent_once").on(t.userId, t.kind, t.key)],
+);
+
+export const backupStatus = pgEnum("backup_status", ["running", "ok", "failed"]);
+
+/**
+ * One row per try at the daily backup: when, whether it worked, and how
+ * much it held. `problem` is one of a few fixed sentences, never an
+ * error's own text, a path or anything from the records. At most one run
+ * per day is running or has worked (a unique index), so the daily call is
+ * safe to make twice. Written with full access only; Owners read it in
+ * Settings.
+ */
+export const backupRuns = pgTable(
+  "backup_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The US Central day the backup is for. */
+    day: date("day", { mode: "string" }).notNull(),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    finishedAt: ts("finished_at"),
+    status: backupStatus("status").notNull().default("running"),
+    archiveName: text("archive_name"),
+    bytes: bigint("bytes", { mode: "number" }),
+    rowCount: integer("row_count"),
+    fileCount: integer("file_count"),
+    /** Uploaded files whose bytes could not be found, and so are not in the archive. */
+    missingFiles: integer("missing_files"),
+    problem: text("problem"),
+  },
+  (t) => [
+    uniqueIndex("backup_runs_one_a_day")
+      .on(t.day)
+      .where(sql`${t.status} in ('running', 'ok')`),
+    index("backup_runs_started_idx").on(t.startedAt),
+  ],
+);

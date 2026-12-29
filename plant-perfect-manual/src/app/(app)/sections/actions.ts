@@ -1,6 +1,7 @@
 "use server";
 
 import { type ActionResult, runAction } from "@/lib/actions";
+import { sendNoticesAfterThis } from "@/lib/notices/after";
 import { restoreVersion, saveOfficial } from "@/lib/official";
 import { AppError } from "@/lib/permissions";
 import {
@@ -51,6 +52,8 @@ export async function saveOfficialAction(
     const result = await saveOfficial(actor, requireId(sectionId), doc, {
       baseVersionId: versionOnScreen(baseVersionId),
     });
+    // (Edited directly is approved by one person: the other Owners are emailed once this answer has been sent.)
+    if (result.changed) await sendNoticesAfterThis();
     return result.changed ? "Saved." : "No changes to save.";
   });
 }
@@ -68,6 +71,7 @@ export async function restoreVersionAction(
     const result = await restoreVersion(actor, requireId(sectionId), requireId(versionId), {
       currentVersionId: versionOnScreen(currentVersionId),
     });
+    await sendNoticesAfterThis();
     return `Restored as version ${result.version}.`;
   });
 }

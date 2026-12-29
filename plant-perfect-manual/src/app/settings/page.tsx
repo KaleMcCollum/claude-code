@@ -6,6 +6,7 @@ import { asUser } from "@/db/client";
 import { requirePermission } from "@/lib/auth/session";
 import { formatDate, formatDateTime } from "@/lib/time";
 import { aiKeyState } from "@/lib/ai/client";
+import { BACKUP_INTRO, backupStatusWords, loadBackupStatus } from "@/lib/backups";
 import { loadExportLogo, loadSettings } from "@/lib/settings";
 import { listRoles, listUsers } from "@/lib/users";
 import { AiSettingsPanel } from "./AiSettingsPanel";
@@ -35,13 +36,15 @@ export default async function SettingsPage({
 }) {
   const user = await requirePermission("manage_users");
   const backTo = safeReturnPath((await searchParams).from);
-  const [users, { roles, settings, logo }] = await Promise.all([
+  const [users, { roles, settings, logo, backups }] = await Promise.all([
     listUsers(user),
     asUser(user.id, async (tx) => {
       const settings = await loadSettings(tx);
-      return { roles: await listRoles(tx), settings, logo: await loadExportLogo(tx, settings) };
+      return { roles: await listRoles(tx), settings, logo: await loadExportLogo(tx, settings), backups: await loadBackupStatus(tx) };
     }),
   ]);
+
+  const backupWords = backupStatusWords(backups);
 
   return (
     <main className="plain-page">
@@ -97,12 +100,29 @@ export default async function SettingsPage({
         </p>
       </section>
 
-      <section className="settings-section" aria-labelledby="later-heading">
-        <h2 id="later-heading">Coming in later phases</h2>
-        <p className="muted">
-          Backup status and the one-page Owner Guide will be added here as those
-          parts are built.
+      <section className="settings-section" aria-labelledby="backups-heading">
+        <h2 id="backups-heading">Backups and export</h2>
+        <p>{BACKUP_INTRO}</p>
+        <div className="backup-status" role="status" aria-label="Backup status">
+          {backupWords.map((sentence) => (
+            <p key={sentence}>{sentence}</p>
+          ))}
+        </div>
+        {/* A plain form: the answer is the file itself, as a download. */}
+        <form method="post" action="/settings/export" aria-label="Full export">
+          <button type="submit" className="btn">
+            Download a full export
+          </button>
+        </form>
+        <p className="muted small">
+          One .zip file with every record as readable text files and every uploaded file. It holds everything in the
+          manual, so keep it somewhere safe. It can be large.
         </p>
+      </section>
+
+      <section className="settings-section" aria-labelledby="later-heading">
+        <h2 id="later-heading">Owner Guide</h2>
+        <p className="muted">The one-page Owner Guide is added here when the app goes online.</p>
       </section>
     </main>
   );

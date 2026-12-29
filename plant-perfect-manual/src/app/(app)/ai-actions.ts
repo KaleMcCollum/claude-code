@@ -1,6 +1,7 @@
 "use server";
 
 import { type ActionResult, runAction } from "@/lib/actions";
+import { sendNoticesAfterThis } from "@/lib/notices/after";
 import { draftOfficialWithAi } from "@/lib/ai/draft";
 import { sortBatchWords, sortUnsortedWithAi } from "@/lib/ai/sort";
 import { undoAiAction } from "@/lib/ai/undo";
@@ -34,6 +35,8 @@ function requireDoc(value: unknown): Record<string, unknown> {
 export async function sortWithAiAction(): Promise<ActionResult> {
   return runAction(async (actor) => {
     const result = await sortUnsortedWithAi(actor);
+    // (The AI may have made proposals and to-dos: whoever they concern is emailed once this answer has been sent.)
+    await sendNoticesAfterThis();
     const words = sortBatchWords(result);
     // Nothing was sorted at all: said as a refusal, so it stands out.
     if (result.off || result.failure) throw new AppError(words);
@@ -50,6 +53,7 @@ export async function undoAiActionAction(actionId: unknown): Promise<ActionResul
 export async function draftWithAiAction(sectionId: unknown): Promise<ActionResult<{ id: string }>> {
   return runAction<{ id: string }>(async (actor) => {
     const { proposalId } = await draftOfficialWithAi(actor, requireId(sectionId, "That section could not be found. Reload the page and try again."));
+    await sendNoticesAfterThis();
     return { data: { id: proposalId } };
   });
 }
