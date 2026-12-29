@@ -176,6 +176,20 @@
       "when": 1798576281541,
       "tag": "0024_ai_wording_original_security",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798578856420,
+      "tag": "0025_export",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798578860486,
+      "tag": "0026_export_security",
+      "breakpoints": true
     }
   ]
 }

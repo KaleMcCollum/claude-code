@@ -15,6 +15,8 @@ export const PERMISSIONS = [
   "settings",
   /** Add, change, remove and restore operations records, and upload files (Phase 4). */
   "manage_records",
+  /** List, make, change, remove, restore and export a saved handbook (Phase 6). */
+  "handbook",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

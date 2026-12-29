@@ -142,3 +142,15 @@ export function formatDateKeyShort(dateKey: string, todayKey: string = centralDa
   if (dateKey.slice(0, 4) !== todayKey.slice(0, 4)) return formatDateKey(dateKey);
   return keyDayFormat.format(dateKeyAtNoon(dateKey));
 }
+
+const writtenDateFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIME_ZONE,
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
+/** "November 12, 2026": the date written out, for the title page of an exported handbook. */
+export function formatWrittenDate(date: Date): string {
+  return writtenDateFormat.format(date);
+}

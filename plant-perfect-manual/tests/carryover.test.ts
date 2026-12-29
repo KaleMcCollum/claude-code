@@ -208,6 +208,20 @@ function useAsTheAppDatabase(handle: Handle): void {
   });
 }
 
+/**
+ * What a carried-over database looks like after every step, where nothing
+ * of its own may have changed: exactly as before, apart from the one
+ * permission a later step (0026, saved handbooks) gives the Owner role.
+ */
+function withLaterPermissions<T extends { roles: unknown[] }>(before: T): T {
+  return {
+    ...before,
+    roles: (before.roles as { key: string; permissions: string[] }[]).map((role) =>
+      role.key === "owner" ? { ...role, permissions: [...role.permissions, "handbook"] } : role,
+    ),
+  };
+}
+
 function rowsOf<T>(result: unknown): T[] {
   return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
 }
@@ -909,7 +923,8 @@ describe("a database from before operations records that gets the first steps of
     expect(after.log).toEqual(before.log);
     expect(after.sections).toEqual(before.sections);
     // Owners may now manage records (once); Advisors may not.
-    expect(after.owner).toEqual([...before.owner, "manage_records"]);
+    // (A later step, 0026, gives Owners the permission for saved handbooks as well.)
+    expect(after.owner).toEqual([...before.owner, "manage_records", "handbook"]);
     expect(rowsOf<{ permissions: string[] }>(await db.execute(sql`select permissions from roles where key = 'advisor'`))[0].permissions).not.toContain("manage_records");
     expect(await db.select().from(schema.vendors)).toEqual([]);
     expect(await db.select().from(schema.orderDeadlines)).toEqual([]);
@@ -1110,7 +1125,7 @@ describe("a database with vendors and order deadlines that gets the steps for qu
 
     // Not one existing row changed: no vendor, no order deadline, no section (homes included), no proposal,
     // no person, no role, and no line was written into the activity log.
-    expect(await everything()).toEqual(before);
+    expect(await everything()).toEqual(withLaterPermissions(before));
     // The two new lists are there, empty, and protected like the others.
     expect(await tables()).toEqual(["payments", "quotes"]);
     expect(await db.select().from(schema.quotes)).toEqual([]);
@@ -1330,7 +1345,7 @@ describe("a database with quotes and payments that gets the steps for to-dos and
 
     // Not one existing row changed: no vendor, order deadline, quote or payment, no section (homes included),
     // no proposal, note, person or role, and no line was written into the activity log.
-    expect(await everything()).toEqual(before);
+    expect(await everything()).toEqual(withLaterPermissions(before));
     // The two new lists are there, empty, and protected like the others.
     expect(await tables()).toEqual(["milestones", "todos"]);
     expect(await db.select().from(schema.todos)).toEqual([]);
@@ -1593,7 +1608,7 @@ describe("a database with every kind of record that gets the steps for the docum
 
     // Not one existing row changed: no record of any kind, no section, no proposal with its approvals and
     // versions, no note, person or role, and no line was written into the activity log.
-    expect(await everything()).toEqual(before);
+    expect(await everything()).toEqual(withLaterPermissions(before));
     // The two new tables are there, empty, and protected like the others.
     expect(await tables()).toEqual(["document_links", "documents"]);
     expect(await db.select().from(schema.documents)).toEqual([]);
@@ -1685,7 +1700,7 @@ describe("a database with every kind of record that gets the steps for the docum
     expect((await loadLinkedRecords(db, signage, today))!.documents.map((document) => document.name)).toEqual(["Shop floor plan.pdf"]);
     const after = await everything();
     for (const kind of ["vendors", "orders", "quotes", "payments", "todos", "milestones", "sections", "proposals", "approvals", "versions", "notes", "filings", "users", "roles"] as const) {
-      expect(after[kind], kind).toEqual(before[kind]);
+      expect(after[kind], kind).toEqual(withLaterPermissions(before)[kind]);
     }
   });
 });

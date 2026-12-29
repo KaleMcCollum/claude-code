@@ -1,7 +1,10 @@
+import { eq } from "drizzle-orm";
 import { type Queryable, type Tx, asUser } from "@/db/client";
-import { settings } from "@/db/schema";
+import { documents, settings } from "@/db/schema";
 import { logActivity } from "./activity";
 import { type Actor, AppError, assertCan } from "./permissions";
+import { isTextPictureKind } from "./record-fields";
+import { isUuid } from "./sections";
 import { formatDateKey, isDateKey } from "./time";
 
 /** Things Owners can change on the Settings page. */
@@ -14,13 +17,27 @@ export type AppSettings = {
   aiOn: boolean;
   /** True: a note is sorted by the AI when it is saved. False: only when someone presses Sort with AI. */
   aiSortAuto: boolean;
+  /** The file type the Export page starts with (Phase 6). The person still chooses on the page. */
+  exportFileType: ExportFileType;
+  /** The picture of the library used as the logo on exports; null means the built-in Plant Perfect logo. */
+  exportLogoDocumentId: string | null;
 };
+
+export const EXPORT_FILE_TYPES = ["word", "pdf"] as const;
+export type ExportFileType = (typeof EXPORT_FILE_TYPES)[number];
+export const EXPORT_FILE_TYPE_LABELS: Record<ExportFileType, string> = { word: "Word", pdf: "PDF" };
+
+export function isExportFileType(value: unknown): value is ExportFileType {
+  return value === "word" || value === "pdf";
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   openingDate: "2027-03-01",
   staleDays: 30,
   aiOn: false,
   aiSortAuto: true,
+  exportFileType: "word",
+  exportLogoDocumentId: null,
 };
 
 const MIN_STALE_DAYS = 1;
@@ -43,7 +60,11 @@ export async function loadSettings(q: Queryable): Promise<AppSettings> {
   const staleDays = stored.get("stale_days");
   const aiOn = stored.get("ai_on");
   const aiSortAuto = stored.get("ai_sort_auto");
+  const exportFileType = stored.get("export_file_type");
+  const exportLogo = stored.get("export_logo_document_id");
   return {
+    exportFileType: isExportFileType(exportFileType) ? exportFileType : DEFAULT_SETTINGS.exportFileType,
+    exportLogoDocumentId: typeof exportLogo === "string" && isUuid(exportLogo) ? exportLogo.toLowerCase() : null,
     aiOn: typeof aiOn === "boolean" ? aiOn : DEFAULT_SETTINGS.aiOn,
     aiSortAuto: typeof aiSortAuto === "boolean" ? aiSortAuto : DEFAULT_SETTINGS.aiSortAuto,
     openingDate: isDateKey(openingDate) ? openingDate : DEFAULT_SETTINGS.openingDate,
@@ -105,6 +126,77 @@ export async function saveAiSettings(
     await writeChanges(tx, actor, changes, new Date());
     return { changed: changes.length > 0 };
   });
+}
+
+export const LOGO_NOT_A_PICTURE = "That file can't be the logo: a logo is a JPEG, PNG or WebP picture. Nothing was changed.";
+export const LOGO_NOT_FOUND = "That picture could not be found in Documents (it may have been removed), so the logo was not changed.";
+
+/**
+ * The export defaults (Phase 6): the file type the Export page starts
+ * with, and the logo on exported files. `logoDocumentId` is a picture of
+ * the library (uploaded from Settings through the ordinary upload), or
+ * null for the built-in Plant Perfect logo. Whether discussion goes into
+ * an export is not a setting and never will be: it is ticked on the Export
+ * page, each time.
+ */
+export async function saveExportSettings(
+  actor: Actor,
+  input: { fileType: unknown; logoDocumentId: unknown },
+): Promise<{ changed: boolean }> {
+  assertCan(actor, "settings");
+  const { fileType, logoDocumentId } = input;
+  if (!isExportFileType(fileType) || !(logoDocumentId === null || (typeof logoDocumentId === "string" && isUuid(logoDocumentId)))) {
+    throw new AppError("The export choices could not be read, so nothing was saved. Reload the page and try again.");
+  }
+  const logoId = logoDocumentId === null ? null : logoDocumentId.toLowerCase();
+  return asUser(actor.id, async (tx) => {
+    const current = await loadSettings(tx);
+    const changes: SettingChange[] = [];
+    if (current.exportFileType !== fileType) {
+      changes.push({
+        key: "export_file_type",
+        value: fileType,
+        summary: `Set the file type chosen first on the Export page to ${EXPORT_FILE_TYPE_LABELS[fileType]}`,
+      });
+    }
+    if (current.exportLogoDocumentId !== logoId) {
+      if (logoId !== null) {
+        const [picture] = await tx
+          .select({ kind: documents.kind, removedAt: documents.removedAt })
+          .from(documents)
+          .where(eq(documents.id, logoId));
+        if (!picture || picture.removedAt) throw new AppError(LOGO_NOT_FOUND);
+        if (!isTextPictureKind(picture.kind)) throw new AppError(LOGO_NOT_A_PICTURE);
+      }
+      changes.push({
+        key: "export_logo_document_id",
+        value: logoId,
+        summary: logoId ? "Set the logo on exports to an uploaded picture" : "Set the logo on exports back to the Plant Perfect logo",
+      });
+    }
+    await writeChanges(tx, actor, changes, new Date());
+    return { changed: changes.length > 0 };
+  });
+}
+
+/**
+ * The picture Settings names as the logo on exports, when it is still in
+ * Documents: its name and where its bytes are. Null means the built-in
+ * logo is used, either because none was chosen (`chosen` false) or
+ * because the chosen one has been removed since (`chosen` true).
+ */
+export async function loadExportLogo(
+  q: Queryable,
+  current?: AppSettings,
+): Promise<{ chosen: boolean; picture: { id: string; name: string; kind: string; storageKey: string } | null }> {
+  const id = (current ?? (await loadSettings(q))).exportLogoDocumentId;
+  if (!id) return { chosen: false, picture: null };
+  const [row] = await q
+    .select({ id: documents.id, name: documents.name, kind: documents.kind, storageKey: documents.storageKey, removedAt: documents.removedAt })
+    .from(documents)
+    .where(eq(documents.id, id));
+  if (!row || row.removedAt || !isTextPictureKind(row.kind)) return { chosen: true, picture: null };
+  return { chosen: true, picture: { id: row.id, name: row.name, kind: row.kind, storageKey: row.storageKey } };
 }
 
 export async function saveSettings(

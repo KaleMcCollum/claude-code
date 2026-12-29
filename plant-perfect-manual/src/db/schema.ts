@@ -949,3 +949,33 @@ export const aiActions = pgTable(
       .where(sql`${t.kind} = 'sort'`),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Phase 6: the Employee Handbook builder
+// ---------------------------------------------------------------------------
+
+/**
+ * A saved handbook: which sections go in, in which order, under which
+ * title. It holds no words of the manual: an export reads the official text
+ * as it is at that moment. The sections are one list on the row on purpose:
+ * a new order is one change of one row (the app's database role cannot
+ * delete rows of a link table).
+ */
+export const handbookConfigs = pgTable("handbook_configs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** One line, on the title page. */
+  title: text("title").notNull(),
+  /** The optional line under the title, one line. */
+  subtitle: text("subtitle"),
+  /** The chosen sections, in the handbook's own order. */
+  sectionIds: uuid("section_ids").array().notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  /** Soft delete: a removed handbook is hidden but kept, and can be restored. */
+  removedAt: ts("removed_at"),
+  removedBy: uuid("removed_by").references(() => users.id),
+});

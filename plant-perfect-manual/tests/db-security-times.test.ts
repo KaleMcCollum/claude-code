@@ -539,6 +539,8 @@ describe("database rules: times are the real time", () => {
       "documents.created_at on insert",
       "documents.removed_at on update",
       "endorsements.created_at on insert",
+      "handbook_configs.created_at on insert",
+      "handbook_configs.removed_at on update",
       "milestones.created_at on insert",
       "milestones.removed_at on update",
       "note_revisions.created_at on insert",

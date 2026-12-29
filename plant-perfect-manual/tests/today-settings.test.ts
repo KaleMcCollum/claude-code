@@ -21,14 +21,14 @@ const doc = (text: string): RichDoc => ({
 
 describe("settings", () => {
   it("start with the opening date and stale period from the spec", async () => {
-    expect(await asSystem((db) => loadSettings(db))).toEqual({ openingDate: "2027-03-01", staleDays: 30, aiOn: false, aiSortAuto: true });
+    expect(await asSystem((db) => loadSettings(db))).toEqual({ openingDate: "2027-03-01", staleDays: 30, aiOn: false, aiSortAuto: true, exportFileType: "word", exportLogoDocumentId: null });
     expect(DEFAULT_SETTINGS.staleDays).toBe(30);
   });
 
   it("can be changed by an Owner, and the change is logged", async () => {
     const kale = await actorFor("kale@example.com");
     expect(await saveSettings(kale, { openingDate: "2027-04-15", staleDays: "45" })).toEqual({ changed: true });
-    expect(await asSystem((db) => loadSettings(db))).toEqual({ openingDate: "2027-04-15", staleDays: 45, aiOn: false, aiSortAuto: true });
+    expect(await asSystem((db) => loadSettings(db))).toEqual({ openingDate: "2027-04-15", staleDays: 45, aiOn: false, aiSortAuto: true, exportFileType: "word", exportLogoDocumentId: null });
     const log = await asSystem((db) => db.select().from(activityLog).where(eq(activityLog.action, "setting.changed")));
     expect(log.map((e) => e.summary).sort()).toEqual([
       "Changed the opening date to Apr 15, 2027",
@@ -56,7 +56,7 @@ describe("settings", () => {
   it("cannot be changed by an Advisor", async () => {
     const karen = await insertUser("Karen", "karen@example.com", "advisor");
     await expect(saveSettings(karen, { openingDate: "2030-01-01", staleDays: 1 })).rejects.toThrow(AppError);
-    expect(await asSystem((db) => loadSettings(db))).toEqual({ openingDate: "2027-03-01", staleDays: 30, aiOn: false, aiSortAuto: true });
+    expect(await asSystem((db) => loadSettings(db))).toEqual({ openingDate: "2027-03-01", staleDays: 30, aiOn: false, aiSortAuto: true, exportFileType: "word", exportLogoDocumentId: null });
   });
 });
 
