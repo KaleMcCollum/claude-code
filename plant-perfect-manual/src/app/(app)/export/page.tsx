@@ -3,7 +3,8 @@ import Link from "next/link";
 import { SectionTicks, type TickNode } from "@/components/export/SectionTicks";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
-import { DISCUSSION_TICKED, EXPORT_FIELDS, problemSentence } from "@/lib/export/request";
+import { ProblemNotice } from "@/components/export/ProblemNotice";
+import { DISCUSSION_TICKED, EXPORT_FIELDS, PROBLEM_FIELDS, problemSentence } from "@/lib/export/request";
 import { can } from "@/lib/permissions";
 import { type SectionNode, findNode, flattenTree, isUuid, loadTree } from "@/lib/sections";
 import { EXPORT_FILE_TYPES, EXPORT_FILE_TYPE_LABELS, isExportFileType, loadSettings } from "@/lib/settings";
@@ -19,6 +20,8 @@ function all(value: string | string[] | undefined): string[] {
   return typeof value === "string" ? [value] : (value ?? []);
 }
 
+const FORM_ID = "export-form";
+
 const ticksOf = (node: SectionNode): TickNode => ({ id: node.id, number: node.number, title: node.title, children: node.children.map(ticksOf) });
 
 /**
@@ -32,7 +35,10 @@ const ticksOf = (node: SectionNode): TickNode => ({ id: node.id, number: node.nu
  * ticked when the page opens comes from the address: `?section=<id>` (the
  * link on a section's page: that section and everything under it),
  * `?all=1` (Select all), or the ticks the person had when an export was
- * refused, with the reason as a code.
+ * refused, with the reason as a code. Opened from a section's page, the
+ * page says at its top what is ticked and has a second Export button
+ * there for the same form, so on a phone nobody has to scroll past every
+ * section to reach the one at the foot.
  */
 export default async function ExportPage({ searchParams }: { searchParams: Promise<Params> }) {
   const user = await requireUser();
@@ -66,30 +72,40 @@ export default async function ExportPage({ searchParams }: { searchParams: Promi
         <p className="meta">Makes a Word file or a PDF from the manual. Exporting changes nothing in the manual.</p>
       </div>
 
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
+      {can(user, "handbook") && (
+        <p className="export-more">
+          <Link className="tap-link" href="/export/handbook">
+            Employee handbook
+          </Link>
         </p>
+      )}
+
+      {problem && <ProblemNotice forget={PROBLEM_FIELDS}>{problem}</ProblemNotice>}
+
+      {start && (
+        // From the Export link on a section's page: what is ticked, and the button, without the scroll past every section.
+        <div className="export-start">
+          <p>
+            This page opened with <span className="num">{start.number}</span> {start.title}
+            {start.children.length > 0 ? " and everything under it" : ""} ticked. Press Export for the official text as a{" "}
+            {EXPORT_FILE_TYPE_LABELS[fileType]} file, or change the choices below first.
+          </p>
+          <button type="submit" form={FORM_ID} className="btn btn-primary">
+            Export
+          </button>
+        </div>
       )}
 
       {sections.length === 0 ? (
         <p className="muted">The manual has no sections yet, so there is nothing to export.</p>
       ) : (
         // (A plain form: the answer is the file itself. The key starts the boxes again when the address changes what is ticked.)
-        <form key={JSON.stringify([ticked, fileType])} className="export-form" method="post" action="/export/file" aria-label="Export">
+        <form id={FORM_ID} key={JSON.stringify([ticked, fileType])} className="export-form" method="post" action="/export/file" aria-label="Export">
           <section className="block" aria-labelledby="export-what-heading">
             <div className="block-head">
               <h2 id="export-what-heading">What to export</h2>
             </div>
-            <p className="row export-all">
-              <Link className="tap-link" href="/export?all=1">
-                Select all
-              </Link>
-              <Link className="tap-link" href="/export">
-                Clear
-              </Link>
-            </p>
-            <SectionTicks name={EXPORT_FIELDS.section} tree={tree.map(ticksOf)} ticked={ticked} />
+            <SectionTicks name={EXPORT_FIELDS.section} tree={tree.map(ticksOf)} ticked={ticked} selectAllHref="/export?all=1" clearHref="/export" />
           </section>
 
           <section className="block" aria-labelledby="export-goes-in-heading">
@@ -126,13 +142,6 @@ export default async function ExportPage({ searchParams }: { searchParams: Promi
         </form>
       )}
 
-      {can(user, "handbook") && (
-        <p className="export-more">
-          <Link className="tap-link" href="/export/handbook">
-            Employee handbook
-          </Link>
-        </p>
-      )}
     </>
   );
 }

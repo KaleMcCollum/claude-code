@@ -6,8 +6,8 @@
  * of the test's own for backups.
  *
  * Parts: 1 export section 2 to Word: official text only; 2 the same as a
- * PDF, then with discussion; 3 a table and a picture inside the text;
- * 4 the handbook; 5 the Advisor; 6 emails and Your emails; 7 the daily
+ * PDF, then with discussion, Select all and Clear, and a refused PDF;
+ * 3 a table and a picture inside the text; 4 the handbook; 5 the Advisor; 6 emails and Your emails; 7 the daily
  * address and the backup status; 8 the full export; 9 the phone.
  * The downloaded files are opened and read here. What is there at the
  * start comes from e2e/phase6.seed.ts. Everything in these files is made up.
@@ -218,7 +218,9 @@ async function main() {
   // ------------------------------------------------------------------
   section("1. Export section 2 to Word: the official text, and nothing else");
   await goToSection(kale, "People", "People");
-  await mainOf(kale).getByRole("link", { name: "Export", exact: true }).click();
+  const exportLink = mainOf(kale).getByRole("link", { name: "Export", exact: true });
+  const exportOfTwo = await exportLink.getAttribute("href");
+  await exportLink.click();
   await kale.getByRole("heading", { level: 1, name: "Export" }).waitFor();
   let form = await exportForm(kale);
   const ticked = await form.locator(".export-ticks input:checked").evaluateAll((boxes) => boxes.map((box) => box.closest("label").innerText.replace(/\s+/g, " ").trim()));
@@ -257,6 +259,29 @@ async function main() {
   await kale.goto(`${BASE_URL}/export`);
   form = await exportForm(kale);
   check("the box for discussion is never ticked beforehand: opening Export again shows it empty", !(await form.getByRole("checkbox", { name: /^Also include discussion/ }).isChecked()));
+
+  // Select all and Clear leave the file type as the person chose it.
+  await form.getByRole("radio", { name: "PDF" }).check();
+  const tickCounts = async () => form.locator(".export-ticks input").evaluateAll((boxes) => `${boxes.filter((box) => box.checked).length} of ${boxes.length}`);
+  const allBoxes = await form.locator(".export-ticks input").count();
+  await form.getByRole("link", { name: "Select all" }).click();
+  check("Select all ticks every section and keeps the chosen file type", (await tickCounts()) === `${allBoxes} of ${allBoxes}` && (await form.getByRole("radio", { name: "PDF" }).isChecked()) && kale.url() === `${BASE_URL}/export`, `${await tickCounts()} at ${kale.url()}`);
+  await form.getByRole("link", { name: "Clear" }).click();
+  check("Clear unticks every section and keeps the chosen file type", (await tickCounts()) === `0 of ${allBoxes}` && (await form.getByRole("radio", { name: "PDF" }).isChecked()), await tickCounts());
+
+  // A refusal says why; the reason goes away when the next export works.
+  await form.locator(".export-ticks label").filter({ hasText: "3.4 Scheduling" }).locator("input").check();
+  await form.getByRole("button", { name: "Export", exact: true }).click();
+  const refusal = kale.getByRole("alert").filter({ hasText: "A PDF can't be made" });
+  await refusal.waitFor();
+  form = await exportForm(kale);
+  check("a PDF with a character it cannot draw is refused, naming the section, with the way out", (await refusal.innerText()).includes('"3.4 Scheduling" has a character a PDF made here cannot draw') && (await refusal.innerText()).includes("Export to Word instead."), await refusal.innerText());
+  check("the person's tick and file type are kept, and the reason is taken out of the address", (await tickCounts()) === `1 of ${allBoxes}` && (await form.getByRole("radio", { name: "PDF" }).isChecked()) && (await eventually(() => !kale.url().includes("problem=") && kale.url().includes("s="))), kale.url());
+  await form.getByRole("radio", { name: "Word" }).check();
+  const afterRefusal = await download(kale, () => form.getByRole("button", { name: "Export", exact: true }).click());
+  const afterRefusalWord = await openWord(afterRefusal.bytes);
+  check("the same export to Word works and keeps the character", afterRefusal.name === "3.4-Scheduling.docx" && afterRefusalWord.words.includes("P6-CANNOT-DRAW") && afterRefusalWord.words.includes("\u6F22"), afterRefusal.name);
+  check("and the red reason is gone from the page once that export worked", await eventually(async () => (await kale.getByRole("alert").filter({ hasText: "A PDF can't be made" }).count()) === 0));
 
   // ------------------------------------------------------------------
   section("3. A table and a picture inside the text come out in Word");
@@ -462,6 +487,16 @@ async function main() {
   const usersFile = JSON.parse((everything.get("data/users.json") || Buffer.from("[]")).toString("utf8"));
   check("the files can be read: the note's words are in notes.json and the three people in users.json", notesFile.includes("P6-NOTE-DISCUSSION") && usersFile.map((user) => user.name).sort().join("|") === "Casey|Kale|Karen", usersFile.map((user) => user.name).join("|"));
   check("the page is still Settings afterwards, and the export made no backup of its own", kale.url() === `${BASE_URL}/settings` && backupsThere().length === 1);
+  // What Settings says when the full export could not be made (the address the export sends the person back to).
+  await kale.goto(`${BASE_URL}/settings?problem=full_export`);
+  const fullFailed = kale.getByRole("alert").filter({ hasText: "The full export could not be made." });
+  await fullFailed.waitFor();
+  check("a full export that could not be made is said on Settings itself, above the button", (await fullFailed.innerText()) === "The full export could not be made. Nothing in the manual was changed. Try again." && (await eventually(() => kale.url() === `${BASE_URL}/settings`)), kale.url());
+  await download(kale, () => kale.getByRole("form", { name: "Full export" }).getByRole("button", { name: "Download a full export" }).click());
+  check("and it goes away when the next try works", await eventually(async () => (await fullFailed.count()) === 0));
+  await kale.goto(`${BASE_URL}/settings?problem=made-up`);
+  await statusOf(kale).waitFor();
+  check("any other word in the address shows nothing", (await kale.getByRole("alert").filter({ hasText: "could not be made" }).count()) === 0);
 
   // ------------------------------------------------------------------
   section("9. On a phone");
@@ -484,6 +519,23 @@ async function main() {
   const phonePdf = await openPdf(phoneFile.bytes);
   check("an export works from a phone", phoneFile.name === "2.1-Wages.pdf" && phonePdf.words.includes("P6-OFFICIAL-WAGES") && hasNone(phonePdf.words, DISCUSSION), phoneFile.name);
 
+  // From a section's page: the button is on the first screen, with what is ticked.
+  await phone.goto(`${BASE_URL}${exportOfTwo}`);
+  await exportForm(phone);
+  const startBlock = phone.locator(".export-start");
+  const topButton = startBlock.getByRole("button", { name: "Export", exact: true });
+  const topBox = await topButton.boundingBox();
+  const phoneHeight = phone.viewportSize().height;
+  check("opened from a section's page, the top of the page says what is ticked", (await startBlock.innerText()).replace(/\s+/g, " ").includes("This page opened with 2 People and everything under it ticked."), await startBlock.innerText());
+  check("and an Export button is on the first screen, full size", !!topBox && topBox.y + topBox.height <= phoneHeight && topBox.height >= 44, JSON.stringify(topBox));
+  check("the link to the handbooks is on the first screen too", ((await phone.getByRole("main").getByRole("link", { name: "Employee handbook" }).boundingBox()) || { y: 9999 }).y < phoneHeight);
+  await shot(phone, "p6-phone-02b-export-from-section");
+  const fromTop = await download(phone, () => topButton.click());
+  const fromTopWord = await openWord(fromTop.bytes);
+  check("pressing it downloads that section's official text", fromTop.name === "2-People.docx" && hasAll(fromTopWord.words, ["P6-OFFICIAL-PEOPLE", "P6-OFFICIAL-WAGES"]) && hasNone(fromTopWord.words, DISCUSSION), fromTop.name);
+  await phone.goto(`${BASE_URL}/export`);
+  check("opened any other way, the page has the one Export button only", (await phone.locator(".export-start").count()) === 0 && (await phone.getByRole("button", { name: "Export", exact: true }).count()) === 1);
+
   await phone.goto(`${BASE_URL}/export/handbook`);
   await phone.getByRole("heading", { level: 1, name: "Employee handbook" }).waitFor();
   await flat("Employee handbook");
@@ -491,6 +543,8 @@ async function main() {
   await phone.goto(handbookUrl);
   await phone.getByRole("heading", { level: 1, name: HANDBOOK_TITLE }).waitFor();
   await flat("A handbook");
+  const partHeights = await phone.locator(".handbook-parts-shown li > a").evaluateAll((links) => links.map((link) => Math.round(link.getBoundingClientRect().height)));
+  check("each part of a handbook is a link 44 pixels tall on a phone", partHeights.length === 2 && partHeights.every((height) => height >= 44), partHeights.join(" "));
   await shot(phone, "p6-phone-04-handbook", { fullPage: true });
   await phone.goto(`${handbookUrl}/edit`);
   await phone.getByRole("form", { name: "Edit handbook" }).waitFor();

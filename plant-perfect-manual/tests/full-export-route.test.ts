@@ -1,7 +1,8 @@
+import { readFile } from "node:fs/promises";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asSystem, getDb } from "@/db/client";
 import { loginTokens } from "@/db/schema";
-import { FULL_EXPORT_FAILED, buildArchive } from "@/lib/archive";
+import { FULL_EXPORT_FAILED, FULL_EXPORT_PROBLEM, buildArchive } from "@/lib/archive";
 import { EXPORT_NOT_FROM_THE_APP } from "@/lib/export/request";
 import { addNote } from "@/lib/notes";
 import { saveOfficial } from "@/lib/official";
@@ -102,7 +103,30 @@ describe("the full export", () => {
     expect(await temporaryFiles()).toEqual([]);
   });
 
-  it("has a sentence for when it cannot be made", () => {
-    expect(FULL_EXPORT_FAILED).toBe("The full export could not be made. Nothing in the manual was changed. Go back and try again.");
+  it("when it cannot be made, sends the person back to Settings with a code, and Settings has the sentence for it", async () => {
+    // (Nowhere to make the temporary file: the archive cannot be built.)
+    const tmp = process.env.TMPDIR;
+    process.env.TMPDIR = "/made-up/not-a-folder";
+    try {
+      const response = await asked();
+      expect([response.status, response.headers.get("location")]).toEqual([303, "/settings?problem=full_export"]);
+      expect(response.headers.get("content-disposition")).toBeNull();
+      expect(await response.text()).toBe("");
+    } finally {
+      process.env.TMPDIR = tmp;
+    }
+    expect(FULL_EXPORT_PROBLEM).toEqual({ name: "problem", value: "full_export" });
+    expect(FULL_EXPORT_FAILED).toBe("The full export could not be made. Nothing in the manual was changed. Try again.");
+    // The Settings page shows that sentence for exactly this code.
+    const page = await readFile("src/app/settings/page.tsx", "utf8");
+    expect(page).toContain("params[FULL_EXPORT_PROBLEM.name] === FULL_EXPORT_PROBLEM.value");
+    expect(page).toContain("{FULL_EXPORT_FAILED}</ProblemNotice>");
+  });
+
+  it("says in its own read-me what the record files are for, and promises nothing a spreadsheet program cannot do", async () => {
+    const entries = await unzip(new Uint8Array(await (await asked()).arrayBuffer()));
+    const readme = entries.get("README.txt")!.toString("utf8").replace(/\s+/g, " ");
+    expect(readme).toContain("Any text editor opens them. They are meant for keeping, and for moving the manual to another program, not for reading in a spreadsheet.");
+    expect(readme).not.toContain("can import");
   });
 });

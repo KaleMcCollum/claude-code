@@ -6,6 +6,8 @@ import { asUser } from "@/db/client";
 import { requirePermission } from "@/lib/auth/session";
 import { formatDate, formatDateTime } from "@/lib/time";
 import { aiKeyState } from "@/lib/ai/client";
+import { ProblemNotice } from "@/components/export/ProblemNotice";
+import { FULL_EXPORT_FAILED, FULL_EXPORT_PROBLEM } from "@/lib/archive";
 import { BACKUP_INTRO, backupStatusWords, loadBackupStatus } from "@/lib/backups";
 import { loadExportLogo, loadSettings } from "@/lib/settings";
 import { listRoles, listUsers } from "@/lib/users";
@@ -15,6 +17,8 @@ import { TodaySettingsPanel } from "./TodaySettingsPanel";
 import { UsersPanel } from "./UsersPanel";
 
 export const metadata: Metadata = { title: "Settings" };
+
+const FULL_EXPORT_FIELDS = [FULL_EXPORT_PROBLEM.name] as const;
 
 /** Only go back to a page inside this app. */
 function safeReturnPath(value: string | string[] | undefined): string {
@@ -32,10 +36,13 @@ function safeReturnPath(value: string | string[] | undefined): string {
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string | string[] }>;
+  searchParams: Promise<{ from?: string | string[]; problem?: string | string[] }>;
 }) {
   const user = await requirePermission("manage_users");
-  const backTo = safeReturnPath((await searchParams).from);
+  const params = await searchParams;
+  const backTo = safeReturnPath(params.from);
+  // (Only this one code is known here; the sentence for it is fixed.)
+  const fullExportFailed = params[FULL_EXPORT_PROBLEM.name] === FULL_EXPORT_PROBLEM.value;
   const [users, { roles, settings, logo, backups }] = await Promise.all([
     listUsers(user),
     asUser(user.id, async (tx) => {
@@ -108,6 +115,7 @@ export default async function SettingsPage({
             <p key={sentence}>{sentence}</p>
           ))}
         </div>
+        {fullExportFailed && <ProblemNotice forget={FULL_EXPORT_FIELDS}>{FULL_EXPORT_FAILED}</ProblemNotice>}
         {/* A plain form: the answer is the file itself, as a download. */}
         <form method="post" action="/settings/export" aria-label="Full export">
           <button type="submit" className="btn">

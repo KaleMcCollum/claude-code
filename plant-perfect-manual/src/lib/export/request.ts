@@ -92,6 +92,9 @@ export function readExportForm(form: FormData): ExportFormValues {
   };
 }
 
+/** The names in a page's address that carry why no file was made (`problemQuery`). */
+export const PROBLEM_FIELDS = ["problem", "at", "char"] as const;
+
 /** The part of an address that says why no file was made. */
 function problemQuery(problem: ExportProblem): URLSearchParams {
   const query = new URLSearchParams({ problem: problem.code });

@@ -85,6 +85,8 @@ async function main() {
   );
   await saveOfficial(kale, sectionId("2.2"), doc(p("P6-OFFICIAL-BENEFITS A made-up store discount starts after 30 days.")));
   await saveOfficial(kale, sectionId("3.1"), doc(p("P6-OTHER-SECTION Made-up hours: open when the gate is open.")));
+  // A character the fonts of a PDF made here cannot draw (Word keeps it).
+  await saveOfficial(kale, sectionId("3.4"), doc(p("P6-CANNOT-DRAW A made-up sign reads \u6F22.")));
 
   // Discussion on 2.1 Wages.
   const note = await addNote(kale, { body: doc(p("P6-NOTE-DISCUSSION Should the posted rate change in spring?")) });
@@ -95,7 +97,7 @@ async function main() {
   await endorseProposal(karen, official.proposalId, { revision: 1 });
 
   await closeDb();
-  console.log("Made Karen, official text for 2, 2.1, 2.2 and 3.1, and discussion on 2.1.");
+  console.log("Made Karen, official text for 2, 2.1, 2.2, 3.1 and 3.4, and discussion on 2.1.");
 }
 
 main().catch((error) => {

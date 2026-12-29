@@ -7,7 +7,8 @@ import { HistoryLine } from "@/components/records/RecordFacts";
 import { RemoveButton } from "@/components/records/RemoveButton";
 import { asUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
-import { problemSentence } from "@/lib/export/request";
+import { ProblemNotice } from "@/components/export/ProblemNotice";
+import { PROBLEM_FIELDS, problemSentence } from "@/lib/export/request";
 import { leftOutNotices, loadHandbook } from "@/lib/handbooks";
 import { can } from "@/lib/permissions";
 import { historyLine, removedLine } from "@/lib/records";
@@ -64,11 +65,7 @@ export default async function HandbookPage({ params, searchParams }: PageProps) 
         </div>
       )}
 
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
+      {problem && <ProblemNotice forget={PROBLEM_FIELDS}>{problem}</ProblemNotice>}
 
       <section className="block" aria-labelledby="handbook-parts-heading">
         <div className="block-head">

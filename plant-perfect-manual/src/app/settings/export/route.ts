@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
-import { FULL_EXPORT_FAILED, archiveName, buildArchive } from "@/lib/archive";
+import { FULL_EXPORT_PROBLEM, archiveName, buildArchive } from "@/lib/archive";
 import { getCurrentUser } from "@/lib/auth/session";
 import { EXPORT_NOT_FROM_THE_APP, backTo, fromOwnForm, plainAnswer } from "@/lib/export/request";
 import { contentDisposition } from "@/lib/file-kinds";
@@ -14,7 +14,8 @@ import { can } from "@/lib/permissions";
  * the sign-in itself, that the form was on a page of this app, and the
  * permission. Like every export it changes nothing: not even a line in
  * the activity log. The archive is made in a private temporary file
- * first, so a failure is a clear answer and never half a download; that
+ * first, so a failure is a clear answer (the person is sent back to
+ * Settings, which says it) and never half a download; that
  * file is thrown away when the download has ended, whether it worked or
  * not.
  */
@@ -32,7 +33,8 @@ export async function POST(request: Request): Promise<Response> {
     archive = await buildArchive();
   } catch (error) {
     console.error("[export] the full export could not be made", error);
-    return plainAnswer(500, FULL_EXPORT_FAILED);
+    // Back to Settings, which says so in its own frame (a bare page of text would leave the person with no way on).
+    return backTo(`/settings?${FULL_EXPORT_PROBLEM.name}=${FULL_EXPORT_PROBLEM.value}`);
   }
   const file = createReadStream(archive.path);
   // (Ended, failed or given up by the browser: the temporary file goes either way.)

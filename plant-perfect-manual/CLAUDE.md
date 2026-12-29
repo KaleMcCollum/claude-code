@@ -1124,7 +1124,24 @@ record of what was emailed, the record of backups). The newest step is
   so each checks the sign-in, that the form came from a page of this app
   (`fromOwnForm`) and the permission itself. A refusal sends the person
   back with a short code; the sentence for a code is fixed
-  (`problems.ts`) and never travels in an address.
+  (`problems.ts`) and never travels in an address. The full export does
+  the same for an archive that could not be made (`/settings?problem=`).
+- A reason shown after a refusal is drawn by `ProblemNotice`
+  (`src/components/export/`): the next export answers with a download,
+  which leaves the page as it is, so the notice hides itself when a form
+  on the page is sent and takes its code out of the address.
+- **Nothing may leave the page or be cut.** In a PDF every table column
+  has a set width and the columns together fill the text's width
+  (`tableOf` in `pdf.ts`); never hand the PDF writer `"*"` or `"auto"`
+  widths, which grow with the longest word until the table runs off the
+  paper and its last columns are lost without a word. A picture is never
+  wider than its place nor taller than a page, in both writers. The line
+  that says who approved a text is kept on the page where the text ends
+  (`keepsApprovalWithItsText`).
+- On the Export page, Select all and Clear change the boxes in place
+  (`SectionTicks`), so the chosen file type stays. Opened from a
+  section's page (`?section=`), the page says at its top what is ticked
+  and has a second Export button for the same form.
 - The Advisor may export what she can read (permission `read`), with
   discussion if she ticks it. Handbooks need `handbook` (Owners).
 - Dates in a file are US Central, through `src/lib/time.ts`.

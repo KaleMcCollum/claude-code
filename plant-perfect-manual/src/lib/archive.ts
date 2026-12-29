@@ -43,8 +43,11 @@ import { centralDateKey } from "./time";
 
 export const ARCHIVE_FORMAT = 1;
 
-/** What the full export answers when no archive could be made. */
-export const FULL_EXPORT_FAILED = "The full export could not be made. Nothing in the manual was changed. Go back and try again.";
+/** What Settings says when the full export could not be made. */
+export const FULL_EXPORT_FAILED = "The full export could not be made. Nothing in the manual was changed. Try again.";
+
+/** How the full export's address tells Settings that no archive could be made: a code in Settings' address, never the sentence. */
+export const FULL_EXPORT_PROBLEM = { name: "problem", value: "full_export" } as const;
 
 /** The tables that never go into an archive. */
 export const TABLES_LEFT_OUT: readonly string[] = ["login_tokens", "sessions", "system_flags"];
@@ -103,7 +106,8 @@ This .zip file holds everything that was in the manual when it was made.
   data/      One file per kind of record (notes, sections, proposals,
              to-dos, quotes and so on). Each is a plain text file in the
              JSON format, one record per line. Any text editor opens
-             them; a spreadsheet program can import them.
+             them. They are meant for keeping, and for moving the manual
+             to another program, not for reading in a spreadsheet.
   files/     Every uploaded file (photos, PDFs, pictures inside text).
              Each sits in a folder of its own, under the name it has in
              Documents.
