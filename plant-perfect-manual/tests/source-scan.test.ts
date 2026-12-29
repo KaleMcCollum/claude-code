@@ -231,6 +231,12 @@ describe("the door to the AI service", () => {
     expect(inBrowser.length).toBeGreaterThan(5);
     const reaching = inBrowser.filter((file) => /from\s+["'](@\/lib\/ai\/|[./]+\/(lib\/)?ai\/)/.test(file.text)).map((file) => file.name);
     expect(reaching).toEqual([]);
+    // The look at an uploaded file is asked by the page itself, with no press, and can take long. A tab sends
+    // its actions one at a time, so it is asked with a plain request and never through the AI's action file.
+    const upload = files.find((file) => file.name === "src/components/records/LibraryUpload.tsx")!;
+    expect(upload.text).not.toMatch(/ai-actions/);
+    const actions = files.find((file) => file.name === "src/app/(app)/ai-actions.ts")!;
+    expect(actions.text).not.toMatch(/suggestForDocument|ai\/upload/);
     // The stand-in for tests is chosen in the door and nowhere else.
     expect(files.filter((file) => file.text.includes("AI_FAKE") && !file.name.startsWith("src/lib/ai/")).map((file) => file.name)).toEqual([]);
   });

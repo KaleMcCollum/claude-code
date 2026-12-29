@@ -4,7 +4,6 @@ import { type ActionResult, runAction } from "@/lib/actions";
 import { draftOfficialWithAi } from "@/lib/ai/draft";
 import { sortBatchWords, sortUnsortedWithAi } from "@/lib/ai/sort";
 import { undoAiAction } from "@/lib/ai/undo";
-import { type UploadSuggestion, suggestForDocument } from "@/lib/ai/upload";
 import { suggestNoteWording, suggestTextWording } from "@/lib/ai/wording";
 import { editNote } from "@/lib/notes";
 import { AppError } from "@/lib/permissions";
@@ -77,12 +76,5 @@ export async function takeNoteWordingAction(noteId: unknown, doc: unknown): Prom
 export async function suggestTextWordingAction(doc: unknown, sectionId: unknown): Promise<ActionResult<{ suggestion: RichDoc }>> {
   return runAction<{ suggestion: RichDoc }>(async (actor) => ({
     data: await suggestTextWording(actor, requireDoc(doc), typeof sectionId === "string" && isUuid(sectionId) ? sectionId : null),
-  }));
-}
-
-/** After an upload on the Documents page: what the AI suggests for the file, or nothing. Saves nothing. */
-export async function suggestForDocumentAction(documentId: unknown): Promise<ActionResult<{ suggestion: UploadSuggestion | null }>> {
-  return runAction<{ suggestion: UploadSuggestion | null }>(async (actor) => ({
-    data: { suggestion: typeof documentId === "string" ? await suggestForDocument(actor, documentId) : null },
   }));
 }

@@ -1,5 +1,6 @@
 import { type ActionResult, runAction } from "@/lib/actions";
 import { FILES_NOT_SET_UP, localFileStore } from "@/lib/files";
+import { fromOwnPage } from "@/lib/own-page";
 import { AppError, assertCan } from "@/lib/permissions";
 
 /**
@@ -29,30 +30,6 @@ import { AppError, assertCan } from "@/lib/permissions";
 
 // (A route file may only export its handlers, so the sentence is not exported.)
 const NOT_FROM_THE_APP = "That did not come from a page of this app, so nothing was saved.";
-
-/**
- * Does this request come from one of the app's own pages? The browser
- * names the page's site in the `Origin` header of every request that
- * sends something; it has to be the site this request was sent to (the
- * forwarded host when the app sits behind another server, else the host),
- * the check the framework makes for a button's action. A request that
- * does not say where it comes from is refused. (The `Referer` header is
- * never looked at: the app tells browsers not to send one.)
- */
-function fromOwnPage(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin || origin === "null") return false;
-  let originHost: string;
-  try {
-    originHost = new URL(origin).host;
-  } catch {
-    return false;
-  }
-  const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const host = forwarded || request.headers.get("host");
-  // (No host at all is never the same as the site the request names.)
-  return originHost === host;
-}
 
 /** The size the request says its body has, when it says one that can be read. */
 function declaredLength(request: Request): number | null {

@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { suggestForDocumentAction } from "@/app/(app)/ai-actions";
 import { UploadSuggestion, type UploadSuggestionData } from "@/components/ai/UploadSuggestion";
+import { askUploadSuggestion } from "@/components/ai/upload-suggestion";
 import { UPLOAD_HINT, documentPath } from "@/lib/record-fields";
 import { RenameDocument } from "./RenameDocument";
 import { FileProgress, SENDING_WORDS, useUploads } from "./Uploads";
@@ -44,12 +44,10 @@ export function LibraryUpload({ aiAssist = false }: { aiAssist?: boolean }) {
       if (lookedAt.current >= FILES_LOOKED_AT) continue;
       lookedAt.current += 1;
       const { key, id } = file;
-      void suggestForDocumentAction(id)
-        .then((result) => {
-          const suggestion = result.ok ? result.data?.suggestion : null;
-          if (suggestion) setSuggestions((all) => ({ ...all, [key]: suggestion }));
-        })
-        .catch(() => {});
+      // (A plain request, not a button's action: it must not hold up Rename or any other press.)
+      void askUploadSuggestion(id).then((suggestion) => {
+        if (suggestion) setSuggestions((all) => ({ ...all, [key]: suggestion }));
+      });
     }
     // Every file of this upload has its answer: the next upload starts counting again.
     if (!busy) lookedAt.current = 0;
