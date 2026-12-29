@@ -187,3 +187,51 @@ describe("text that may hold pictures", () => {
     expect(textInsideLinks('<Link href="/x" />\n<RichText doc={doc} />')).toEqual([]);
   });
 });
+
+/**
+ * The AI service is reached through one door (Phase 5): src/lib/ai/client.ts
+ * is the only file that imports the Anthropic SDK and the only place the
+ * key's environment variable is named, and nothing that runs in a browser
+ * imports anything from src/lib/ai. So the key cannot reach a browser, and
+ * no second path to the service can appear unnoticed. Like the scans above
+ * this reads the source as text: a tripwire for an honest mistake.
+ */
+describe("the door to the AI service", () => {
+  const DOOR = "src/lib/ai/client.ts";
+  const read = async () =>
+    Promise.all(
+      (await sourceFiles(SRC)).map(async (file) => ({
+        name: path.relative(process.cwd(), file).split(path.sep).join("/"),
+        text: await readFile(file, "utf8"),
+      })),
+    );
+
+  it("is the only file that imports the SDK, and it is server-only", async () => {
+    const files = await read();
+    expect(files.filter((file) => file.text.includes("@anthropic-ai/sdk")).map((file) => file.name)).toEqual([DOOR]);
+    const door = files.find((file) => file.name === DOOR)!;
+    expect(door.text.startsWith('import "server-only";')).toBe(true);
+    // No other way of reaching the service by hand either.
+    expect(files.filter((file) => /api\.anthropic\.com/.test(file.text)).map((file) => file.name)).toEqual([]);
+  });
+
+  it("is the only place the key's environment variable is named, and the key is never read into a value that travels", async () => {
+    const files = await read();
+    expect(files.filter((file) => file.text.includes("ANTHROPIC_API_KEY")).map((file) => file.name)).toEqual([DOOR]);
+    const door = files.find((file) => file.name === DOOR)!;
+    const uses = [...door.text.matchAll(/^.*process\.env\.ANTHROPIC_API_KEY.*$/gm)].map((match) => match[0].trim());
+    // One use: is it there, yes or no.
+    expect(uses).toEqual(['return (process.env.ANTHROPIC_API_KEY ?? "").trim() !== "";']);
+    expect(door.text).not.toMatch(/apiKey\s*:/);
+  });
+
+  it("is never imported by anything that runs in a browser", async () => {
+    const files = await read();
+    const inBrowser = files.filter((file) => /^\s*["']use client["']/.test(file.text));
+    expect(inBrowser.length).toBeGreaterThan(5);
+    const reaching = inBrowser.filter((file) => /from\s+["'](@\/lib\/ai\/|[./]+\/(lib\/)?ai\/)/.test(file.text)).map((file) => file.name);
+    expect(reaching).toEqual([]);
+    // The stand-in for tests is chosen in the door and nowhere else.
+    expect(files.filter((file) => file.text.includes("AI_FAKE") && !file.name.startsWith("src/lib/ai/")).map((file) => file.name)).toEqual([]);
+  });
+});

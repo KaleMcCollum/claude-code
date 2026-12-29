@@ -355,7 +355,7 @@ describe("a to-do made from a note", () => {
     // A to-do that is done stays listed, as done; one that was removed is not listed.
     await tickTodo(kale, first.id, true);
     await removeTodo(kale, second.id);
-    expect((await asSystem((db) => todosForNotes(db, [noteId]))).get(noteId)).toEqual([{ id: first.id, title: "Call the electrician again", status: "done", statusWords: "done" }]);
+    expect((await asSystem((db) => todosForNotes(db, [noteId]))).get(noteId)).toEqual([{ id: first.id, title: "Call the electrician again", status: "done", statusWords: "done", byAi: false }]);
     await restoreTodo(kale, second.id);
     await tickTodo(kale, first.id, false);
     // An Advisor sees the same lines.
