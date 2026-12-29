@@ -4,9 +4,9 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, min } from "drizzle-orm";
 import { type Queryable, asSystem } from "@/db/client";
-import { backupRuns } from "@/db/schema";
+import { backupRuns, users } from "@/db/schema";
 import { archiveName, buildArchive } from "./archive";
 import { addDays, centralDateKey, formatDateTime } from "./time";
 
@@ -40,7 +40,7 @@ export function backupDay(name: string): string | null {
   return BACKUP_NAME.exec(name)?.[1] ?? null;
 }
 
-/** The backup store that is a folder. The folder and what is in it can be opened by the app's own user only. */
+/** The backup store that is a folder. A folder it makes, and every archive it writes, can be opened by the app's own user only. */
 export class LocalBackupStore implements BackupStore {
   constructor(readonly folder: string) {}
 
@@ -51,8 +51,10 @@ export class LocalBackupStore implements BackupStore {
   }
 
   async put(name: string, bytes: Readable): Promise<void> {
-    await mkdir(this.folder, { recursive: true, mode: 0o700 });
-    await chmod(this.folder, 0o700);
+    // A folder the app makes is its own user's only. One that is there already is used as it is: it may
+    // belong to someone else (a second disk), and changing its mode would fail there, or undo what was set up.
+    const made = await mkdir(this.folder, { recursive: true, mode: 0o700 });
+    if (made) await chmod(this.folder, 0o700);
     const part = `${this.at(name)}.part`;
     try {
       await pipeline(bytes, createWriteStream(part, { mode: 0o600, flush: true }));
@@ -218,6 +220,8 @@ export type BackupStatus = {
   last: BackupRun | null;
   /** The newest run that worked (the same as `last` when that one worked). */
   lastGood: BackupRun | null;
+  /** Since when the app has been in use (when its first person was added), or null when that is not known. */
+  since: Date | null;
 };
 
 /** What Settings needs to say about backups. Read as the signed-in person: the database shows these rows to someone who may open Settings. */
@@ -227,7 +231,8 @@ export async function loadBackupStatus(q: Queryable): Promise<BackupStatus> {
     row ? { at: row.at ?? row.started, status: row.status, problem: row.problem, missingFiles: row.missingFiles ?? 0 } : null;
   const [last] = await q.select(pick).from(backupRuns).where(inArray(backupRuns.status, ["ok", "failed"])).orderBy(desc(backupRuns.startedAt)).limit(1);
   const [good] = await q.select(pick).from(backupRuns).where(eq(backupRuns.status, "ok")).orderBy(desc(backupRuns.startedAt)).limit(1);
-  return { last: toRun(last), lastGood: toRun(good) };
+  const [first] = await q.select({ at: min(users.createdAt) }).from(users);
+  return { last: toRun(last), lastGood: toRun(good), since: first?.at ?? null };
 }
 
 export const BACKUP_INTRO = "A copy of everything (all records and uploaded files) is made once a day and kept for at least 30 days.";
@@ -258,8 +263,11 @@ export function backupStatusWords(status: BackupStatus, now: Date = new Date()):
         : `${lastGood.missingFiles} uploaded files could not be found and are not in it.`,
     );
   }
-  // Worth a look: the last one failed, or the newest good one is getting old. (Before the first daily call there is nothing to look at yet.)
-  const late = lastGood ? now.getTime() - lastGood.at.getTime() > LATE_AFTER_MS : last !== null;
+  // Worth a look: the last one failed, or the newest good one is getting old, or the app has been in use for
+  // more than a day and a half and none was ever made (the daily call was never connected, or its secret is
+  // not set: nothing is recorded then, and this is the only place it shows).
+  const old = (since: Date) => now.getTime() - since.getTime() > LATE_AFTER_MS;
+  const late = lastGood ? old(lastGood.at) : last !== null || (status.since !== null && old(status.since));
   if (last?.status === "failed" || late) words.push(BACKUP_NEEDS_A_LOOK);
   return words;
 }

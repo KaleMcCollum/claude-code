@@ -1206,6 +1206,14 @@ record of what was emailed, the record of backups). The newest step is
   hard deletes" rule is about records, and still has no exception.
 - A run's problem is one of the fixed sentences in `BACKUP_PROBLEMS`,
   never an error's own words or a path: Settings shows it.
+- **Settings asks for a look** (`backupStatusWords`) when the last run
+  failed, when the newest good one is more than 36 hours old, and when
+  none was ever recorded 36 hours after the first person was added
+  (`since` in `loadBackupStatus`): the daily address records nothing when
+  it is never called or its secret is not set, so this is where that
+  shows.
+- `LocalBackupStore` sets the mode of a folder only when it makes the
+  folder. One that exists is used as it is.
 - **Putting a backup back** (`src/lib/restore.ts`,
   `scripts/restore-backup.ts`) refuses anything but an empty database at
   the archive's own database step, checks every file against its

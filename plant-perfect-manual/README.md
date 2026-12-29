@@ -252,7 +252,9 @@ answer. Nothing is sent while it is off.
 - **Daily backup.** Once a day a full copy of every record and every
   uploaded file is written as one archive to a place apart from the app,
   and kept for at least 30 days. Settings shows when the last backup was
-  and whether it worked.
+  and whether it worked. If none has been made a day and a half after
+  the app was first used (the daily scheduler was never connected, or its
+  secret is not set), Settings says that someone needs to look at it.
 - **Full export.** In Settings, "Download a full export" gives an Owner
   one .zip with everything in files a person can open: one readable file
   per kind of record, plus the uploaded files. It never holds sign-in
@@ -405,7 +407,7 @@ settings, never in files.
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email sending (Resend). Required in production. |
 | `ANTHROPIC_API_KEY` | The key for the AI service (Claude, from Anthropic). Optional: without it the AI features stay off and everything else works. Set it only in the hosting service's settings, never in a file. |
 | `FILES_DIR` | Folder where uploaded files are kept. Unset locally means `.data/files`. In production nothing can be uploaded until it names a folder that survives restarts. |
-| `BACKUP_DIR` | Folder the daily backup is written to. Must not be on the same disk as the database or `FILES_DIR`. Unset locally means `.data/backups`. In production no backup is made, and Settings says so, until it names a place. |
+| `BACKUP_DIR` | Folder the daily backup is written to. Must not be on the same disk as the database or `FILES_DIR`. Unset locally means `.data/backups`. In production no backup is made, and Settings says so, until it names a place. A folder that is there already is used as it is (its permissions are not changed), so set it up so that only the app and whoever looks after it can read it; the app must be able to write to it. |
 | `CRON_SECRET` | The secret the scheduler sends to the daily address (`/api/daily`). At least 32 random characters, set only in the hosting service's settings, never in a file. Unset, the address answers "Not found" and nothing runs. |
 | `SEED_OWNERS` | Owners to create the first time, e.g. `Kale <kale@example.com>, Casey <casey@example.com>`. Only used while there are no users. |
 

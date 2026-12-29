@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -87,6 +87,20 @@ describe("the daily backup", () => {
     expect(await runs()).toHaveLength(1);
     // Nothing is left in the temporary folder.
     expect(await archivesLeftBehind()).toEqual([]);
+  });
+
+  it("uses a folder that is there already as it is: its mode is not changed", async () => {
+    // A second disk is often set up by someone else, for a group: the store must not take that away (nor fail trying).
+    const folder = await tempFolder();
+    await chmod(folder, 0o770);
+    const store = new LocalBackupStore(folder);
+    await store.put("plant-perfect-backup-2026-12-01.zip", Readable.from([Buffer.from("made-up bytes")]));
+    expect((await stat(folder)).mode & 0o777).toBe(0o770);
+    expect((await stat(path.join(folder, "plant-perfect-backup-2026-12-01.zip"))).mode & 0o777).toBe(0o600);
+    // One it had to make is the app's own user's only.
+    const made = new LocalBackupStore(path.join(folder, "made", "kept"));
+    await made.put("plant-perfect-backup-2026-12-01.zip", Readable.from([Buffer.from("made-up bytes")]));
+    expect((await stat(path.join(folder, "made", "kept"))).mode & 0o777).toBe(0o700);
   });
 
   it("with no place for backups the run is recorded as failed, with the reason, and a later one the same day can still work", async () => {
