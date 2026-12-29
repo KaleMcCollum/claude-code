@@ -10,6 +10,7 @@ import { TodoRow } from "@/components/records/TodoRow";
 import { DOT, TIED_DOT } from "@/components/records/words";
 import { asUser } from "@/db/client";
 import { aiAvailable } from "@/lib/ai/client";
+import { countSendableNotes } from "@/lib/ai/sort";
 import { aiActionsForNotes } from "@/lib/ai/log";
 import { requireUser } from "@/lib/auth/session";
 import { attachmentsFor } from "@/lib/documents";
@@ -81,7 +82,7 @@ export default async function TodayPage() {
   // Owners tick a to-do done right here, and add one.
   const canManage = can(user, "manage_records");
   // Titles of direct edits name their section, and the sorting form lists the sections.
-  const { tree, noteProposals, noteTodos, noteFiles, noteAi, aiOn } = await asUser(user.id, async (tx) => ({
+  const { tree, noteProposals, noteTodos, noteFiles, noteAi, aiOn, aiCanSort } = await asUser(user.id, async (tx) => ({
     tree: await loadTree(tx),
     // What the AI did from each note (its line, its marks, Undo), and whether AI can be asked right now.
     noteAi: await aiActionsForNotes(
@@ -89,6 +90,8 @@ export default async function TodayPage() {
       unsorted.notes.map((note) => note.id),
     ),
     aiOn: await aiAvailable(tx),
+    // Notes the AI could still be sent (not the ones it found no section for, or whose sorting was undone).
+    aiCanSort: (await countSendableNotes(tx)) > 0,
     noteProposals: await proposalsForNotes(
       tx,
       unsorted.notes.map((note) => note.id),
@@ -317,7 +320,7 @@ export default async function TodayPage() {
           <Link href="/daily-log">Daily Log</Link>
         </div>
         {/* Only while AI is on and can be asked; never drawn otherwise. */}
-        {canWrite && aiOn && <SortWithAiButton hasNotes={unsorted.total > 0} />}
+        {canWrite && aiOn && <SortWithAiButton hasNotes={aiCanSort} />}
         {unsorted.total === 0 ? (
           <p className="muted">Nothing waiting. Every note has been sorted.</p>
         ) : (

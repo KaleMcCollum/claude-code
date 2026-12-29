@@ -100,6 +100,8 @@ export async function draftOfficialWithAi(actor: Actor, sectionId: string, optio
   }
 
   return asUser(actor.id, async (tx) => {
+    // Switched off while the AI was writing: off means off, so the draft is dropped.
+    if (!(await loadSettings(tx)).aiOn) throw new AppError(AI_IS_OFF);
     const now = new Date();
     const actionId = randomUUID();
     const why = answer.value.why.trim();

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SortWithAiButton } from "@/components/ai/SortWithAiButton";
 import { asUser } from "@/db/client";
 import { aiAvailable } from "@/lib/ai/client";
+import { countSendableNotes } from "@/lib/ai/sort";
 import { requireUser } from "@/lib/auth/session";
 import { RemovedNote } from "@/components/notes/NoteBlock";
 import { toRemovedNoteData } from "@/components/notes/data";
@@ -28,9 +29,10 @@ function countLine(noteCount: number, unsortedCount: number): string {
 export default async function DailyLogPage() {
   const user = await requireUser();
   const canWrite = can(user, "write_notes");
-  const { days, removed, aiOn } = await asUser(user.id, async (tx) => ({
+  const { days, removed, aiOn, aiCanSort } = await asUser(user.id, async (tx) => ({
     days: await listLogDays(tx),
     aiOn: await aiAvailable(tx),
+    aiCanSort: (await countSendableNotes(tx)) > 0,
     // Only Owners can remove and restore notes, so only they see this list.
     removed: canWrite ? await listRemovedNotes(tx, await loadTree(tx)) : [],
   }));
@@ -52,8 +54,8 @@ export default async function DailyLogPage() {
       </div>
       <DateJump today={today} />
 
-      {/* Only while AI is on and can be asked; the button itself only while a note is unsorted. */}
-      {canWrite && aiOn && <SortWithAiButton hasNotes={days.some((day) => day.unsortedCount > 0)} />}
+      {/* Only while AI is on and can be asked; the button itself only while there is a note the AI could still be sent. */}
+      {canWrite && aiOn && <SortWithAiButton hasNotes={aiCanSort} />}
 
       <section className="block" aria-labelledby="days-heading">
         <div className="block-head">

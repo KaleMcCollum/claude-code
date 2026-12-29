@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
-import { type Tx, asUser, sqlState } from "@/db/client";
+import { type Queryable, type Tx, asUser, sqlState } from "@/db/client";
 import { aiActions, notes, proposals, todos } from "@/db/schema";
 import { BUSINESS_LABELS } from "../business";
 import { fileNoteIn } from "../notes";
@@ -171,6 +171,8 @@ async function applySort(
 ): Promise<SortOutcome> {
   const [note] = await tx.select().from(notes).where(eq(notes.id, noteId)).for("update");
   if (!note || note.removedAt || note.sortedAt || note.updatedAt.getTime() !== readAt.getTime()) return "left";
+  // Switched off while the AI was thinking: off means off, so the answer is dropped.
+  if (!(await loadSettings(tx)).aiOn) return "left";
   const [sent] = await tx
     .select({ id: aiActions.id })
     .from(aiActions)
@@ -358,6 +360,32 @@ export async function sortAfterSave(
 export const SORT_BATCH = 10;
 const SORT_AT_A_TIME = 5;
 const SORT_STOP_STARTING_MS = 40_000;
+/** One press never sends more than this many notes, however many of them the AI could not sort. */
+const SORT_SENT_AT_MOST = SORT_BATCH * 3;
+/** The service answered, and the answer could not be used for this note: the next note may fare better. */
+const ABOUT_THE_NOTE: ReadonlySet<AiFailure | "apply"> = new Set(["refusal", "cut_off", "invalid", "apply"]);
+
+/** The unsorted notes "Sort with AI" would take: not removed, not sent before, with words, not too long to send. */
+function sendableNotes() {
+  return and(
+    isNull(notes.sortedAt),
+    isNull(notes.removedAt),
+    isNull(aiActions.id),
+    // (A note with no words, or too long to send, is never sent: it waits for a person.)
+    ne(notes.bodyText, ""),
+    sql`char_length(${notes.bodyText}) <= ${MAX_NOTE_CHARS}`,
+  );
+}
+
+/** How many notes a press of "Sort with AI" could still send. The button is drawn only while this is above zero. */
+export async function countSendableNotes(q: Queryable): Promise<number> {
+  const [row] = await q
+    .select({ n: sql<number>`count(*)::int` })
+    .from(notes)
+    .leftJoin(aiActions, and(eq(aiActions.noteId, notes.id), eq(aiActions.kind, "sort")))
+    .where(sendableNotes());
+  return row?.n ?? 0;
+}
 
 export type SortBatchResult = {
   /** AI is switched off or there is no key: nothing was sent. */
@@ -374,7 +402,9 @@ export type SortBatchResult = {
 
 /**
  * "Sort with AI": the oldest unsorted notes that have not been sent before,
- * up to `SORT_BATCH`, a few at a time, each as `sortNoteWithAi` does it.
+ * a few at a time, each as `sortNoteWithAi` does it, until `SORT_BATCH` of
+ * them got an answer. (A note the AI could not sort leaves no trace, so it
+ * is tried again at the next press; it no longer keeps newer notes waiting.)
  * No new note is started once 40 seconds have passed; what is left counts
  * as waiting. (`clock` exists for tests.)
  */
@@ -392,16 +422,7 @@ export async function sortUnsortedWithAi(
       .select({ id: notes.id })
       .from(notes)
       .leftJoin(aiActions, and(eq(aiActions.noteId, notes.id), eq(aiActions.kind, "sort")))
-      .where(
-        and(
-          isNull(notes.sortedAt),
-          isNull(notes.removedAt),
-          isNull(aiActions.id),
-          // (A note with no words, or too long to send, is never sent: it waits for a person.)
-          ne(notes.bodyText, ""),
-          sql`char_length(${notes.bodyText}) <= ${MAX_NOTE_CHARS}`,
-        ),
-      )
+      .where(sendableNotes())
       .orderBy(asc(notes.createdAt), asc(notes.id));
   });
   const ai = options.ai ?? aiFromEnvironment();
@@ -411,16 +432,27 @@ export async function sortUnsortedWithAi(
   let lastFailure: SortBatchResult["failure"] = null;
   let answered = 0;
   let taken = 0;
-  const batch = waitingNotes.slice(0, SORT_BATCH);
-  while (taken < batch.length && clock() - started < SORT_STOP_STARTING_MS) {
-    const group = batch.slice(taken, taken + SORT_AT_A_TIME);
+  // A note the AI could not sort does not use up the press: the walk goes on
+  // to newer notes until ten got an answer. It stops when the service itself
+  // fails (the next note would fail the same way).
+  let serviceFailed = false;
+  while (
+    !serviceFailed &&
+    answered < SORT_BATCH &&
+    taken < Math.min(waitingNotes.length, SORT_SENT_AT_MOST) &&
+    clock() - started < SORT_STOP_STARTING_MS
+  ) {
+    const room = Math.min(SORT_AT_A_TIME, SORT_BATCH - answered, SORT_SENT_AT_MOST - taken);
+    const group = waitingNotes.slice(taken, taken + room);
     taken += group.length;
     const outcomes = await Promise.all(group.map((note) => sortNoteWithAi(actor, note.id, { ...options, ai })));
     for (const one of outcomes) {
       if (one.outcome === "sorted") result.sorted += 1;
       else result.notSorted += 1;
-      if (one.outcome === "failed") lastFailure = one.failure ?? "service";
-      else answered += 1;
+      if (one.outcome === "failed") {
+        lastFailure = one.failure ?? "service";
+        if (!ABOUT_THE_NOTE.has(lastFailure)) serviceFailed = true;
+      } else answered += 1;
     }
   }
   result.waiting = waitingNotes.length - taken;
@@ -437,8 +469,14 @@ export const AI_KEY_NOT_ACCEPTED = "The AI key was not accepted, so nothing was 
 export function sortBatchWords(result: SortBatchResult): string {
   if (result.off) return "AI is switched off, so nothing was sorted. The notes are still here.";
   if (result.failure === "key") return AI_KEY_NOT_ACCEPTED;
+  if (result.failure && ABOUT_THE_NOTE.has(result.failure)) {
+    return "The AI could not sort these notes. They are still here. Sort them by hand.";
+  }
   if (result.failure) {
     return "The AI could not be reached, so nothing was sorted. The notes are still here. Try again later, or sort them by hand.";
+  }
+  if (result.sorted === 0 && result.notSorted === 0 && result.waiting === 0) {
+    return "There is nothing left for the AI to sort. The notes still here need sorting by hand.";
   }
   const parts = [`Sorted ${notesWord(result.sorted)}.`];
   if (result.notSorted > 0) {

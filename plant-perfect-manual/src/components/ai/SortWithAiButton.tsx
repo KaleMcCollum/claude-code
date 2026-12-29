@@ -10,7 +10,9 @@ const NOT_SENT = "That did not go through. Check your connection and try again."
  * press, and says in a sentence what happened. The notes' words are never
  * changed; a note the AI could not place stays unsorted.
  *
- * `hasNotes`: there is at least one unsorted note. With none the button is
+ * `hasNotes`: there is at least one unsorted note the AI could still be
+ * sent (a note it found no section for, or whose sorting was undone, is
+ * not sent again and waits for a person). With none the button is
  * not drawn, but what the last press answered stays on screen.
  */
 export function SortWithAiButton({ hasNotes }: { hasNotes: boolean }) {

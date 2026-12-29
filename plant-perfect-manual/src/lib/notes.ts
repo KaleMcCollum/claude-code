@@ -683,13 +683,20 @@ export type FilingUndone = {
  * Take back the AI's filing of a note, inside the transaction of the Owner
  * who pressed Undo. Only what is still as the AI left it is taken back: a
  * filing a person already took out is left alone, a tag a person changed
- * stays, and a note a person sorted again or filed elsewhere stays Sorted.
+ * stays, and a note a person sorted since is left exactly as that person
+ * left it, the filings they kept included.
  * Writes no activity line (the caller writes the one line for the undo).
  */
 export async function undoFilingIn(tx: Tx, actor: Actor, noteId: string, filing: AiFiling): Promise<FilingUndone> {
   const [note] = await tx.select().from(notes).where(eq(notes.id, noteId)).for("update");
   if (!note) throw new AppError(NOTE_GONE);
   const now = new Date();
+  // A person saved the sort form (or ticked Sorted) since: what the note is
+  // filed under and tagged with is that person's choice now, also where it
+  // is what the AI had chosen. Nothing is taken back.
+  if (note.sortedAt !== null && !note.sortedByAi) {
+    return { tookOut: 0, tagCleared: false, tagLeft: false, markedUnsorted: false, leftSorted: true };
+  }
   let tookOut = 0;
   if (filing.linkIds.length > 0) {
     const stillThere = await tx

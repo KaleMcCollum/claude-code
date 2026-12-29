@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 import { asSystem } from "@/db/client";
 import { activityLog, aiActions, approvals, noteRevisions, noteSections, notes, officialVersions, proposals, todos } from "@/db/schema";
 import { aiActionFor, aiActionsForNotes } from "@/lib/ai/log";
-import { sortBatchWords, sortNoteWithAi, sortUnsortedWithAi } from "@/lib/ai/sort";
+import { countSendableNotes, sortBatchWords, sortNoteWithAi, sortUnsortedWithAi } from "@/lib/ai/sort";
 import { AiUnavailable } from "@/lib/ai/shapes";
 import { listActivity } from "@/lib/activity";
 import { addNote, editNote, loadNote, removeNote, sortNote } from "@/lib/notes";
@@ -327,6 +327,24 @@ describe("when the AI gives no usable answer", () => {
     }
   });
 
+  it("drops an answer that arrives after AI was switched off", async () => {
+    const { id } = await addNote(kale, { body: doc("Budget four, switched off meanwhile. We need to count the hoses") });
+    const slow = countingAi(async (input) => {
+      await setAi(kale, false);
+      return { ...NOTHING, sections: [input.sections.find((section) => section.name === "Budget")!.id] };
+    });
+    try {
+      expect((await sortNoteWithAi(kale, id, { ai: slow.ai })).outcome).toBe("left");
+    } finally {
+      await setAi(kale, true);
+    }
+    expect(slow.calls()).toBe(1);
+    expect(await actions(id)).toEqual([]);
+    expect(await filings(id)).toEqual([]);
+    expect(await todosOf(id)).toEqual([]);
+    expect((await noteRow(id)).sortedAt).toBeNull();
+  });
+
   it("drops an output the rules refuse and keeps the others", async () => {
     const budget = await sectionId("Budget");
     const offices = await sectionId("Offices and Finishing");
@@ -400,6 +418,74 @@ describe("Sort with AI", () => {
       throw new AiUnavailable("key");
     });
     expect(sortBatchWords(await sortUnsortedWithAi(kale, { ai: wrongKey.ai }))).toMatch(/key was not accepted/);
+  });
+
+  /** Everything unsorted so far is looked at once, so it is not sent again. */
+  const clearWaiting = async () => {
+    for (let n = 0; n < 20 && (await asSystem((db) => countSendableNotes(db))) > 0; n += 1) {
+      await sortUnsortedWithAi(kale, { ai: countingAi(() => NOTHING).ai });
+    }
+    expect(await asSystem((db) => countSendableNotes(db))).toBe(0);
+  };
+
+  it("goes on to newer notes past the ones the AI could not sort, and says so when it could sort none", async () => {
+    await clearWaiting();
+    for (let n = 1; n <= 10; n += 1) {
+      await addNote(kale, { body: doc(`Stubborn note ${n}`), now: new Date(Date.now() - (30 - n) * 1000) });
+    }
+    const refusing = () =>
+      countingAi((input) => {
+        if (input.note.text.startsWith("Stubborn")) throw new AiUnavailable("refusal");
+        return { ...NOTHING, sections: [input.sections.find((section) => section.name === "Budget")!.id] };
+      });
+    // Only notes the AI cannot sort: the service was reached, so the sentence does not say it was not.
+    const none = refusing();
+    const allRefused = await sortUnsortedWithAi(kale, { ai: none.ai });
+    expect(allRefused).toEqual({ off: false, sorted: 0, notSorted: 10, waiting: 0, failure: "refusal" });
+    expect(sortBatchWords(allRefused)).toBe("The AI could not sort these notes. They are still here. Sort them by hand.");
+    expect(sortBatchWords({ ...allRefused, failure: "invalid" })).toBe(sortBatchWords(allRefused));
+    expect(sortBatchWords({ ...allRefused, failure: "timeout" })).toMatch(/could not be reached/);
+
+    // A newer note behind them is reached at the same press.
+    const good = await addNote(kale, { body: doc("Fresh budget note behind the stubborn ones") });
+    const some = refusing();
+    const result = await sortUnsortedWithAi(kale, { ai: some.ai });
+    expect(result).toEqual({ off: false, sorted: 1, notSorted: 10, waiting: 0, failure: null });
+    expect(some.calls()).toBe(11);
+    expect((await noteRow(good.id)).sortedAt).not.toBeNull();
+    expect(sortBatchWords(result)).toBe("Sorted 1 note. 10 could not be sorted and are still here.");
+    await clearWaiting();
+  });
+
+  it("stops at the first group when the service itself fails, and never sends more than thirty notes at a press", async () => {
+    await clearWaiting();
+    for (let n = 1; n <= 32; n += 1) await addNote(kale, { body: doc(`Queue note ${n}`) });
+    const down = countingAi(() => {
+      throw new AiUnavailable("connection");
+    });
+    expect(await sortUnsortedWithAi(kale, { ai: down.ai })).toEqual({ off: false, sorted: 0, notSorted: 5, waiting: 27, failure: "connection" });
+    expect(down.calls()).toBe(5);
+    const refusing = countingAi(() => {
+      throw new AiUnavailable("refusal");
+    });
+    expect(await sortUnsortedWithAi(kale, { ai: refusing.ai })).toEqual({ off: false, sorted: 0, notSorted: 30, waiting: 2, failure: "refusal" });
+    expect(refusing.calls()).toBe(30);
+    await clearWaiting();
+  });
+
+  it("has nothing to send once every unsorted note was looked at, and says they need a person", async () => {
+    await clearWaiting();
+    const { id } = await addNote(kale, { body: doc("A thought that fits nowhere") });
+    expect(await asSystem((db) => countSendableNotes(db))).toBe(1);
+    expect((await sortNoteWithAi(kale, id, { ai: countingAi(() => NOTHING).ai })).outcome).toBe("no_section");
+    // Still unsorted, and no longer something the button would take: the pages draw no button for it.
+    expect((await noteRow(id)).sortedAt).toBeNull();
+    expect(await asSystem((db) => countSendableNotes(db))).toBe(0);
+    const never = countingAi();
+    const result = await sortUnsortedWithAi(kale, { ai: never.ai });
+    expect(result).toEqual({ off: false, sorted: 0, notSorted: 0, waiting: 0, failure: null });
+    expect(never.calls()).toBe(0);
+    expect(sortBatchWords(result)).toBe("There is nothing left for the AI to sort. The notes still here need sorting by hand.");
   });
 
   it("is not for an Advisor: neither the button nor one note", async () => {

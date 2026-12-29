@@ -160,6 +160,23 @@ describe("Draft with AI", () => {
     expect(await asSystem((db) => db.select().from(aiActions).where(eq(aiActions.sectionId, section)))).toEqual([]);
   });
 
+  it("drops a draft that arrives after AI was switched off", async () => {
+    const section = await sectionId("Scheduling");
+    await filed(kale, "Scheduling", "The till is counted at closing");
+    const before = (await asSystem((db) => db.select().from(proposals))).length;
+    const meanwhile = draftingAi(async () => {
+      await setAi(kale, false);
+      return { title: "Closing", official_text: [{ kind: "paragraph", text: "The till is counted at closing." }], why: "From the note." };
+    });
+    try {
+      await expect(draftOfficialWithAi(kale, section, { ai: meanwhile.ai })).rejects.toThrow("AI is switched off");
+    } finally {
+      await setAi(kale, true);
+    }
+    expect(meanwhile.sent).toHaveLength(1);
+    expect((await asSystem((db) => db.select().from(proposals))).length).toBe(before);
+  });
+
   it("is refused to an Advisor, and sends nothing while AI is off", async () => {
     const section = await sectionId("Signage");
     const advisor = await insertUser("Dana", "dana@example.com", "advisor");

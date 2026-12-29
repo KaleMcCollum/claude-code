@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { type Tx, asUser } from "@/db/client";
-import { aiActions, approvals, endorsements, proposals, todos } from "@/db/schema";
+import { aiActions, approvals, endorsements, milestones, proposals, todos } from "@/db/schema";
 import { logActivity } from "../activity";
 import { type AiFiling, undoFilingIn } from "../notes";
 import { type Actor, AppError, assertCan } from "../permissions";
@@ -90,6 +90,13 @@ async function undoTodo(tx: Tx, actor: Actor, todoId: string): Promise<string> {
     const who = (await personName(tx, todo.updatedBy)) ?? "Someone";
     return `${who} changed this to-do on ${formatDate(todo.updatedAt)}, so it was kept. Remove it from its own page if it is not wanted.`;
   }
+  // Something a person hung on it since: a milestone of the timeline that takes its date from this to-do.
+  const [tied] = await tx
+    .select({ id: milestones.id })
+    .from(milestones)
+    .where(and(eq(milestones.tiedTodoId, todoId), isNull(milestones.removedAt)))
+    .limit(1);
+  if (tied) return "A milestone is tied to this to-do, so it was kept. Remove it from its own page if it is not wanted.";
   await removeTodoIn(tx, actor, todoId, { quiet: true });
   return "Undone. The to-do was removed.";
 }

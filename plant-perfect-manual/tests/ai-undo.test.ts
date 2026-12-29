@@ -27,6 +27,7 @@ import { type Actor, AppError } from "@/lib/permissions";
 import { approveProposal, declineProposal, editProposal, endorseProposal } from "@/lib/proposals";
 import { loadTree } from "@/lib/sections";
 import { formatDate } from "@/lib/time";
+import { addMilestone, removeMilestone, tieValue } from "@/lib/milestones";
 import { removeTodo, tickTodo } from "@/lib/todos";
 import { NOTHING, countingAi, doc, sectionId, setAi } from "./helpers/ai";
 import { actorFor, insertUser, withTestDatabase } from "./helpers/db";
@@ -132,18 +133,32 @@ describe("undoing the AI's filing of a note", () => {
     expect((await liveFilings(noteId)).map((link) => link.sectionId)).not.toContain(budget);
   });
 
-  it("leaves a note a person sorted again as Sorted, with the filings that person kept", async () => {
+  it("leaves a note a person sorted again exactly as that person left it, the AI's filings they kept included", async () => {
     const { noteId, sort } = await sorted("Budget and signage, sorted again by hand");
     const budget = await sectionId("Budget");
     const wages = await sectionId("Wages");
     // Casey keeps Budget, drops Signage and adds Wages.
     await sortNote(casey, noteId, await tree(), { sectionIds: [budget, wages], businessTag: null, sorted: true });
     const result = await undoAiAction(kale, sort.id);
-    expect(result.words).toBe("Undone in part. The note was sorted by a person since, so it stays sorted.");
+    expect(result.words).toBe("Nothing was taken back. The note was sorted by a person since, so it stays sorted.");
     const row = await noteRow(noteId);
     expect(row.sortedAt).not.toBeNull();
-    // The AI's own filing under Budget is taken back; the one Casey added stays.
-    expect((await liveFilings(noteId)).map((link) => link.sectionId)).toEqual([wages]);
+    expect((await liveFilings(noteId)).map((link) => link.sectionId).sort()).toEqual([budget, wages].sort());
+    expect((await actionRow(sort.id)).undoneAt).not.toBeNull();
+  });
+
+  it("never leaves a note Sorted under no section: the one filing a person kept stays, with its tag", async () => {
+    const { noteId, sort } = await sorted("Budget at the garden center, kept by hand");
+    const budget = await sectionId("Budget");
+    // Casey saves the sort form with the AI's section, and changes only the tag.
+    await sortNote(casey, noteId, await tree(), { sectionIds: [budget], businessTag: "both", sorted: true });
+    expect((await noteRow(noteId)).sortedByAi).toBe(false);
+    expect((await undoAiAction(kale, sort.id)).words).toBe(
+      "Nothing was taken back. The note was sorted by a person since, so it stays sorted.",
+    );
+    const row = await noteRow(noteId);
+    expect([row.sortedAt !== null, row.businessTag]).toEqual([true, "both"]);
+    expect((await liveFilings(noteId)).map((link) => link.sectionId)).toEqual([budget]);
   });
 
   it("has nothing to take back when a person already took the note out", async () => {
@@ -178,6 +193,24 @@ describe("undoing a to-do the AI made", () => {
     });
     expect((await todoRow(todo.todoId!)).removedAt).toBeNull();
     expect((await actionRow(todo.id)).undoneAt).not.toBeNull();
+  });
+
+  it("keeps one that a milestone has been tied to since, and says so", async () => {
+    const { todo } = await sorted("Budget. We need to count the trellises");
+    const milestone = await addMilestone(casey, { name: "Trellises counted", assignedTo: "", tiedTo: tieValue("todo", todo.todoId!) });
+    expect(await undoAiAction(kale, todo.id)).toEqual({
+      done: true,
+      words: "A milestone is tied to this to-do, so it was kept. Remove it from its own page if it is not wanted.",
+    });
+    expect((await todoRow(todo.todoId!)).removedAt).toBeNull();
+    expect((await actionRow(todo.id)).undoneAt).not.toBeNull();
+
+    // A milestone that was removed again does not hold the to-do.
+    const second = await sorted("Budget. We need to count the arbors");
+    const gone = await addMilestone(casey, { name: "Arbors counted", assignedTo: "", tiedTo: tieValue("todo", second.todo.todoId!) });
+    await removeMilestone(casey, gone.id);
+    expect((await undoAiAction(kale, second.todo.id)).words).toBe("Undone. The to-do was removed.");
+    expect(milestone.id).not.toBe(gone.id);
   });
 
   it("has nothing to do when it was removed already", async () => {
