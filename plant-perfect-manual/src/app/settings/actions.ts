@@ -6,7 +6,7 @@ import { getBaseUrl } from "@/lib/auth/session";
 import { sendEmail } from "@/lib/mailer";
 import { AppError } from "@/lib/permissions";
 import { isUuid } from "@/lib/sections";
-import { saveAiSettings, saveSettings } from "@/lib/settings";
+import { loadSettings, saveAiSettings, saveExportSettings, saveSettings } from "@/lib/settings";
 import { addUser, changeUserRole, listRoles, removeUser } from "@/lib/users";
 
 function text(value: unknown): string {
@@ -74,6 +74,30 @@ export async function saveSettingsAction(input: {
 export async function saveAiSettingsAction(input: { aiOn: boolean; aiSortAuto: boolean }): Promise<ActionResult> {
   return runAction(async (actor) => {
     const result = await saveAiSettings(actor, { aiOn: input?.aiOn, aiSortAuto: input?.aiSortAuto });
+    return result.changed ? "Saved." : "No changes to save.";
+  });
+}
+
+/**
+ * The Exports block of Settings, one choice per press: the file type the
+ * Export page starts with, or the logo on exported files (`null` for the
+ * built-in Plant Perfect logo, else the id of a picture just uploaded to
+ * Documents). The other choice is sent as it is stored, so it stays.
+ * (Whether discussion goes into an export is not a setting: it is ticked
+ * on the Export page, each time.)
+ */
+export async function saveExportFileTypeAction(fileType: unknown): Promise<ActionResult> {
+  return runAction(async (actor) => {
+    const current = await asUser(actor.id, (tx) => loadSettings(tx));
+    const result = await saveExportSettings(actor, { fileType, logoDocumentId: current.exportLogoDocumentId });
+    return result.changed ? "Saved." : "No changes to save.";
+  });
+}
+
+export async function saveExportLogoAction(logoDocumentId: unknown): Promise<ActionResult> {
+  return runAction(async (actor) => {
+    const current = await asUser(actor.id, (tx) => loadSettings(tx));
+    const result = await saveExportSettings(actor, { fileType: current.exportFileType, logoDocumentId });
     return result.changed ? "Saved." : "No changes to save.";
   });
 }

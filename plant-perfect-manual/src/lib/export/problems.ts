@@ -30,8 +30,11 @@ export function characterSentence(where: string, character: string): string {
 export class ExportProblem extends AppError {
   constructor(
     readonly code: ExportProblemCode,
-    /** For `character`: the part ("2.1 Wages") and the character itself. */
-    readonly detail?: { where: string; character: string },
+    /**
+     * For `character`: the part ("2.1 Wages"), the character itself and,
+     * when it is in a part (not in a handbook's title), that section's id.
+     */
+    readonly detail?: { where: string; character: string; sectionId?: string },
   ) {
     super(code === "character" ? characterSentence(detail?.where ?? "", detail?.character ?? "") : EXPORT_PROBLEMS[code]);
     this.name = "ExportProblem";

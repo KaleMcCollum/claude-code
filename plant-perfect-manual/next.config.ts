@@ -6,7 +6,17 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
   // The embedded development database ships its own files; don't bundle it.
-  serverExternalPackages: ["@electric-sql/pglite"],
+  // The libraries that make exported files (Word, PDF, pictures) and the
+  // backup archive are plain Node libraries that read files of their own
+  // (fonts, a compiled picture library): they are used as installed.
+  serverExternalPackages: ["@electric-sql/pglite", "docx", "pdfmake", "pdfkit", "fontkit", "sharp", "yazl", "yauzl"],
+  // The fonts of a PDF and the logo on exports are read from these folders
+  // when a file is made, so they have to travel with the two routes that
+  // make one (a hosting service ships only the files it is told about).
+  outputFileTracingIncludes: {
+    "/export/file": ["./assets/fonts/**", "./assets/brand/**"],
+    "/export/handbook/[id]/file": ["./assets/fonts/**", "./assets/brand/**"],
+  },
   // Uploaded files (up to 25 MB each) are sent straight to a route handler,
   // src/app/(app)/documents/upload/route.ts, which reads the body as it
   // arrives. That works because this app has no `proxy.ts` (what used to be

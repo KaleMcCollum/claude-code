@@ -222,7 +222,19 @@ function toPdf(blocks: Block[], ctx: Context): Content[] {
 
 const PART_HEADING_SIZE = { 1: 16, 2: 13, 3: 12 } as const;
 
+/** One part; a character that cannot be drawn is refused with the part it is in. */
 function partOf(part: ExportPart, model: ExportModel, base: Omit<Context, "where">): Content[] {
+  try {
+    return partContent(part, model, base);
+  } catch (error) {
+    if (error instanceof ExportProblem && error.code === "character" && error.detail) {
+      throw new ExportProblem("character", { ...error.detail, sectionId: part.id });
+    }
+    throw error;
+  }
+}
+
+function partContent(part: ExportPart, model: ExportModel, base: Omit<Context, "where">): Content[] {
   const where = partLabel(part);
   const ctx: Context = { ...base, where };
   const quiet = (words: string, more: Record<string, unknown> = {}) => line(pieces(words, {}, where), { fontSize: 9, color: BRAND.gray, ...more });

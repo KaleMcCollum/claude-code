@@ -1,0 +1,146 @@
+/*
+  Phase 6 (Output): the Export page and the handbook pages. Same rules as
+  globals.css: white, near-black text, light gray lines, one dark teal
+  accent, no shadows, no animation.
+*/
+
+/* ---------- The Export page ---------- */
+
+.export-form {
+  max-width: 720px;
+}
+
+.export-all {
+  margin: 0 0 4px;
+  gap: 20px;
+}
+
+/* The manual's sections as tick boxes, set in as in the manual. */
+.export-ticks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.export-ticks ul ul {
+  padding-left: 30px;
+}
+
+.export-go {
+  margin: 24px 0 8px;
+}
+
+.export-more {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- Handbooks ---------- */
+
+.handbook-parts-shown {
+  margin: 0;
+  padding-left: 28px;
+}
+
+.handbook-parts-shown li {
+  padding: 4px 0;
+}
+
+.handbook-export {
+  margin: 16px 0 8px;
+}
+
+.handbook-parts {
+  margin: 8px 0 4px;
+}
+
+.handbook-parts > h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+/* The chosen parts in the form: a name, then its three buttons. */
+.handbook-part-list {
+  margin: 12px 0 20px;
+  padding: 0;
+  list-style: none;
+  counter-reset: part;
+  border-top: 1px solid var(--line);
+}
+
+.handbook-part-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  counter-increment: part;
+}
+
+.handbook-part-name::before {
+  content: counter(part) ". ";
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.handbook-part-name {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.handbook-part-buttons {
+  flex: none;
+}
+
+@media (max-width: 820px) {
+  /* The one button of the page: as wide as the screen, easy to hit. */
+  .export-go .btn,
+  .handbook-export form,
+  .handbook-export .btn {
+    width: 100%;
+  }
+
+  .export-ticks ul ul {
+    padding-left: 22px;
+  }
+}
+
+/* ---------- Settings: Exports ---------- */
+
+.export-settings legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.export-logo {
+  margin-top: 24px;
+}
+
+.export-logo > h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.export-logo > p {
+  margin: 0 0 8px;
+  max-width: 720px;
+}
+
+/* The quiet "Export" link under a section's title. */
+.page-head-link {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+
+.export-type {
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}

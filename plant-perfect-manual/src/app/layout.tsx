@@ -3,6 +3,7 @@ import "./globals.css";
 import "./notes.css";
 import "./decisions.css";
 import "./records.css";
+import "./export.css";
 
 export const metadata: Metadata = {
   title: {

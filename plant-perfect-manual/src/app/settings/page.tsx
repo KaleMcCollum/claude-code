@@ -6,9 +6,10 @@ import { asUser } from "@/db/client";
 import { requirePermission } from "@/lib/auth/session";
 import { formatDate, formatDateTime } from "@/lib/time";
 import { aiKeyState } from "@/lib/ai/client";
-import { loadSettings } from "@/lib/settings";
+import { loadExportLogo, loadSettings } from "@/lib/settings";
 import { listRoles, listUsers } from "@/lib/users";
 import { AiSettingsPanel } from "./AiSettingsPanel";
+import { ExportSettingsPanel } from "./ExportSettingsPanel";
 import { TodaySettingsPanel } from "./TodaySettingsPanel";
 import { UsersPanel } from "./UsersPanel";
 
@@ -34,9 +35,12 @@ export default async function SettingsPage({
 }) {
   const user = await requirePermission("manage_users");
   const backTo = safeReturnPath((await searchParams).from);
-  const [users, { roles, settings }] = await Promise.all([
+  const [users, { roles, settings, logo }] = await Promise.all([
     listUsers(user),
-    asUser(user.id, async (tx) => ({ roles: await listRoles(tx), settings: await loadSettings(tx) })),
+    asUser(user.id, async (tx) => {
+      const settings = await loadSettings(tx);
+      return { roles: await listRoles(tx), settings, logo: await loadExportLogo(tx, settings) };
+    }),
   ]);
 
   return (
@@ -75,6 +79,15 @@ export default async function SettingsPage({
         <AiSettingsPanel aiOn={settings.aiOn} aiSortAuto={settings.aiSortAuto} keyState={aiKeyState()} />
       </section>
 
+      <section className="settings-section" aria-labelledby="exports-heading">
+        <h2 id="exports-heading">Exports</h2>
+        <ExportSettingsPanel
+          fileType={settings.exportFileType}
+          // The built-in logo; a picture uploaded here; or one that was chosen and has since been removed from Documents.
+          logo={logo.picture ? { state: "uploaded", name: logo.picture.name } : { state: logo.chosen ? "removed" : "built_in" }}
+        />
+      </section>
+
       <section className="settings-section" aria-labelledby="activity-heading">
         <h2 id="activity-heading">Activity log</h2>
         <p>
@@ -87,8 +100,8 @@ export default async function SettingsPage({
       <section className="settings-section" aria-labelledby="later-heading">
         <h2 id="later-heading">Coming in later phases</h2>
         <p className="muted">
-          Backup status, export defaults and the one-page Owner Guide will be added
-          here as those parts are built.
+          Backup status and the one-page Owner Guide will be added here as those
+          parts are built.
         </p>
       </section>
     </main>

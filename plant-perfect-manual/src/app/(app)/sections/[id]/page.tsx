@@ -175,6 +175,12 @@ export default async function SectionPage({ params, searchParams }: PageProps) {
           Last updated {formatDate(node.updatedAt)}
           {updatedBy ? ` by ${updatedBy}` : " (starting setup)"}
         </p>
+        {/* Quiet: to the Export page, with this section and what is under it ticked. */}
+        <p className="page-head-link">
+          <Link className="tap-link" href={`/export?section=${node.id}`} aria-label={`Export ${node.number} ${node.title}`}>
+            Export
+          </Link>
+        </p>
       </header>
 
       {node.children.length > 0 && (
