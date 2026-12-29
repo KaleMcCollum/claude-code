@@ -4,8 +4,8 @@ A private web app for the owners of Plant Perfect Fargo: one place to capture
 notes and decisions, keep an organized manual of official policies, and see
 who approved what and when. It works on a computer and on a phone.
 
-This folder holds the app. It is being built in six phases, and each phase is
-confirmed with the owner before the next one starts.
+This folder holds the app. It was built in six phases, each confirmed with
+the owner before the next one started. All six are built.
 
 ## Where things stand
 
@@ -16,7 +16,7 @@ confirmed with the owner before the next one starts.
 | 3. Decisions | Proposals, approvals by one or both owners, endorsements, Decisions Log, version history | Built and tested. |
 | 4. Operations records | To-dos, order deadlines, quotes, payments, vendors, timeline, documents, pictures inside text | Built and tested. |
 | 5. AI | Automatic sorting, to-do extraction, proposals from notes, Draft with AI, Suggest wording, undo | Built and tested with a stand-in. Not yet tried with the real AI service: that needs a key, which has a cost to approve first. |
-| 6. Output and safety | Word and PDF export, handbook builder, notifications, backups, full export | Not started |
+| 6. Output and safety | Word and PDF export, handbook builder, emails about the manual, daily backups, full export | Built and tested. Backups are written to a folder; where they are kept online is a going-online decision with a cost to approve. |
 
 The app is **not online yet**. It runs on a developer machine only. Putting it
 online needs the owner to create a few accounts (hosting, database, email).
@@ -223,6 +223,59 @@ While AI is on, the words of a note (or of a discussion, a text you ask
 about, an uploaded file) are sent to Anthropic's service to get the
 answer. Nothing is sent while it is off.
 
+### What Phase 6 added
+
+- **Export to Word or PDF.** On the Export page, tick sections (a section
+  page has an Export link that ticks it and everything under it), choose
+  Word or PDF, press Export, and the file is downloaded. The words in the
+  file are the stored words exactly, tables and pictures inside the text
+  included, each part with who approved it and when. Dates are US Central.
+- **Official text only**, unless "Also include discussion and
+  endorsements (for internal use)" is ticked for that one export. The box
+  is never ticked beforehand. A file with discussion says "Internal copy"
+  under its title and on every page, and its name ends in "-internal".
+- **Exporting changes nothing.** No record, no setting and no activity
+  line is written by an export. The database itself refuses a write
+  during one.
+- **Employee handbook.** An Owner saves which sections go into the
+  handbook, in which order, under which title. Its file has a title page
+  and a contents list, and always the official text as it is on the day
+  of the export. It never has discussion.
+- **Emails about the manual.** A proposal is waiting for your approval;
+  something was approved by one Owner alone; someone gives you a to-do;
+  and one email each morning with your to-dos that are due and what is
+  coming up (not sent when there is nothing to list). Each is sent once,
+  never to the person who did the thing, and holds titles only: never the
+  text of a note, a proposal or an official text. Each person switches
+  each kind on or off on **Your emails** (in the sidebar). Sign-in emails
+  are always sent.
+- **Daily backup.** Once a day a full copy of every record and every
+  uploaded file is written as one archive to a place apart from the app,
+  and kept for at least 30 days. Settings shows when the last backup was
+  and whether it worked.
+- **Full export.** In Settings, "Download a full export" gives an Owner
+  one .zip with everything in files a person can open: one readable file
+  per kind of record, plus the uploaded files. It never holds sign-in
+  links or signed-in devices.
+- **Export settings.** The file type chosen first, and the logo printed
+  on exports.
+
+**Who may export what.** Owners export anything, manage handbooks,
+download the full export and see the backup status. The Advisor may
+export to Word or PDF any section she can read, with discussion if she
+ticks the box (she can already read all of it on screen). She cannot
+open or export a handbook, change the export settings, download the full
+export or see the backup status.
+
+**What an archive is.** The daily backup and the full export are the same
+kind of file: a .zip with `README.txt`, `manifest.json` (what is in it,
+with a checksum for every file), `data/<table>.json` (one record per
+line, times in UTC) and `files/` (the uploaded files under their own
+names). Three tables are never in it: sign-in links, signed-in devices,
+and a switch only tests use. The archive is not encrypted and holds
+everything in the manual, so it has to be kept somewhere only the owners
+can reach.
+
 ### Known gaps
 
 - The AI features have only been run against a stand-in that the tests
@@ -259,8 +312,24 @@ answer. Nothing is sent while it is off.
   the connection drops.
 - Moving a section to a different parent section is done through a
   proposal ("Move a section"), not yet from the Edit sections page.
-- Emails about proposals waiting for approval are part of notifications
-  (Phase 6). Until then the sidebar count and Today show them.
+- A backup that failed is shown in Settings, and the hosting service's
+  scheduler sees the failed call. Nobody is emailed about it.
+- Emails are the only notices. There are none inside the app beyond what
+  Today and the sidebar count already show, and none by text message.
+- Putting a backup back has been tested on the test databases only. It
+  has to be tried once on the real database service when the app goes
+  online (see "Putting a backup back").
+- A backup or full export is built as one file on the server's own disk
+  before it is copied or downloaded. With many large uploads this needs
+  that much free space for a moment, and the download takes a while to
+  start.
+- A PDF cannot draw every character (some rare symbols and scripts). The
+  export then says which section and which character, and Word can be
+  used instead: Word keeps every character.
+- In Word, a handbook's contents list has links and no page numbers. The
+  PDF has page numbers.
+- An emailed link opens the sign-in page first when the person is signed
+  out on that device.
 - There is no single Trash page yet: removed notes are restored from the
   Daily Log, archived sections from Edit sections.
 - Changes made on the Edit sections page (add, rename, reorder, archive)
@@ -317,11 +386,12 @@ printed in the terminal and saved in `.data/outbox/`.
 | `npm run dev` | Start the app for development |
 | `npm run build` / `npm start` | Production build and server |
 | `npm run lint` / `npm run typecheck` | Code checks |
-| `npm test` | Automated tests of the rules (sign-in, permissions, sections, official text, users, notes, search, Today, proposals and approvals, records, files and pictures in text) on the built-in database |
+| `npm test` | Automated tests of the rules (sign-in, permissions, sections, official text, users, notes, search, Today, proposals and approvals, records, files and pictures in text, the AI rules, exports, emails, backups) on the built-in database. No test sends a real email or reaches the AI service |
 | `TEST_DATABASE_URL=postgres://... npm test` | The same tests on a real Postgres server |
 | `scripts/run-e2e.sh` | Browser tests: for each phase, starts the app on a fresh database and clicks through everything on computer and phone sizes. `scripts/run-e2e.sh start` tests a production build; add names (`phase1 phase2`) to run only some. Needs Playwright with Chromium. |
 | `npm run db:generate` | Create a migration after changing `src/db/schema.ts` |
 | `npm run db:setup` | Apply migrations and first-time data to the database in `DATABASE_URL` |
+| `DATABASE_URL=... FILES_DIR=... npx tsx scripts/restore-backup.ts <archive.zip>` | Put a backup back into a new, empty database and an empty files folder (see "Putting a backup back") |
 
 ### Settings (environment variables)
 
@@ -335,6 +405,8 @@ settings, never in files.
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email sending (Resend). Required in production. |
 | `ANTHROPIC_API_KEY` | The key for the AI service (Claude, from Anthropic). Optional: without it the AI features stay off and everything else works. Set it only in the hosting service's settings, never in a file. |
 | `FILES_DIR` | Folder where uploaded files are kept. Unset locally means `.data/files`. In production nothing can be uploaded until it names a folder that survives restarts. |
+| `BACKUP_DIR` | Folder the daily backup is written to. Must not be on the same disk as the database or `FILES_DIR`. Unset locally means `.data/backups`. In production no backup is made, and Settings says so, until it names a place. |
+| `CRON_SECRET` | The secret the scheduler sends to the daily address (`/api/daily`). At least 32 random characters, set only in the hosting service's settings, never in a file. Unset, the address answers "Not found" and nothing runs. |
 | `SEED_OWNERS` | Owners to create the first time, e.g. `Kale <kale@example.com>, Casey <casey@example.com>`. Only used while there are no users. |
 
 ### How it is put together
@@ -373,6 +445,25 @@ settings, never in files.
   is told from its first bytes, not its name. Putting a file on a note or
   record is a link, never a copy. A picture inside text is the id of a
   document and nothing else: no outside address, no embedded data.
+- **Exports** (`src/lib/export/`) are made on the server by plain
+  libraries (`docx`, `pdfmake`, `sharp`): no outside service and no
+  browser. One walker turns a stored text into neutral blocks, and the
+  Word writer and the PDF writer both draw from those. Everything is read
+  in one transaction the database is told is read only. The fonts a PDF
+  carries are in `assets/fonts/` with their licences.
+- **Emails about the manual** (`src/lib/notices/`) are worked out from the
+  live records and the activity log, and each is claimed once in the
+  database before it is sent through the one email module
+  (`src/lib/mailer.ts`). They go out right after the action that caused
+  them, and the daily call sends any that were missed.
+- **The daily address** (`src/app/api/daily/route.ts`) makes the backup,
+  sends emails that are still owed and sends the morning emails. It is
+  guarded by `CRON_SECRET` and is safe to call twice.
+- **The archive** (`src/lib/archive.ts`) is built the same way for the
+  daily backup and the full export. Where backups are kept sits behind a
+  small interface (`BackupStore` in `src/lib/backups.ts`: put, list,
+  remove), today a folder; a storage service would go behind the same
+  three operations.
 - **Dates** are always shown in US Central time (`src/lib/time.ts`).
 
 ```
@@ -381,8 +472,11 @@ src/components/     sidebar, editor, section manager, rich text, notes,
                     records and files
 src/lib/            the rules: auth, sections, official text, proposals,
                     users, notes, settings, Today, search, activity,
-                    records, files, pictures in text
+                    records, files, pictures in text, AI, exports,
+                    emails (notices), the archive, backups, restore
 src/db/             schema, database connection, first-time data
+assets/             fonts for PDFs and the logo for exports
+scripts/            browser test runner, putting a backup back
 drizzle/            SQL migrations
 tests/              automated tests of the rules
 e2e/                browser tests, one per phase
@@ -400,8 +494,11 @@ The plan, to be confirmed with the owner before any sign-up or cost:
    this before the first real data goes in.
 1. A hosting service for the app, connected to this repository so every
    change deploys by itself.
-2. A Postgres database with daily backups.
-3. An email service for sign-in links and invitations.
+2. A Postgres database with daily backups of its own (the app's daily
+   backup is a second, independent copy, not a replacement).
+3. An email service for sign-in links, invitations and the emails about
+   the manual. With about a dozen emails a day this fits the free or
+   smallest plan of the usual services; confirm before signing up.
 4. A place for uploaded files. Today they are kept in a folder on the
    machine that runs the app (`FILES_DIR`). Many hosting services wipe
    that folder at every restart, so online the files need either a disk
@@ -415,7 +512,58 @@ The plan, to be confirmed with the owner before any sign-up or cost:
    $60 a year. A cost to approve first. Until then AI stays off and
    nothing else is affected. Check the hosting service's limit on how
    long one request may run: a draft can take up to 90 seconds.
-6. Set the variables above, then the build runs `npm run db:setup` before
+6. **A place for backups, with a cost to approve.** The app writes one
+   archive a day to the folder named by `BACKUP_DIR` and keeps at least
+   30 days of them. That folder must not be the disk the database or the
+   uploaded files are on, and only the app and whoever looks after it may
+   read it (the archives are not encrypted and hold everything). Online
+   this means either a second kept disk or a file storage service; both
+   have a monthly cost that depends on how many photos and PDFs are
+   uploaded (30 archives are kept, each holding all files). The owner
+   approves this before it is set up. If a storage service is chosen, a
+   small piece of code goes behind the existing interface (`BackupStore`
+   in `src/lib/backups.ts`); nothing else changes.
+7. **The daily scheduler.** Something has to call the app once a day:
+   the hosting service's own scheduler (often called a cron job) is the
+   usual choice and is normally included. It sends
+   `GET /api/daily` with the header `Authorization: Bearer <CRON_SECRET>`
+   once a day at 12:00 UTC (6 or 7 in the morning in Fargo). Make the
+   secret long and random (for example `openssl rand -hex 32`) and set it
+   only in the hosting settings. The call may run for a few minutes;
+   check the hosting service's limit on how long one request may run.
+   A second call the same day does nothing more. The answer is counts
+   only; a failed step answers 500, so the scheduler shows it. To try it
+   locally: `CRON_SECRET=<32 or more characters> npm run dev`, then
+   `curl -H "Authorization: Bearer <the same>" http://localhost:3000/api/daily`.
+8. Set the variables above, then the build runs `npm run db:setup` before
    `npm run build`.
-7. Try everything on a real iPhone and a real Android phone.
-8. Last of all, connect the custom web address.
+9. **Put a backup back once, as a trial,** on the real database service
+   (see below), before real data depends on it.
+10. Try everything on a real iPhone and a real Android phone, including
+    downloading an export.
+11. The one-page Owner Guide is added in Settings.
+12. Last of all, connect the custom web address.
+
+### Putting a backup back
+
+A backup goes into a **new, empty** database and an **empty** files
+folder, never over a database that holds records (the script refuses).
+
+1. Take the archive to put back from the backups folder
+   (`plant-perfect-backup-<day>.zip`), and stop the app.
+2. Create a new, empty Postgres database and an empty folder for files.
+3. With the code at the version the backup was made with, run
+   `DATABASE_URL=<the new database> FILES_DIR=<the new folder> npx tsx scripts/restore-backup.ts <the archive>`.
+   It first builds the empty tables, then checks that the archive was
+   made at the same database step, then puts back every uploaded file
+   (checking each against its checksum) and every record. If anything
+   does not match it stops and says so, and the database stays empty.
+4. Point the app at the new database and folder, and start it.
+5. Everyone signs in again with a new email link (sign-in links and
+   signed-in devices are never in a backup).
+
+The database login used for step 3 needs the right to load rows without
+the database's own checks running on each one (on most services, the
+owner login of the database). If the service does not give that right,
+the script says so; that is what the trial in "Going online" is for. A
+full export from Settings can be put back the same way.

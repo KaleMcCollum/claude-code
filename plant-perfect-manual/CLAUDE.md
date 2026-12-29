@@ -59,7 +59,10 @@ secrets here.
 - `src/lib/*` holds the rules. Pages and actions stay thin and call into it.
 - Every function that changes data takes the `Actor`, calls `assertCan`, and
   does its work inside `asUser(actor.id, ...)` so the database's row level
-  security applies. `asSystem` is only for sign-in, setup scripts and tests.
+  security applies. `asSystem` is only for sign-in, setup scripts, tests,
+  and the three jobs of Phase 6 that act for nobody in particular (the
+  emails' sender, the archive builder, the record of backups; see "Output
+  and safety").
 - Screen actions go through `runAction` (`src/lib/actions.ts`), which checks
   the session and turns `AppError` into a message for the user. Throw
   `AppError` for anything the user should read; its message is shown as-is,
@@ -342,8 +345,8 @@ two real-time triggers go into the pinned list in
 their own, `tests/db-security-todos-milestones.test.ts`, and so have
 documents and their links, `tests/db-security-documents.test.ts`), and
 the slice gets a case in `tests/carryover.test.ts` that starts from the
-last step of the slice before. (The newest step is `0024`, from the
-review of Phase 5; the next carry-over case starts from it.)
+last step of the slice before. (The newest step is `0028`, from Phase
+6; the next carry-over case starts from it.)
 
 ## How the rules for records are built (Phase 4)
 
@@ -1082,6 +1085,142 @@ Everything is in `src/lib/ai/`. Read this before touching it.
   waits for an answer exports `maxDuration`. On screen say "AI", never the
   company's or the model's name, except in the Settings paragraph that
   says where the words are sent.
+
+## Output and safety (Phase 6)
+
+Database steps: `0025`/`0026` (saved handbooks, the permission
+`handbook`), `0027`/`0028` (each person's choices about emails, the
+record of what was emailed, the record of backups). The newest step is
+`0028`.
+
+### Exports (`src/lib/export/`)
+
+- **The exported words are the stored words, exactly.** There is one
+  walker from a stored text to neutral blocks (`blocks.ts`); the Word
+  writer (`word.ts`) and the PDF writer (`pdf.ts`) both draw from those
+  blocks and never from the stored text. Add a new kind of node to the
+  walker, then to both writers, with a test that opens the file again and
+  reads the words back (`tests/export-word.test.ts`,
+  `tests/export-pdf.test.ts`). Never trim, tidy or re-space a text on its
+  way out. The one exception is in `blocks.ts` and says why.
+- **An export changes nothing.** Everything is read in one transaction the
+  database is told is read only (`readOnly` in `model.ts`), as the person.
+  No activity line, no setting, no "last exported". The file work
+  (pictures, fonts, zip) happens after that transaction has closed.
+  `tests/export-changes-nothing.test.ts` compares every row of every
+  table before and after. Do not add a write to an export, however small.
+- **Official only unless ticked.** Without the tick, discussion and
+  endorsements are not even read. The box is never ticked for anyone
+  beforehand: it is not a setting and is never carried in an address. A
+  handbook has no such option.
+- **Made here, by plain libraries**: `docx`, `pdfmake`, `sharp`,
+  `fontkit`, imported only under `src/lib/export/`
+  (`tests/source-scan.test.ts`). No outside service, no headless browser.
+  The fonts are in `assets/fonts/` and travel with the two export routes
+  (`outputFileTracingIncludes` in `next.config.ts`); a route that makes
+  such a file must be listed there or it works locally and fails online.
+- The two export addresses are route handlers that take a plain form and
+  answer with the file. They are not behind a layout's checks for a POST,
+  so each checks the sign-in, that the form came from a page of this app
+  (`fromOwnForm`) and the permission itself. A refusal sends the person
+  back with a short code; the sentence for a code is fixed
+  (`problems.ts`) and never travels in an address.
+- The Advisor may export what she can read (permission `read`), with
+  discussion if she ticks it. Handbooks need `handbook` (Owners).
+- Dates in a file are US Central, through `src/lib/time.ts`.
+
+### Emails about the manual (`src/lib/notices/`)
+
+- **There is no queue.** `findDueNotices` and `findDueDigests` (`due.ts`)
+  work out from the live records and the last two days of the activity
+  log what should have been emailed. `send.ts` claims each one in
+  `notices_sent` (one row per person, kind and key; `on conflict do
+  nothing`) and only then sends it. So an email goes out once however
+  many sweeps run at the same moment, and a sweep that never ran is made
+  up for by the next one. A failed send is tried again after 10 minutes,
+  three times in all.
+- **A new kind of email** needs: the kind in the enum and in `kinds.ts`
+  (label, the permission it needs, whether it starts on), its words in
+  `emails.ts`, who is owed one in `due.ts`, and tests for who gets it,
+  never the doer, never twice, the choice off, and the exact words.
+- **Never the doer.** Something the AI did counts as done by nobody: the
+  person it ran for is emailed too, and the words say "The AI".
+- **Titles only.** An email holds a one-line title, a name, a date and a
+  link. Never the text of a note, a proposal, an official text or a
+  description: emails leave through an outside service.
+- Every email goes through `sendEmail` in `src/lib/mailer.ts`, the only
+  file that names the email service's key. No transaction is open while
+  an email is being sent (`tests/notices.test.ts` checks it).
+- An action that can cause an email ends with
+  `await sendNoticesAfterThis()` (`after.ts`). It never throws: an email
+  that could not be sent must not turn a saved change into an error.
+- Each person's choices are their own rows (`choices.ts`), changed
+  through `asUser`, with an activity line. A choice that was never made
+  counts as the kind's starting value (`noticeStartsOn`).
+- No test sends a real email: `tests/setup.ts` takes the service's key
+  out of the environment before every test file, `scripts/run-e2e.sh`
+  unsets it, and tests hand `send` in.
+
+### The daily address, the archive, backups
+
+- `src/app/api/daily/route.ts` is the only file that names `CRON_SECRET`
+  (`tests/source-scan.test.ts`). The secret is read from the
+  `Authorization` header, never from the address, compared in constant
+  time, and never logged. Unset or shorter than 32 characters: 404. The
+  answer is counts only: no name, address or title.
+- `runDaily` (`src/lib/daily.ts`) runs three steps, each on its own: the
+  backup, the emails still owed, the morning emails. One failing does not
+  stop the others; any failing answers 500. Every step is safe to run
+  twice. A new daily job goes in here as a fourth step with the same two
+  properties, not behind a second address.
+- **These jobs act for nobody, so they use `asSystem`**: the sender
+  (reads everyone's records and choices, writes `notices_sent`), the
+  archive builder (reads every table) and the backup record
+  (`backup_runs`). That is the full database login. Keep what they do
+  with it narrow: they read, and they write only those two tables. The
+  full export is checked first as the person (`can(actor, "settings")`,
+  in the route) and then built by the same builder.
+- **The archive** (`src/lib/archive.ts`) is one format for the daily
+  backup and the full export. Its tables are the schema's tables minus
+  `TABLES_LEFT_OUT` (sign-in links, sessions, the test-only switches). A
+  new table is in the archive by itself; `tests/archive.test.ts` compares
+  the list with the database's own. If a new table holds a secret, add it
+  to `TABLES_LEFT_OUT` in the same change. Rows are written by the
+  database itself as text (`to_jsonb`), in one repeatable-read read-only
+  transaction, so no number passes through JavaScript and every table is
+  from the same moment.
+- **Where backups go** is behind `BackupStore` (`src/lib/backups.ts`:
+  `put`, `list`, `remove`), today a folder named by `BACKUP_DIR`. In
+  production there is no fallback folder: no place means the run is
+  recorded as failed and Settings says so.
+- **Old backup archives are removed** (`removeOldBackups`: older than 30
+  days, and never the newest 30). That is the one place the app throws
+  something away, and it is not a delete of a record: every record in an
+  old archive is still in the database and in the newer archives. The "no
+  hard deletes" rule is about records, and still has no exception.
+- A run's problem is one of the fixed sentences in `BACKUP_PROBLEMS`,
+  never an error's own words or a path: Settings shows it.
+- **Putting a backup back** (`src/lib/restore.ts`,
+  `scripts/restore-backup.ts`) refuses anything but an empty database at
+  the archive's own database step, checks every file against its
+  checksum, and puts everything back in one transaction. When a table or
+  column is added, the round trip in `tests/backups.test.ts` covers it by
+  itself. It needs a login that may set `session_replication_role`.
+
+### What the database guarantees (drizzle/0028)
+
+- `notification_choices`: a person reads, adds and changes only their own
+  rows, at the real time; whose a row is and its kind never change;
+  nothing is deleted.
+- `notices_sent`: the app's limited role cannot touch it at all. One row
+  per person, kind and key; at most three tries.
+- `backup_runs`: readable only with the permission `settings`, never
+  writable through the limited role. At most one run a day that is
+  running or worked; a finished run says when; one that worked names its
+  archive; one that failed says why.
+- `handbook_configs` (drizzle/0026): read with `read`, added and changed
+  only with `handbook`, in your own name at the real time, never deleted;
+  1 to 200 sections, none twice; one-line title.
 
 ## Pictures inside text (Phase 4, slice 5)
 
