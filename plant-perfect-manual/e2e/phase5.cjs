@@ -46,6 +46,7 @@ const NOTE_NOWHERE = "Nowhere fits this one: who plows the lot after a storm.";
 const NOTE_DECIDED = "Store Hours: we decided to open at 8 on Saturdays in May.";
 const DECIDED_TITLE = "Store Hours: we decided to open at 8 on Saturdays in May";
 const NOTE_FAILS = "No service at the plow company today, try them tomorrow.";
+const OWN_BOLD_LINE = "Swaps are agreed two days ahead.";
 const NOTE_PHONE = "Benefits question from the phone: when does the store discount start.";
 const SEEDED_OFFICIAL = "The schedule is posted on the back door every Thursday.";
 const OWN_WORDS = "The schedule goes up on Wednesdays from now on.";
@@ -360,6 +361,10 @@ async function main() {
 
   // ------------------------------------------------------------------ 5
   section("5. Undo, and the activity log");
+  await phone.goto(`${BASE_URL}/daily-log/today`);
+  await noteWith(phone, NOTE_AUTO).waitFor();
+  const undoSizes = await phone.getByRole("button", { name: /^Undo: / }).evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().height)));
+  check("on a phone every Undo is a full-size press", undoSizes.length >= 3 && undoSizes.every((height) => height >= 44), undoSizes.join(","));
   await openToday(kale);
   const autoAgain = noteWith(kale, NOTE_AUTO);
   await autoAgain.getByRole("button", { name: /^Undo: to-do/ }).click();
@@ -463,17 +468,40 @@ async function main() {
   const form2 = kale.getByRole("form", { name: "New proposal" });
   const box2 = form2.getByRole("textbox", { name: "Proposed official text" });
   await box2.waitFor();
+  // Kale adds a line of his own, in bold, before asking.
+  await box2.click();
+  await kale.keyboard.press("Control+End");
+  await kale.keyboard.press("Enter");
+  await kale.keyboard.press("Control+b");
+  await kale.keyboard.type(OWN_BOLD_LINE);
+  await kale.keyboard.press("Control+b");
   await form2.getByRole("button", { name: "Suggest wording" }).click();
   const formCompare = form2.getByRole("group", { name: "Wording suggestion" });
   await formCompare.waitFor();
+  check("the suggestion says that bold and italics are not kept, when the person's words have some", await formCompare.getByText("Bold and italics are not kept in the suggestion.").isVisible());
   await phone.goto(`${BASE_URL}/daily-log/today`);
   await formCompare.getByRole("button", { name: "Use this wording" }).click();
   check("in the proposal form the suggestion goes into the box, and the person's words can be put back", await eventually(async () => (await box2.innerText()).includes("(reworded)")) && (await form2.getByRole("button", { name: "Put my words back" }).isVisible()));
+  // The page is loaded again (a phone that dropped it): the AI's wording comes back from the device, and so does the fact that it is the AI's.
+  await pause(900);
+  await kale.reload();
+  await box2.waitFor();
+  check("after a reload the AI's wording is still in the box, and the form still knows it is the AI's", await eventually(async () => (await box2.innerText()).includes("(reworded)")) && (await eventually(() => form2.getByRole("button", { name: "Put my words back" }).isVisible())), await box2.innerText());
   await form2.getByLabel("Title", { exact: true }).fill("Schedule wording");
   await form2.getByRole("button", { name: "Propose", exact: true }).click();
   await kale.waitForURL(new RegExp(`/proposals/${ID}$`));
   const formHead = (await mainOf(kale).innerText()).replace(/\s+/g, " ");
   check("the proposal is Kale's own, marked as worded with the AI's help", /Wording suggested by AI/.test(formHead) && /Proposed by Kale, /.test(formHead) && !/Proposed by AI/.test(formHead));
+  const originalFold = mainOf(kale).locator("details.wording-original");
+  check("the words from before are folded away under View original", (await originalFold.count()) === 1 && !(await originalFold.locator(".rich").isVisible()));
+  await originalFold.locator("summary").click();
+  const originalWords = await originalFold.locator(".rich").innerText();
+  check("View original shows what Kale had written, bold line included, without the AI's wording", originalWords.includes(OWN_BOLD_LINE) && !originalWords.includes("(reworded)") && (await originalFold.locator(".rich strong").innerText()) === OWN_BOLD_LINE, originalWords);
+  await shot(kale, "p5-desktop-10-view-original");
+  await phone.goto(kale.url());
+  await phone.locator("details.wording-original summary").tap();
+  await shot(phone, "p5-phone-13-view-original");
+  check("the proposal with its original fits a phone", (await sidewaysOverflow(phone)) <= 0);
 
   // Wording on the phone, for the picture.
   const phoneNote = await writeNote(phone, NOTE_PHONE);
@@ -484,6 +512,7 @@ async function main() {
   await phoneCompare.scrollIntoViewIfNeeded();
   await shot(phone, "p5-phone-10-suggest-wording");
   const boxes = await phoneCompare.locator(".wording-side").evaluateAll((sides) => sides.map((side) => side.getBoundingClientRect().top));
+  check("plain words get no line about bold and italics", (await phoneCompare.getByText(/Bold and italics/).count()) === 0);
   check("on a phone the suggestion stands under the person's words, not beside them", boxes.length === 2 && boxes[1] > boxes[0] && (await sidewaysOverflow(phone)) <= 0, boxes.join(","));
   await phoneCompare.getByRole("button", { name: "Keep mine" }).tap();
   void phoneNote;
@@ -527,6 +556,16 @@ async function main() {
 
   // ------------------------------------------------------------------ 7
   section("7. The service failing, the Advisor, and switching off again");
+  // First everything the AI can still be sent is sent, so that what follows is about one note only.
+  await kale.goto(`${BASE_URL}/`);
+  await kale.getByRole("heading", { name: /^Unsorted notes \(\d+\)$/ }).waitFor();
+  if ((await kale.getByRole("button", { name: "Sort with AI" }).count()) > 0) {
+    await kale.getByRole("button", { name: "Sort with AI" }).click();
+    await mainOf(kale).locator(".ai-sort").locator(".notice").waitFor();
+    await kale.reload();
+  }
+  const leftForPeople = await kale.getByRole("heading", { name: /^Unsorted notes \(\d+\)$/ }).innerText();
+  check("a note whose sorting was undone is not sent again: it is still unsorted, and Sort with AI is not offered for it", (await noteWith(mainOf(kale), NOTE_HIRING).count()) === 1 && (await kale.getByRole("button", { name: "Sort with AI" }).count()) === 0, leftForPeople);
   const kaleErrors = errors.length;
   await writeNote(kale, NOTE_FAILS);
   await pause(3000);
@@ -540,7 +579,9 @@ async function main() {
   const failAnswer = mainOf(kale).locator(".ai-sort").locator(".notice");
   await failAnswer.waitFor();
   const failWords = await failAnswer.innerText();
-  check("Sort with AI then says in plain words what it could and could not do", /^Sorted \d+ notes?\./.test(failWords) || /could not be reached/.test(failWords), failWords);
+  check("Sort with AI then says that the AI could not be reached and nothing was sorted", failWords === "The AI could not be reached, so nothing was sorted. The notes are still here. Try again later, or sort them by hand." && (await failAnswer.getAttribute("role")) === "alert", failWords);
+  const failsOnToday = noteWith(mainOf(kale), NOTE_FAILS);
+  check("the note is still unsorted, with no AI line, and can be tried again or sorted by hand", (await failsOnToday.count()) === 1 && (await failsOnToday.locator(".ai-line").count()) === 0 && (await kale.getByRole("button", { name: "Sort with AI" }).isVisible()));
 
   const karenContext = await desktopContext(browser);
   const karen = await karenContext.newPage();

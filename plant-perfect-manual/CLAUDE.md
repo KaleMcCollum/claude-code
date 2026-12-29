@@ -342,8 +342,8 @@ two real-time triggers go into the pinned list in
 their own, `tests/db-security-todos-milestones.test.ts`, and so have
 documents and their links, `tests/db-security-documents.test.ts`), and
 the slice gets a case in `tests/carryover.test.ts` that starts from the
-last step of the slice before. (The newest step is `0020`, from the
-review of Phase 4; the next carry-over case starts from it.)
+last step of the slice before. (The newest step is `0024`, from the
+review of Phase 5; the next carry-over case starts from it.)
 
 ## How the rules for records are built (Phase 4)
 
@@ -990,7 +990,8 @@ Everything is in `src/lib/ai/`. Read this before touching it.
   `ANTHROPIC_API_KEY` from the environment itself; the code only ever
   tests whether it is set (`aiKeyState()`), and never returns, logs or
   stores it. `tests/source-scan.test.ts` holds this in place: no other file
-  imports the SDK, the two variable names appear nowhere else in `src/`,
+  imports the SDK, the key's name appears only in `client.ts`, the
+  stand-in's switch (`AI_FAKE`) only under `src/lib/ai/`,
   and **no file with `"use client"` imports anything from `src/lib/ai/`,
   not even a type**. A screen component takes its types from
   `src/components/ai/types.ts` and reaches the rules through the actions in
@@ -1017,6 +1018,32 @@ Everything is in `src/lib/ai/`. Read this before touching it.
   in `src/lib/ai/` answers "off" without sending anything. A failure of
   the service is never an error for a save: the note is saved before the
   AI is asked (`after()` in `addNoteAction`), and stays Unsorted.
+- **Off is asked twice.** Sorting and drafting read the setting before the
+  AI is asked and again in the transaction that applies the answer
+  (`applySort`, the last step of `draftOfficialWithAi`): an answer that
+  arrives after an Owner switched AI off is dropped.
+- **Sort with AI** (`sortUnsortedWithAi`) walks the unsorted notes that
+  were never sent, oldest first, until ten got an answer. A note the AI
+  could not sort (a refusal, a bad or cut-off answer, an answer that could
+  not be saved) leaves no trace and does not use up the press; a failure
+  of the service itself stops the walk; one press never sends more than
+  thirty. `countSendableNotes` is the same question as a count: Today and
+  the Daily Log page draw the button only while it is above zero (a note
+  the AI found no section for, or whose sorting was undone, waits for a
+  person). `sortBatchWords` has the sentences.
+- **The look at an uploaded file is not a button's action.** The Documents
+  page asks by itself after each upload, and a browser tab sends its
+  actions one at a time, so the wait would hold up Rename. It is a plain
+  request to `src/app/(app)/ai/upload-suggestion/route.ts`, which checks
+  the page it came from (`fromOwnPage` in `src/lib/own-page.ts`), the
+  sign-in and the permission itself (`tests/ai-upload-route.test.ts`).
+- **A suggestion taken in the proposal form.** That the AI's wording is in
+  the box, and the person's own words it replaced, are kept beside the
+  copy of the text on the device (`writeWordingTaken` and friends in
+  `src/lib/drafts.ts`; cleared with the copy), so a reload keeps the mark.
+  The form sends `aiAssisted` with `wordingOriginal`; the proposal stores
+  the original once, in the step that sets `wording_by_ai` (steps `0023`
+  and `0024`), and its page shows it under "View original".
 - **What the AI may do, and where.** `sort.ts` files a note under existing
   sections, sets the business tag when there is none, makes to-dos, and
   makes proposals (a new section, a decision). It never changes a note's
@@ -1035,13 +1062,18 @@ Everything is in `src/lib/ai/`. Read this before touching it.
 - **Undo** (`undo.ts`) takes back only what is still as the AI left it,
   and says in one sentence what it did (`undo_result`). A filing a person
   changed since, a proposal that was approved since, a to-do already
-  removed: these stay, and the sentence says why. `toAiLine` in `log.ts`
+  removed: these stay, and the sentence says why. A note a person sorted
+  since (the sort form, or the Sorted tick) is left exactly as that person
+  left it, the AI's filings they kept included; a to-do that a milestone
+  is tied to is kept. `toAiLine` in `log.ts`
   writes "Undone by ..." only when something was taken back, "Undo pressed
   by ..." otherwise.
 - **Tests never reach the service.** Unit tests pass their own scripted
   `Ai` as an argument (`{ ai }`). `AI_FAKE=1` picks `FakeAi` (`fake.ts`),
-  which answers from the words it is sent; it is set only by
-  `scripts/run-e2e.sh`, which also unsets the key. While it is in use
+  which answers from the words it is sent; it is set by
+  `scripts/run-e2e.sh`, which also unsets the key, and by a few unit test
+  files for their own process only (`tests/ai-off.test.ts`,
+  `tests/ai-client.test.ts`, `tests/ai-upload-route.test.ts`). While it is in use
   Settings says "test stand-in, no real AI" and every action's model is
   `fake`, so it can never pass for the real thing. Do not add a way to
   choose the stand-in from inside the app.

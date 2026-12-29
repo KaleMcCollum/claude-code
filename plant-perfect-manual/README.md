@@ -209,7 +209,9 @@ and notes simply stay unsorted.
   the person who pressed the button included.
 - **Suggest wording.** For your own note, or the text of a proposal you
   are writing. The suggestion is shown beside your words: use it, change
-  it first, or keep yours. Nothing is saved until you choose.
+  it first, or keep yours. Nothing is saved until you choose. A note
+  keeps its earlier wording, and a proposal keeps what you had written
+  before ("View original"), so the other Owner can read both.
 - **Help with an uploaded file.** In Documents, the AI may suggest a
   section to link a new file to, and say when it looks like a quote.
   Nothing is linked or made until you press.
