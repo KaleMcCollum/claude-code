@@ -241,3 +241,57 @@ describe("the door to the AI service", () => {
     expect(files.filter((file) => file.text.includes("AI_FAKE") && !file.name.startsWith("src/lib/ai/")).map((file) => file.name)).toEqual([]);
   });
 });
+
+/**
+ * Exports (Phase 6). Word files, PDFs and the work on pictures are made on
+ * the server by four libraries, and only the files under `src/lib/export/`
+ * use them: so there is one place where an exported file is made, and
+ * nothing of it can end up in a page sent to a browser. Like the scans
+ * above this reads the source as text: a tripwire for an honest mistake.
+ */
+describe("the libraries that make exported files", () => {
+  const HOME = "src/lib/export/";
+  const LIBRARIES = ["docx", "pdfmake", "sharp", "fontkit"];
+  const imports = (text: string, library: string) =>
+    new RegExp(`(from\\s+|import\\s*\\(\\s*|require\\s*\\(\\s*|import\\s+)["']${library}(/[^"']*)?["']`).test(text);
+  const read = async () =>
+    Promise.all(
+      (await sourceFiles(SRC)).map(async (file) => ({
+        name: path.relative(process.cwd(), file).split(path.sep).join("/"),
+        text: await readFile(file, "utf8"),
+      })),
+    );
+
+  it("are imported only under src/lib/export", async () => {
+    const files = await read();
+    for (const library of LIBRARIES) {
+      const users = files.filter((file) => imports(file.text, library)).map((file) => file.name);
+      // Each is found where it belongs (so the search works), and nowhere else.
+      expect(users.length, library).toBeGreaterThan(0);
+      expect(users.filter((name) => !name.startsWith(HOME)), library).toEqual([]);
+    }
+  });
+
+  it("the search notices each way of importing one", () => {
+    expect(imports('import sharp from "sharp";', "sharp")).toBe(true);
+    expect(imports("import { Document } from 'docx';", "docx")).toBe(true);
+    expect(imports('const pdf = await import("pdfmake");', "pdfmake")).toBe(true);
+    expect(imports('const kit = require("fontkit");', "fontkit")).toBe(true);
+    expect(imports('import type { Content } from "pdfmake/interfaces";', "pdfmake")).toBe(true);
+    expect(imports('import "sharp";', "sharp")).toBe(true);
+    expect(imports("// a sharp turn in the docx story", "sharp")).toBe(false);
+    expect(imports('import { x } from "./sharpen";', "sharp")).toBe(false);
+  });
+
+  it("are never reached from anything that runs in a browser", async () => {
+    const files = await read();
+    const inBrowser = files.filter((file) => /^\s*["']use client["']/.test(file.text));
+    expect(inBrowser.length).toBeGreaterThan(5);
+    const reaching = inBrowser.filter((file) => /from\s+["'](@\/lib\/export(\/|["'])|[./]+\/(lib\/)?export(\/|["']))/.test(file.text)).map((file) => file.name);
+    expect(reaching).toEqual([]);
+    // The PDF writer fetches nothing and reads nothing but its fonts: both are said where it is set up.
+    const pdf = files.find((file) => file.name === `${HOME}pdf.ts`)!;
+    expect(pdf.text).toContain("pdfmake.setUrlAccessPolicy(() => false)");
+    expect(pdf.text).toContain("pdfmake.setLocalAccessPolicy(");
+  });
+});

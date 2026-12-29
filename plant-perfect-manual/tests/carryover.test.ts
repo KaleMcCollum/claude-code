@@ -20,6 +20,8 @@ import {
   startUpload,
   takeOffDocument,
 } from "@/lib/documents";
+import { exportHandbook, exportSections } from "@/lib/export";
+import { addHandbook, loadHandbook } from "@/lib/handbooks";
 import { FakeAi } from "@/lib/ai/fake";
 import { aiActionsForNotes } from "@/lib/ai/log";
 import { sortNoteWithAi } from "@/lib/ai/sort";
@@ -91,6 +93,9 @@ withTestFiles();
  * 0019), with records of every kind, some of them removed, and applies the
  * step from the review of Phase 4 (a removed record keeps who removed it
  * and when).
+ *
+ * The last starts from the database as Phase 5 left it (step 0024) and
+ * applies the steps of Phase 6 for exports and saved handbooks.
  *
  * All write their starting data with full database access, which the rule
  * against back-dating does not bind, so they need no `allow_set_time` switch.
@@ -2075,5 +2080,87 @@ describe("a database with the AI features that gets the step for the words from 
     expect(await loadProposal(db, marked)).toMatchObject({ wordingByAi: true, wordingOriginal: null, revision: 2 });
     // The declined one is as it was.
     expect((await whole(sql`'{wording_original}'::text[]`)).find((row) => row.id === declined)).toEqual(before.find((row) => row.id === declined));
+  });
+});
+
+/** The last database step of Phase 5 (the AI features, after their review). */
+const LAST_PHASE_5_STEP = "0024_ai_wording_original_security";
+
+describe("a database as Phase 5 left it that gets the steps for exports and saved handbooks", () => {
+  it("keeps every row of every table exactly as it was, gives Owners the handbook permission once, and people carry on", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_PHASE_5_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    await person("Casey", "casey@example.com", "owner");
+    await person("Karen", "karen@example.com", "advisor");
+    const top = (await one<{ id: string }>(sql`insert into sections (title, position) values ('People', 1) returning id`)).id;
+    const wages = (await one<{ id: string }>(sql`insert into sections (title, position, parent_id) values ('Wages', 1, ${top}) returning id`)).id;
+    const hiring = (await one<{ id: string }>(sql`insert into sections (title, position, parent_id) values ('Hiring', 2, ${top}) returning id`)).id;
+    await db.execute(sql`insert into settings (key, value, updated_by) values ('stale_days', '45'::jsonb, ${kale}), ('ai_on', 'true'::jsonb, ${kale})`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'made.up', 'section', 'A made-up line from before')`);
+
+    const tables = async () =>
+      rowsOf<{ name: string }>(await db.execute(sql`select tablename as name from pg_tables where schemaname = 'public' order by 1`)).map((t) => t.name);
+    const everything = async (names: string[]) => {
+      const all: Record<string, unknown[]> = {};
+      for (const name of names) {
+        all[name] = rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${sql.identifier(name)} t order by to_jsonb(t)::text`)).map((r) => r.row);
+      }
+      return all;
+    };
+    const oldTables = await tables();
+    expect(oldTables).not.toContain("handbook_configs");
+    const before = await everything(oldTables);
+    expect(before.users).toHaveLength(3);
+    const ownerBefore = (before.roles as { key: string; permissions: string[] }[]).find((role) => role.key === "owner")!.permissions;
+    expect(ownerBefore).not.toContain("handbook");
+
+    await handle.migrate(REAL_FOLDER);
+
+    // One new table, empty and protected; every row from before as it was, apart from the Owners' one new permission.
+    expect((await tables()).filter((name) => !oldTables.includes(name))).toEqual(["handbook_configs"]);
+    expect(await db.select().from(schema.handbookConfigs)).toEqual([]);
+    expect(await one<{ protected: boolean }>(sql`select relrowsecurity as protected from pg_class where relname = 'handbook_configs'`)).toEqual({ protected: true });
+    expect(await everything(oldTables)).toEqual(withLaterPermissions(before as typeof before & { roles: unknown[] }));
+    const permissions = async (key: string) => (await one<{ permissions: string[] }>(sql`select permissions from roles where key = ${key}`)).permissions;
+    expect(await permissions("owner")).toEqual([...ownerBefore, "handbook"]);
+    expect(await permissions("advisor")).not.toContain("handbook");
+    // The settings from before are read as before, and the two new ones start at their defaults.
+    expect(await loadSettings(db)).toMatchObject({ staleDays: 45, aiOn: true, exportFileType: "word", exportLogoDocumentId: null });
+
+    // Applying the steps again (as every deploy does) adds the permission no second time.
+    await handle.migrate(REAL_FOLDER);
+    expect((await permissions("owner")).filter((permission) => permission === "handbook")).toHaveLength(1);
+
+    useAsTheAppDatabase(handle);
+    const actor = async (email: string): Promise<Actor> => {
+      const [row] = await db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          email: schema.users.email,
+          roleKey: schema.users.roleKey,
+          roleName: schema.roles.name,
+          permissions: schema.roles.permissions,
+        })
+        .from(schema.users)
+        .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+        .where(eq(schema.users.email, email));
+      return row;
+    };
+    const [kaleNow, caseyNow, karenNow] = [await actor("kale@example.com"), await actor("casey@example.com"), await actor("karen@example.com")];
+    const words = (text: string) => JSON.parse(doc(text)) as Parameters<typeof saveOfficial>[2];
+    await saveOfficial(kaleNow, wages, words("Marker CARRIED-WAGES"));
+    await saveOfficial(caseyNow, hiring, words("Marker CARRIED-HIRING"));
+    const { id } = await addHandbook(caseyNow, { title: "Made-up carried handbook", sectionIds: [hiring, wages] });
+    expect((await loadHandbook(db, id))?.parts.map((part) => part.title)).toEqual(["Hiring", "Wages"]);
+    await expect(addHandbook(karenNow, { title: "Made-up", sectionIds: [wages] })).rejects.toThrow("You don't have permission to do that.");
+    expect((await exportHandbook(kaleNow, id, "word")).fileName).toBe("Made-up-carried-handbook.docx");
+    expect((await exportSections(karenNow, { sectionIds: [wages], format: "pdf" })).fileName).toBe("1.1-Wages.pdf");
   });
 });

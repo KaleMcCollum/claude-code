@@ -170,7 +170,8 @@ export async function saveExportSettings(
       }
       changes.push({
         key: "export_logo_document_id",
-        value: logoId,
+        // (A setting always holds a value: no picture chosen is stored as an empty text.)
+        value: logoId ?? "",
         summary: logoId ? "Set the logo on exports to an uploaded picture" : "Set the logo on exports back to the Plant Perfect logo",
       });
     }
