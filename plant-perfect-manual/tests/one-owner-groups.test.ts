@@ -53,6 +53,7 @@ function decided(id: string, more: Partial<ProposalView>): ProposalView {
     proposedByName: "Kale",
     byAi: false,
     wordingByAi: false,
+    wordingOriginal: null,
     revision: 1,
     status: "approved",
     createdAt: at("15:00:00"),

@@ -386,9 +386,16 @@
   }
 
   .note-edited > summary,
+  .wording-original > summary,
   .sort-all > summary {
     min-height: 44px;
     padding: 10px 0;
+  }
+
+  /* Undo is a full-size press on a phone, and may stand on a row of its own under the sentence. */
+  .ai-line .btn-text {
+    min-height: 44px;
+    margin: 0;
   }
 
   /* On a phone the count always sits under the date, so every row reads the same. */
@@ -462,6 +469,27 @@
 
 .ai-line .notice {
   margin: 6px 0;
+}
+
+/* "View original" under "Wording suggested by AI" on a proposal: the proposer's own words from before. */
+.wording-original {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.wording-original > summary {
+  display: inline-block;
+  min-height: 32px;
+  padding: 4px 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.wording-original > .rich {
+  margin: 4px 0 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  font-size: 15px;
 }
 
 .ai-undone {

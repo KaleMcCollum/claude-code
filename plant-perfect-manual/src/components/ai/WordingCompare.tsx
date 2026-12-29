@@ -1,7 +1,7 @@
 "use client";
 
 import { RichText } from "@/components/RichText";
-import type { RichDoc } from "@/lib/richtext";
+import { type RichDoc, hasTextStyle } from "@/lib/richtext";
 
 type Props = {
   /** The person's own words, as they stand. */
@@ -36,6 +36,7 @@ export function WordingCompare({ original, suggestion, busy = false, onUse, onCh
           </div>
         </div>
       </div>
+      {hasTextStyle(original) && <p className="muted small wording-plain">Bold and italics are not kept in the suggestion.</p>}
       <div className="row">
         <button type="button" className="btn btn-primary" disabled={busy} onClick={onUse}>
           Use this wording

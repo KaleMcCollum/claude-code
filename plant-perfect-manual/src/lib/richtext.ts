@@ -15,6 +15,14 @@ export type RichNode = {
 };
 export type RichDoc = { type: "doc"; content: RichNode[] };
 
+/** True when any words of the text are bold, italic or underlined (what a wording suggestion of the AI does not carry). */
+export function hasTextStyle(doc: RichDoc): boolean {
+  const styled = (node: RichNode): boolean =>
+    (node.marks ?? []).some((mark) => mark.type === "bold" || mark.type === "italic" || mark.type === "underline") ||
+    (node.content ?? []).some(styled);
+  return doc.content.some(styled);
+}
+
 export const EMPTY_DOC: RichDoc = { type: "doc", content: [{ type: "paragraph" }] };
 
 const MAX_DOC_BYTES = 300_000;

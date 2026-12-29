@@ -15,8 +15,16 @@ type Props = {
   getDoc: () => RichDoc | null;
   /** Put a text in the box in place of what is there. */
   setDoc: (doc: RichDoc) => void;
-  /** Called with true once a suggestion is in the box, and with false when the person's own words are put back. */
-  onAssisted: (assisted: boolean) => void;
+  /**
+   * The person's own words that a suggestion replaced, while the AI's
+   * wording is in the box; null otherwise. Held by the form (beside the
+   * copy of the text kept on this device), so it is still there after a reload.
+   */
+  replaced: RichDoc | null;
+  /** A suggestion was put in the box, in place of these words. */
+  onTaken: (original: RichDoc) => void;
+  /** The person's own words were put back. */
+  onPutBack: () => void;
 };
 
 /**
@@ -24,13 +32,13 @@ type Props = {
  * Asking saves nothing. The suggestion is shown beside the person's words;
  * "Use this wording" and "Change it first" put it in the box (nothing is
  * saved until the form's own button is pressed), and the words it replaced
- * are kept here: "Put my words back" brings them back until the form is
- * sent, so one press never loses what was typed.
+ * are kept by the form: "Put my words back" brings them back until the form
+ * is sent, so one press never loses what was typed, and they are sent with
+ * the proposal, where they can be read under "View original".
  */
-export function FormWording({ sectionId, getDoc, setDoc, onAssisted }: Props) {
+export function FormWording({ sectionId, getDoc, setDoc, replaced, onTaken, onPutBack }: Props) {
   const [asking, startAsking] = useTransition();
   const [shown, setShown] = useState<{ original: RichDoc; suggestion: RichDoc } | null>(null);
-  const [replaced, setReplaced] = useState<RichDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const ask = () => {
@@ -56,9 +64,8 @@ export function FormWording({ sectionId, getDoc, setDoc, onAssisted }: Props) {
     if (!shown) return;
     setDoc(shown.suggestion);
     // The first words that were replaced are the person's own: those are what "Put my words back" returns to.
-    setReplaced((before) => before ?? shown.original);
+    onTaken(replaced ?? shown.original);
     setShown(null);
-    onAssisted(true);
   };
 
   return (
@@ -76,8 +83,7 @@ export function FormWording({ sectionId, getDoc, setDoc, onAssisted }: Props) {
               className="btn-text"
               onClick={() => {
                 setDoc(replaced);
-                setReplaced(null);
-                onAssisted(false);
+                onPutBack();
               }}
             >
               Put my words back

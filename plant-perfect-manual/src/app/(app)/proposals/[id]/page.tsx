@@ -244,6 +244,15 @@ export default async function ProposalPage({ params, searchParams }: PageProps) 
             <AiMark /> Wording suggested by AI
           </p>
         )}
+        {view.wordingOriginal && (
+          <details className="wording-original">
+            <summary>View original</summary>
+            <p className="muted small">
+              What {view.proposedByName ?? "the proposer"} had written before taking the AI&rsquo;s wording.
+            </p>
+            <RichText doc={view.wordingOriginal} />
+          </details>
+        )}
       </header>
 
       {justDrafted && (

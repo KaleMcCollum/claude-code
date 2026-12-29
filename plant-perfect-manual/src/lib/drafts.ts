@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { RichDoc } from "./richtext";
 
 /**
@@ -158,10 +158,87 @@ export function writeDraft(key: string, doc: RichDoc, base?: string | null): voi
 export function clearDraft(key: string): void {
   try {
     window.localStorage.removeItem(key);
+    // What was noted beside the copy goes with it.
+    window.localStorage.removeItem(wordingTakenKey(key));
     window.dispatchEvent(new Event(CHANGE_EVENT));
   } catch {
     // Nothing to clear.
   }
+}
+
+// A wording suggestion of the AI taken into the proposed text of a proposal
+// form (Phase 5). That it was taken, and the person's own words it replaced,
+// are noted beside the kept copy of that text, so a reload (or a phone that
+// drops the page) restores them together: the proposal is then still sent
+// as "wording suggested by AI", with the original to view. The note is
+// cleared with the copy (`clearDraft`), and when the person puts their own
+// words back.
+
+/** What is noted beside a kept copy once the AI's wording is in it. */
+export type WordingTaken = {
+  /** The person's own words, as they stood before the first suggestion replaced them. */
+  original: RichDoc;
+};
+
+function wordingTakenKey(draftKey: string): string {
+  return `${draftKey}:ai-wording`;
+}
+
+function parseWordingTaken(raw: string | null): WordingTaken | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as WordingTaken;
+    if (!value || value.original?.type !== "doc" || !Array.isArray(value.original.content)) return null;
+    return { original: value.original };
+  } catch {
+    return null;
+  }
+}
+
+export function readWordingTaken(draftKey: string): WordingTaken | null {
+  try {
+    return parseWordingTaken(window.localStorage.getItem(wordingTakenKey(draftKey)));
+  } catch {
+    return null;
+  }
+}
+
+/** False when this device keeps nothing (storage full or blocked): the open form then has to remember it itself. */
+export function writeWordingTaken(draftKey: string, original: RichDoc): boolean {
+  try {
+    const taken: WordingTaken = { original };
+    window.localStorage.setItem(wordingTakenKey(draftKey), JSON.stringify(taken));
+    window.dispatchEvent(new Event(CHANGE_EVENT));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearWordingTaken(draftKey: string): void {
+  try {
+    window.localStorage.removeItem(wordingTakenKey(draftKey));
+    window.dispatchEvent(new Event(CHANGE_EVENT));
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+/** What is noted beside the copy kept under `draftKey`, kept current; null when nothing is (or there is no key). */
+export function useWordingTaken(draftKey: string | null): WordingTaken | null {
+  const raw = useSyncExternalStore(
+    subscribe,
+    () => {
+      if (draftKey === null) return null;
+      try {
+        return window.localStorage.getItem(wordingTakenKey(draftKey));
+      } catch {
+        return null;
+      }
+    },
+    () => null,
+  );
+  return useMemo(() => parseWordingTaken(raw), [raw]);
 }
 
 function subscribe(onChange: () => void): () => void {

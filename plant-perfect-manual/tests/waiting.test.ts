@@ -72,6 +72,7 @@ function open(proposer: Actor, approvedBy: Actor[], more: Partial<ProposalView> 
     proposedByName: proposer.name,
     byAi: false,
     wordingByAi: false,
+    wordingOriginal: null,
     revision: 1,
     status: "open",
     createdAt: new Date("2026-11-10T18:00:00Z"),

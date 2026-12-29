@@ -145,6 +145,8 @@ export type ProposalView = {
   byAi: boolean;
   /** True once its proposer took a wording suggestion of the AI into it. */
   wordingByAi: boolean;
+  /** With `wordingByAi`: the proposer's own words from before the AI's wording, when they were kept. */
+  wordingOriginal: RichDoc | null;
   revision: number;
   status: ProposalStatus;
   createdAt: Date;
@@ -281,6 +283,13 @@ export type TextProposalInput = {
    * other; it is marked "wording suggested by AI" for good.
    */
   aiAssisted?: boolean;
+  /**
+   * With `aiAssisted`: the person's own words for the proposed text, as
+   * they stood before the AI's wording replaced them. Kept with the
+   * proposal so whoever approves can read them ("View original"). Ignored
+   * without `aiAssisted`, and once a proposal already carries the mark.
+   */
+  wordingOriginal?: unknown;
 };
 
 export type StructureProposalInput = {
@@ -492,6 +501,7 @@ async function toViews(q: Queryable, joined: Joined[]): Promise<ProposalView[]> 
       proposedByName,
       byAi: row.byAi,
       wordingByAi: row.wordingByAi,
+      wordingOriginal: row.wordingByAi ? ((row.wordingOriginal as RichDoc | null) ?? null) : null,
       revision: row.revision,
       status: row.status,
       createdAt: row.createdAt,
@@ -1864,6 +1874,22 @@ export async function createProposal(
  * approvals from scratch, theirs included. `aiActionId` is the AI action it
  * belongs to.
  */
+/**
+ * The words a person had typed before they took the AI's wording, cleaned
+ * like any stored text. (A text the AI is asked about never holds a
+ * picture, so none is kept here.) Whatever cannot be read, or holds no
+ * words, is no original: the proposal itself is never refused over it.
+ */
+function readWordingOriginal(value: unknown): RichDoc | null {
+  if (value === undefined || value === null) return null;
+  try {
+    const original = sanitizeDoc(value);
+    return isEmptyDoc(original) ? null : original;
+  } catch {
+    return null;
+  }
+}
+
 export async function createProposalIn(
   tx: Tx,
   actor: Actor,
@@ -1877,6 +1903,7 @@ export async function createProposalIn(
   const byAi = isAiActor(actor);
   // (A proposal the AI made itself has the one mark; this one is for a person's proposal.)
   const wordingByAi = !byAi && input.kind !== "structure" && input.aiAssisted === true;
+  const wordingOriginal = input.kind !== "structure" && wordingByAi ? readWordingOriginal(input.wordingOriginal) : null;
   {
     // A text proposal made from a page: the official text that page started
     // from must still be the current one, or the person would be proposing
@@ -1908,7 +1935,7 @@ export async function createProposalIn(
     }
     const [created] = await tx
       .insert(proposals)
-      .values({ ...prepared, proposedBy: actor.id, byAi, wordingByAi, createdAt: now, updatedAt: now, updatedBy: actor.id })
+      .values({ ...prepared, proposedBy: actor.id, byAi, wordingByAi, wordingOriginal, createdAt: now, updatedAt: now, updatedBy: actor.id })
       .returning({ id: proposals.id });
     // Proposing counts as approving. The proposer's approval is given on
     // revision 1 and keeps that number even after they edit their proposal:
@@ -2038,7 +2065,7 @@ export async function editProposal(
     const [saved] = await tx
       .update(proposals)
       .set({
-        ...(markWording ? { wordingByAi: true } : {}),
+        ...(markWording ? { wordingByAi: true, wordingOriginal: readWordingOriginal(input.wordingOriginal) } : {}),
         title: prepared.title,
         description: prepared.description,
         descriptionText: prepared.descriptionText,

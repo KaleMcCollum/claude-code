@@ -442,6 +442,12 @@ export const proposals = pgTable(
     byAi: boolean("by_ai").notNull().default(false),
     /** True once its proposer took a wording suggestion of the AI into it. It never goes back. */
     wordingByAi: boolean("wording_by_ai").notNull().default(false),
+    /**
+     * The proposer's own words for the proposed text, as they stood before
+     * the AI's wording first replaced them. Written in the step that sets
+     * `wordingByAi`, never afterwards; null when none was sent with it.
+     */
+    wordingOriginal: jsonb("wording_original"),
     /** Goes up by one each time the proposer edits it. */
     revision: integer("revision").notNull().default(1),
     status: proposalStatus("status").notNull().default("open"),

@@ -639,7 +639,7 @@ describe("a hardened database that gets the steps from the second review", () =>
     /** Every proposal exactly as stored, leaving out the one field the new steps add. */
     const stored = async () =>
       rowsOf<{ row: Record<string, unknown> }>(
-        await db.execute(sql`select to_jsonb(p) - 'decided_title' - 'by_ai' - 'wording_by_ai' as row from proposals p order by p.id`),
+        await db.execute(sql`select to_jsonb(p) - 'decided_title' - 'by_ai' - 'wording_by_ai' - 'wording_original' as row from proposals p order by p.id`),
       ).map((r) => r.row);
     const before = await stored();
     expect(before).toHaveLength(9);
@@ -875,7 +875,7 @@ describe("a database from before operations records that gets the first steps of
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'section.renamed', 'section', 'Renamed section "Opening Timeline" to "Road to opening"')`);
 
     const everything = async () => ({
-      proposals: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(p) - 'by_ai' - 'wording_by_ai' as row from proposals p order by p.id`)).map((r) => r.row),
+      proposals: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(p) - 'by_ai' - 'wording_by_ai' - 'wording_original' as row from proposals p order by p.id`)).map((r) => r.row),
       log: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(a) as row from activity_log a order by a.id`)).map((r) => r.row),
       sections: rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(s) - 'records_home' as row from sections s order by s.id`)).map((r) => r.row),
       owner: rowsOf<{ permissions: string[] }>(await db.execute(sql`select permissions from roles where key = 'owner'`))[0].permissions,
@@ -1092,7 +1092,7 @@ describe("a database with vendors and order deadlines that gets the steps for qu
       vendors: await whole(sql`vendors`),
       orders: await whole(sql`order_deadlines`),
       sections: await whole(sql`sections`),
-      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai}'::text[]`),
+      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai,wording_original}'::text[]`),
       versions: await whole(sql`official_versions`),
       notes: await whole(sql`notes`),
       users: await whole(sql`users`),
@@ -1311,7 +1311,7 @@ describe("a database with quotes and payments that gets the steps for to-dos and
       quotes: await whole(sql`quotes`),
       payments: await whole(sql`payments`),
       sections: await whole(sql`sections`),
-      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai}'::text[]`),
+      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai,wording_original}'::text[]`),
       versions: await whole(sql`official_versions`),
       notes: await whole(sql`notes`),
       filings: await whole(sql`note_sections`),
@@ -1572,7 +1572,7 @@ describe("a database with every kind of record that gets the steps for the docum
       todos: await whole(sql`todos`),
       milestones: await whole(sql`milestones`),
       sections: await whole(sql`sections`),
-      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai}'::text[]`),
+      proposals: await whole(sql`proposals`, sql`'{by_ai,wording_by_ai,wording_original}'::text[]`),
       approvals: await whole(sql`approvals`),
       versions: await whole(sql`official_versions`),
       notes: await whole(sql`notes`),
@@ -1907,7 +1907,7 @@ describe("a database from before the AI features that gets the steps of Phase 5"
       values ('Post the hiring ad', 'open', now() - interval '2 days', ${kale}, ${edited}, ${hiring}, ${kale}, ${kale}, now() - interval '2 days', now() - interval '2 days')`);
     await db.execute(sql`insert into activity_log (user_id, action, entity_type, entity_id, summary) values (${kale}, 'note.added', 'note', ${waiting}, 'Added a note')`);
 
-    const newer = sql`'{sorted_by_ai,wording_by_ai,by_ai}'::text[]`;
+    const newer = sql`'{sorted_by_ai,wording_by_ai,by_ai,wording_original}'::text[]`;
     const whole = async (table: ReturnType<typeof sql>, without = sql`'{}'::text[]`) =>
       rowsOf<{ row: Record<string, unknown> }>(await db.execute(sql`select to_jsonb(t) - ${without} as row from ${table} t order by t.id`)).map((r) => r.row);
     const everything = async (without = sql`'{}'::text[]`) => ({
@@ -1981,5 +1981,84 @@ describe("a database from before the AI features that gets the steps of Phase 5"
     const others = (rows: Record<string, unknown>[]) => rows.filter((row) => row.id !== waiting);
     expect(others((await everything(newer)).notes)).toEqual(others(before.notes));
     expect((await everything()).filings.filter((row) => row.note_id === filed)).toEqual(after.filings);
+  });
+});
+
+/** The last database step of Phase 5 as it was first built, before its review. */
+const LAST_AI_STEP = "0022_ai_security";
+
+describe("a database with the AI features that gets the step for the words from before the AI's wording", () => {
+  it("keeps every proposal exactly as it was, with no original, and a suggestion taken afterwards keeps one", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_AI_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, 'owner', now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com");
+    const casey = await person("Casey", "casey@example.com");
+    const top = (await one<{ id: string }>(sql`insert into sections (title, position) values ('People', 1) returning id`)).id;
+    const wages = (await one<{ id: string }>(sql`insert into sections (title, position, parent_id) values ('Wages', 1, ${top}) returning id`)).id;
+    const proposal = async (title: string, text: string, by: string, more = sql``, values = sql``) =>
+      (
+        await one<{ id: string }>(sql`
+          insert into proposals (type, title, section_id, proposed_official, proposed_official_text, proposed_by, created_at${more})
+          values ('decision', ${title}, ${wages}, ${doc(text)}::jsonb, ${text}, ${by}, now() - interval '1 day'${values}) returning id`)
+      ).id;
+    // Open and plain; open with a suggestion already taken; made by the AI; and one that was declined.
+    const plain = await proposal("Start at 15", "we start at 15", kale);
+    const marked = await proposal("Raise in spring", "Wages rise in spring.", casey, sql`, wording_by_ai`, sql`, true`);
+    await proposal("Weekend pay", "Weekends pay more.", kale, sql`, by_ai`, sql`, true`);
+    const declined = await proposal(
+      "Start at 14",
+      "We start at 14.",
+      casey,
+      sql`, wording_by_ai, status, decided_at, decided_by, decline_reason`,
+      sql`, true, 'declined', now() - interval '1 hour', ${kale}, 'Too low'`,
+    );
+    for (const [id, by] of [[plain, kale], [marked, casey]]) {
+      await db.execute(sql`insert into approvals (proposal_id, user_id, revision) values (${id}, ${by}, 1)`);
+    }
+
+    const whole = async (without = sql`'{}'::text[]`) =>
+      rowsOf<{ row: Record<string, unknown> }>(await db.execute(sql`select to_jsonb(p) - ${without} as row from proposals p order by p.id`)).map((r) => r.row);
+    const before = await whole();
+    expect(before).toHaveLength(4);
+
+    await handle.migrate(REAL_FOLDER);
+
+    // Not one proposal changed, and none has an original: nothing was kept before this step.
+    expect(await whole(sql`'{wording_original}'::text[]`)).toEqual(before);
+    expect((await whole()).map((row) => row.wording_original)).toEqual([null, null, null, null]);
+
+    useAsTheAppDatabase(handle);
+    const actor = async (email: string): Promise<Actor> => {
+      const [row] = await db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          email: schema.users.email,
+          roleKey: schema.users.roleKey,
+          roleName: schema.roles.name,
+          permissions: schema.roles.permissions,
+        })
+        .from(schema.users)
+        .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+        .where(eq(schema.users.email, email));
+      return row;
+    };
+    const [kaleNow, caseyNow] = [await actor("kale@example.com"), await actor("casey@example.com")];
+    const words = (text: string) => JSON.parse(doc(text)) as Record<string, unknown>;
+    const save = (as: Actor, id: string, title: string, text: string, original: string) =>
+      editProposal(as, id, { kind: "decision", sectionId: wages, title, businessTag: "", proposedOfficial: words(text), aiAssisted: true, wordingOriginal: words(original) });
+    // The plain one takes a suggestion now: marked, with its proposer's own words to view.
+    await save(kaleNow, plain, "Start at 15", "Starting pay is $15 an hour.", "we start at 15");
+    expect(await loadProposal(db, plain)).toMatchObject({ wordingByAi: true, wordingOriginal: words("we start at 15"), revision: 2 });
+    // The one marked before the step changes like any other, and stays without an original.
+    await save(caseyNow, marked, "Raise in spring", "Wages rise each spring.", "wages go up");
+    expect(await loadProposal(db, marked)).toMatchObject({ wordingByAi: true, wordingOriginal: null, revision: 2 });
+    // The declined one is as it was.
+    expect((await whole(sql`'{wording_original}'::text[]`)).find((row) => row.id === declined)).toEqual(before.find((row) => row.id === declined));
   });
 });

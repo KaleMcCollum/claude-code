@@ -11,7 +11,7 @@ import { WORDING_CANNOT_KEEP, WORDING_FAILED, WORDING_NOTHING, canSuggestWording
 import { addNote, editNote } from "@/lib/notes";
 import type { Actor } from "@/lib/permissions";
 import { createProposal, editProposal, loadProposal } from "@/lib/proposals";
-import { type RichDoc, docToText } from "@/lib/richtext";
+import { type RichDoc, docToText, hasTextStyle } from "@/lib/richtext";
 import { countingAi, doc, sectionId, setAi } from "./helpers/ai";
 import { actorFor, insertUser, withTestDatabase } from "./helpers/db";
 
@@ -172,5 +172,39 @@ describe("Suggest wording in the proposal form", () => {
     await editProposal(kale, plain, { kind: "official_text", sectionId: await sectionId("Budget"), title: "Budget words", proposedOfficial: doc("The budget is set each year.") });
     const after = (await asSystem((db) => loadProposal(db, plain)))!;
     expect([after.wordingByAi, after.revision]).toEqual([true, 3]);
+  });
+
+  it("keeps the person's own words from before with the proposal, once, and only together with the mark", async () => {
+    const section = await sectionId("Hiring");
+    const mine = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "we  pay vendors  in 30 days", marks: [{ type: "bold" }] }] }] };
+    const send = (title: string, text: string, more: Record<string, unknown>) =>
+      createProposal(kale, { kind: "official_text", sectionId: section, title, proposedOfficial: doc(text), ...more });
+    const original = async (id: string) => {
+      const view = (await asSystem((db) => loadProposal(db, id)))!;
+      return [view.wordingByAi, view.wordingOriginal];
+    };
+
+    // Kept exactly as typed, spaces and bold included.
+    const taken = await send("Paying vendors", "Vendors are paid within 30 days.", { aiAssisted: true, wordingOriginal: mine });
+    expect(await original(taken)).toEqual([true, mine]);
+    // Without the mark there is no original, whatever is sent; and one that cannot be read or is empty is none.
+    expect(await original(await send("Paying vendors, plain", "Vendors are paid in 31 days.", { wordingOriginal: mine }))).toEqual([false, null]);
+    expect(await original(await send("Paying vendors, unreadable", "Vendors are paid in 32 days.", { aiAssisted: true, wordingOriginal: "words" }))).toEqual([true, null]);
+    expect(await original(await send("Paying vendors, empty", "Vendors are paid in 33 days.", { aiAssisted: true, wordingOriginal: doc("") }))).toEqual([true, null]);
+
+    // An edit that takes a suggestion keeps the original with the mark; a later one never replaces it.
+    const later = await send("Paying vendors, later", "we pay in 34 days", {});
+    const edit = (text: string, more: Record<string, unknown>) =>
+      editProposal(kale, later, { kind: "official_text", sectionId: section, title: "Paying vendors, later", proposedOfficial: doc(text), ...more });
+    await edit("Vendors are paid within 34 days.", { aiAssisted: true, wordingOriginal: doc("we pay in 34 days") });
+    expect(await original(later)).toEqual([true, doc("we pay in 34 days")]);
+    await edit("Vendors are paid within 35 days.", { aiAssisted: true, wordingOriginal: doc("something else") });
+    expect(await original(later)).toEqual([true, doc("we pay in 34 days")]);
+  });
+
+  it("knows a text with bold, italics or underlining, which a suggestion does not carry", () => {
+    const styled = (mark: string) => ({ type: "doc" as const, content: [{ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "x", marks: [{ type: mark }] }] }] }] }] });
+    expect(["bold", "italic", "underline", "link"].map((mark) => hasTextStyle(styled(mark)))).toEqual([true, true, true, false]);
+    expect(hasTextStyle(doc("plain words"))).toBe(false);
   });
 });

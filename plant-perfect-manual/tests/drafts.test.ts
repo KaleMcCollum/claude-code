@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearDraft,
+  clearWordingTaken,
   commentDraftKey,
   newNoteDraftKey,
   newOrderNotesDraftKey,
@@ -13,9 +15,13 @@ import {
   proposalCommentDraftKey,
   proposalDraftKey,
   quoteNotesDraftKey,
+  readDraft,
+  readWordingTaken,
   todoDescriptionDraftKey,
   todoFromNoteDescriptionDraftKey,
   vendorNotesDraftKey,
+  writeDraft,
+  writeWordingTaken,
 } from "@/lib/drafts";
 
 /**
@@ -101,5 +107,79 @@ describe("where unsaved text is kept on a device", () => {
   it("a copy kept under one of the old keys, which named no person, is not anybody's", () => {
     const now = [...keysFor(KALE, THING), ...keysFor(CASEY, THING)];
     for (const old of OLD_KEYS) expect(now).not.toContain(old);
+  });
+});
+
+/**
+ * A wording suggestion of the AI taken into the text of a proposal form:
+ * that it was taken, and the words it replaced, are noted beside the kept
+ * copy of the text, so a reload restores them together and the proposal is
+ * still sent as "wording suggested by AI".
+ */
+describe("the AI's wording in a kept copy", () => {
+  const words = (text: string) => ({ type: "doc" as const, content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+  /** A browser's storage, as far as the copies use it. `full`: every write is refused. */
+  const browser = (full = false) => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => kept.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          if (full) throw new Error("full");
+          kept.set(key, value);
+        },
+        removeItem: (key: string) => void kept.delete(key),
+      },
+      dispatchEvent: () => true,
+    });
+    return kept;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is read back after a reload, with the person's own words", () => {
+    browser();
+    const key = newProposalDraftKey(KALE, THING);
+    expect(readWordingTaken(key)).toBeNull();
+    writeDraft(key, words("The AI's wording."), null);
+    expect(writeWordingTaken(key, words("my own  words"))).toBe(true);
+    expect(readWordingTaken(key)).toEqual({ original: words("my own  words") });
+    // The copy of the text itself is untouched by it, and typing on keeps the note.
+    expect(readDraft(key)?.doc).toEqual(words("The AI's wording."));
+    writeDraft(key, words("The AI's wording, changed."), null);
+    expect(readWordingTaken(key)).toEqual({ original: words("my own  words") });
+  });
+
+  it("belongs to one person's copy of one text", () => {
+    browser();
+    writeWordingTaken(newProposalDraftKey(KALE, THING), words("mine"));
+    expect(readWordingTaken(newProposalDraftKey(CASEY, THING))).toBeNull();
+    expect(readWordingTaken(proposalDraftKey(KALE, THING))).toBeNull();
+    expect(readWordingTaken(newProposalDraftKey(KALE, KALE))).toBeNull();
+  });
+
+  it("goes when the copy is cleared (sent, or Start over), and when the person's words are put back", () => {
+    browser();
+    const key = proposalDraftKey(KALE, THING);
+    writeDraft(key, words("The AI's wording."), null);
+    writeWordingTaken(key, words("mine"));
+    clearDraft(key);
+    expect([readDraft(key), readWordingTaken(key)]).toEqual([null, null]);
+
+    writeDraft(key, words("The AI's wording."), null);
+    writeWordingTaken(key, words("mine"));
+    clearWordingTaken(key);
+    expect(readWordingTaken(key)).toBeNull();
+    expect(readDraft(key)?.doc).toEqual(words("The AI's wording."));
+  });
+
+  it("says so when the device keeps nothing, and reads anything unreadable as nothing", () => {
+    const kept = browser();
+    const key = proposalDraftKey(KALE, THING);
+    kept.set(`${key}:ai-wording`, "not json");
+    expect(readWordingTaken(key)).toBeNull();
+    kept.set(`${key}:ai-wording`, JSON.stringify({ original: "words" }));
+    expect(readWordingTaken(key)).toBeNull();
+    browser(true);
+    expect(writeWordingTaken(key, words("mine"))).toBe(false);
   });
 });

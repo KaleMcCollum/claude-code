@@ -93,7 +93,9 @@ function anyOf(names: string[]): string {
  *                      baseVersionId (a new proposal only: the official
  *                      version its text was typed against, null for none),
  *                      aiAssisted (true when a wording suggestion of the AI
- *                      was put into the text; left out otherwise) }
+ *                      was put into the text; left out otherwise),
+ *                      wordingOriginal (with aiAssisted: the person's own
+ *                      words that the suggestion replaced) }
  *   section changes  { kind: "structure", why, noteIds, change: one of
  *                      { action: "add", parentId ("" or null = top level), title }
  *                      { action: "rename", sectionId, title }
@@ -148,7 +150,11 @@ function readForm(raw: unknown, mode: "new" | "edit"): ProposalInput {
   // its page showed in `seen` instead.)
   if (mode === "new") input.baseVersionId = versionOrNone(raw.baseVersionId, FORM_UNREADABLE);
   // The person took a wording suggestion of the AI into the text (Phase 5): the proposal is marked so.
-  if (raw.aiAssisted === true) input.aiAssisted = true;
+  // With it come their own words from before, kept so they can still be read.
+  if (raw.aiAssisted === true) {
+    input.aiAssisted = true;
+    if (isRecord(raw.wordingOriginal)) input.wordingOriginal = raw.wordingOriginal;
+  }
   return input;
 }
 

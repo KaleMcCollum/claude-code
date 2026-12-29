@@ -273,6 +273,27 @@ describe("database rules: the AI's marks on a proposal and a to-do", () => {
     expect((await row(id)).wordingByAi).toBe(true);
   });
 
+  it("keeps the words from before the AI's wording only with the mark, written in that one step and never again", async () => {
+    const id = await propose(kale, "Start at 17");
+    const mine = doc("my own words");
+    // Not without the mark, not by someone else, and it has to be a document.
+    expect(await refusal(set(kale, id, { wordingOriginal: mine }))).toMatch(/^23514/);
+    expect(await refusal(set(casey, id, { wordingByAi: true, wordingOriginal: mine }))).toMatch(/Only the person who made a proposal can change it/);
+    expect(await refusal(set(kale, id, { wordingByAi: true, wordingOriginal: { type: "words" } }))).toMatch(/^23514/);
+    expect(await set(kale, id, { wordingByAi: true, wordingOriginal: mine })).toHaveLength(1);
+    expect((await row(id)).wordingOriginal).toEqual(mine);
+    // Afterwards nobody changes it or takes it away.
+    const never = /kept as they are/;
+    expect(await refusal(set(kale, id, { wordingOriginal: doc("other words") }))).toMatch(never);
+    expect(await refusal(set(kale, id, { wordingOriginal: null }))).toMatch(never);
+    expect(await refusal(asSystem((db) => db.update(proposals).set({ wordingOriginal: doc("other words") }).where(eq(proposals.id, id))))).toMatch(/^42501/);
+    // A proposal marked without one stays without one.
+    const bare = await propose(kale, "Start at 18");
+    await set(kale, bare, { wordingByAi: true });
+    expect(await refusal(set(kale, bare, { wordingOriginal: mine }))).toMatch(never);
+    expect([(await row(id)).wordingOriginal, (await row(bare)).wordingOriginal]).toEqual([mine, null]);
+  });
+
   it("does not set the wording mark once someone else has approved or endorsed, or once decided", async () => {
     const endorsed = await propose(kale, "Start at 17");
     await endorseProposal(karen, endorsed, { revision: 1, currentVersionId: null });

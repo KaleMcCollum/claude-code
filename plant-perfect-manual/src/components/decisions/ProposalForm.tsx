@@ -13,7 +13,7 @@ import { BUSINESS_CHOICES, matchesSection } from "@/components/notes/NoteSortFor
 import type { SectionOption } from "@/components/notes/data";
 import type { ActionResult } from "@/lib/actions";
 import type { BusinessTag } from "@/lib/business";
-import { newProposalDraftKey, proposalDraftKey } from "@/lib/drafts";
+import { clearWordingTaken, newProposalDraftKey, proposalDraftKey, useWordingTaken, writeWordingTaken } from "@/lib/drafts";
 import { EMPTY_DOC, type RichDoc } from "@/lib/richtext";
 
 // The editor is downloaded only when the form needs it.
@@ -193,8 +193,13 @@ export function ProposalForm({
         : null;
   // A wording suggestion of the AI was put into the text of this draft (and
   // not taken out again): the proposal is sent as "wording suggested by AI".
-  const [assistedFor, setAssistedFor] = useState<string | null>(null);
-  const aiAssisted = draftKey !== null && assistedFor === draftKey;
+  // That, and the person's own words it replaced, are noted beside the copy
+  // of the text kept on this device, so a reload brings back all three
+  // together. (Only where the device keeps nothing does the open form
+  // remember it itself.)
+  const keptWording = useWordingTaken(draftKey);
+  const [heldWording, setHeldWording] = useState<{ key: string; original: RichDoc } | null>(null);
+  const wordingTaken = keptWording ?? (heldWording !== null && heldWording.key === draftKey ? heldWording : null);
   const needsSection = isText && !section;
   const fixedTarget = options.find((option) => option.id === initial.sectionId);
   // What a box shows is what is sent. The list of sections can change under
@@ -257,7 +262,10 @@ export function ProposalForm({
       // A new proposal says which official text it was typed against: the
       // one the editor started from, or the one its picked-up copy remembers.
       if (!editing) form.baseVersionId = control.getBase();
-      if (aiAssisted) form.aiAssisted = true;
+      if (wordingTaken) {
+        form.aiAssisted = true;
+        form.wordingOriginal = wordingTaken.original;
+      }
     } else {
       // The place it was going to has gone: nothing is sent until one is chosen again.
       if (placeGone) {
@@ -550,7 +558,12 @@ export function ProposalForm({
                 sectionId={section.id}
                 getDoc={() => editor.current?.getDoc() ?? null}
                 setDoc={(doc) => editor.current?.setDoc(doc)}
-                onAssisted={(assisted) => setAssistedFor(assisted ? draftKey : null)}
+                replaced={wordingTaken?.original ?? null}
+                onTaken={(original) => setHeldWording(writeWordingTaken(draftKey, original) ? null : { key: draftKey, original })}
+                onPutBack={() => {
+                  clearWordingTaken(draftKey);
+                  setHeldWording(null);
+                }}
               />
             )}
           </div>
