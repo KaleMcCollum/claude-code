@@ -20,6 +20,7 @@ import {
   startUpload,
   takeOffDocument,
 } from "@/lib/documents";
+import { LocalBackupStore, loadBackupStatus, runDailyBackup } from "@/lib/backups";
 import { exportHandbook, exportSections } from "@/lib/export";
 import { addHandbook, loadHandbook } from "@/lib/handbooks";
 import { FakeAi } from "@/lib/ai/fake";
@@ -28,6 +29,8 @@ import { sortNoteWithAi } from "@/lib/ai/sort";
 import { undoAiAction } from "@/lib/ai/undo";
 import { loadHomeBlock, loadLinkedRecords } from "@/lib/home-blocks";
 import { addMilestone, listMilestones, loadTimeline, tieValue } from "@/lib/milestones";
+import { loadNoticeChoices, saveNoticeChoices } from "@/lib/notices/choices";
+import { sendDueNotices } from "@/lib/notices/send";
 import { approvalLine, listVersions, loadOfficial, saveOfficial } from "@/lib/official";
 import { addOrder, listConfirmedOrders, listOrders, listOrdersOfVendor, restoreOrder } from "@/lib/orders";
 import { addPayment, listPayments, listPaymentsOfQuote, listPaymentsOfVendor, paymentTotals, removePayment, restorePayment } from "@/lib/payments";
@@ -56,6 +59,7 @@ import { loadComingUp, loadTodayTodos } from "@/lib/today";
 import { addTodo, listTodos, tickTodo, todoStartFromNote, todosForNotes } from "@/lib/todos";
 import { addUser, listAssignable, removeUser } from "@/lib/users";
 import { NEW_VENDOR, addVendor, listRemovedVendors, listVendors, removeVendor } from "@/lib/vendors";
+import { type Handle, emptyDatabase } from "./helpers/empty-db";
 import { sampleFile, storeFile, streamOf, testStore, withTestFiles } from "./helpers/files";
 
 // (The last test uploads files: they go into a folder of this test file's own.)
@@ -95,7 +99,9 @@ withTestFiles();
  * and when).
  *
  * The last starts from the database as Phase 5 left it (step 0024) and
- * applies the steps of Phase 6 for exports and saved handbooks.
+ * applies the steps of Phase 6 for exports and saved handbooks; the one
+ * after it starts from those (step 0026) and applies the steps for emails
+ * and backups.
  *
  * All write their starting data with full database access, which the rule
  * against back-dating does not bind, so they need no `allow_set_time` switch.
@@ -119,54 +125,10 @@ const LAST_RECORDS_SLICE_3_STEP = "0017_todos_milestones_security";
 /** The last database step of Phase 4's fourth slice (documents), before the review of the phase. */
 const LAST_RECORDS_SLICE_4_STEP = "0019_documents_security";
 
-type Handle = {
-  db: Db;
-  migrate: (folder: string) => Promise<void>;
-  close: () => Promise<void>;
-};
-
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
-
-/** A brand-new, completely empty database on whichever engine the tests run on. */
-async function emptyDatabase(): Promise<Handle> {
-  const serverUrl = process.env.TEST_DATABASE_URL;
-  if (serverUrl) {
-    const { default: postgres } = await import("postgres");
-    const { drizzle } = await import("drizzle-orm/postgres-js");
-    const { migrate } = await import("drizzle-orm/postgres-js/migrator");
-    const name = `ppf_test_carry_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const admin = postgres(serverUrl, { max: 1, onnotice: () => {} });
-    await admin.unsafe(`create database ${name}`);
-    await admin.end();
-    const url = new URL(serverUrl);
-    url.pathname = `/${name}`;
-    const client = postgres(url.toString(), { prepare: false, max: 1, onnotice: () => {} });
-    const db = drizzle(client, { schema });
-    return {
-      db: db as unknown as Db,
-      migrate: (folder) => migrate(db, { migrationsFolder: folder }),
-      close: async () => {
-        await client.end();
-        const again = postgres(serverUrl, { max: 1, onnotice: () => {} });
-        await again.unsafe(`drop database if exists ${name}`);
-        await again.end();
-      },
-    };
-  }
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const { migrate } = await import("drizzle-orm/pglite/migrator");
-  const client = new PGlite();
-  const db = drizzle(client, { schema });
-  return {
-    db: db as unknown as Db,
-    migrate: (folder) => migrate(db, { migrationsFolder: folder }),
-    close: () => client.close(),
-  };
-}
 
 /** A copy of the database steps that stops after the step called `lastStep`. */
 async function oldStepsFolder(lastStep: string = LAST_OLD_STEP): Promise<string> {
@@ -2163,5 +2125,85 @@ describe("a database as Phase 5 left it that gets the steps for exports and save
     await expect(addHandbook(karenNow, { title: "Made-up", sectionIds: [wages] })).rejects.toThrow("You don't have permission to do that.");
     expect((await exportHandbook(kaleNow, id, "word")).fileName).toBe("Made-up-carried-handbook.docx");
     expect((await exportSections(karenNow, { sectionIds: [wages], format: "pdf" })).fileName).toBe("1.1-Wages.pdf");
+  });
+});
+
+/** The last database step of Phase 6's first part (exports and saved handbooks). */
+const LAST_EXPORT_STEP = "0026_export_security";
+
+describe("a database with saved handbooks that gets the steps for emails and backups", () => {
+  it("keeps every row of every table exactly as it was, adds the three tables empty and protected, and people carry on", async () => {
+    const handle = await emptyDatabase();
+    cleanups.push(handle.close);
+    const { db } = handle;
+    await handle.migrate(await oldStepsFolder(LAST_EXPORT_STEP));
+    const one = async <T>(query: ReturnType<typeof sql>) => rowsOf<T>(await db.execute(query))[0];
+    const person = async (name: string, email: string, role: string) =>
+      (await one<{ id: string }>(sql`insert into users (name, email, role_key, last_active_at) values (${name}, ${email}, ${role}, now()) returning id`)).id;
+    const kale = await person("Kale", "kale@example.com", "owner");
+    await person("Casey", "casey@example.com", "owner");
+    await person("Karen", "karen@example.com", "advisor");
+    const top = (await one<{ id: string }>(sql`insert into sections (title, position) values ('People', 1) returning id`)).id;
+    const wages = (await one<{ id: string }>(sql`insert into sections (title, position, parent_id) values ('Wages', 1, ${top}) returning id`)).id;
+    await db.execute(sql`insert into handbook_configs (title, section_ids, created_by) values ('Made-up handbook from before', array[${wages}]::uuid[], ${kale})`);
+    await db.execute(sql`insert into todos (title, assigned_to, created_by, updated_by) values ('Made-up to-do from before', ${kale}, ${kale}, ${kale})`);
+    await db.execute(sql`insert into activity_log (user_id, action, entity_type, summary) values (${kale}, 'made.up', 'section', 'A made-up line from before')`);
+
+    const tables = async () =>
+      rowsOf<{ name: string }>(await db.execute(sql`select tablename as name from pg_tables where schemaname = 'public' order by 1`)).map((t) => t.name);
+    const everything = async (names: string[]) => {
+      const all: Record<string, unknown[]> = {};
+      for (const name of names) {
+        all[name] = rowsOf<{ row: unknown }>(await db.execute(sql`select to_jsonb(t) as row from ${sql.identifier(name)} t order by to_jsonb(t)::text`)).map((r) => r.row);
+      }
+      return all;
+    };
+    const oldTables = await tables();
+    const before = await everything(oldTables);
+    expect(before.handbook_configs).toHaveLength(1);
+    expect(before.todos).toHaveLength(1);
+
+    await handle.migrate(REAL_FOLDER);
+
+    const added = ["backup_runs", "notices_sent", "notification_choices"];
+    expect((await tables()).filter((name) => !oldTables.includes(name))).toEqual(added);
+    expect(await everything(added)).toEqual({ backup_runs: [], notices_sent: [], notification_choices: [] });
+    for (const name of added) {
+      expect(await one<{ protected: boolean }>(sql`select relrowsecurity as protected from pg_class where relname = ${name}`), name).toEqual({ protected: true });
+    }
+    // Nothing from before was touched: no permission is added by these steps either.
+    expect(await everything(oldTables)).toEqual(before);
+    await handle.migrate(REAL_FOLDER);
+    expect(await everything(oldTables)).toEqual(before);
+
+    useAsTheAppDatabase(handle);
+    const actor = async (email: string): Promise<Actor> => {
+      const [row] = await db
+        .select({ id: schema.users.id, name: schema.users.name, email: schema.users.email, roleKey: schema.users.roleKey, roleName: schema.roles.name, permissions: schema.roles.permissions })
+        .from(schema.users)
+        .innerJoin(schema.roles, eq(schema.roles.key, schema.users.roleKey))
+        .where(eq(schema.users.email, email));
+      return row;
+    };
+    const [kaleNow, caseyNow, karenNow] = [await actor("kale@example.com"), await actor("casey@example.com"), await actor("karen@example.com")];
+    // Everyone starts at the usual choices, and can change their own.
+    expect((await loadNoticeChoices(db, caseyNow)).map((choice) => choice.on)).toEqual([true, true, true, true]);
+    expect((await loadNoticeChoices(db, karenNow)).map((choice) => choice.on)).toEqual([false]);
+    expect(await saveNoticeChoices(karenNow, { digest: true })).toEqual({ changed: true });
+
+    // The to-do from before is old news: nobody is emailed about it. One given now is.
+    const sent: string[] = [];
+    const send = async (email: { to: string; subject: string }) => void sent.push(`${email.to}: ${email.subject}`);
+    await sendDueNotices({ send, baseUrl: "https://manual.example.com" });
+    expect(sent).toEqual([]);
+    await addTodo(kaleNow, { title: "Made-up to-do after the steps", assignedTo: caseyNow.id });
+    await sendDueNotices({ send, baseUrl: "https://manual.example.com" });
+    expect(sent).toEqual(["casey@example.com: To-do for you: Made-up to-do after the steps"]);
+
+    // A backup of the carried-over database is made and recorded.
+    const folder = await mkdtemp(path.join(os.tmpdir(), "ppf-carried-backups-"));
+    cleanups.push(() => rm(folder, { recursive: true, force: true }));
+    expect(await runDailyBackup({ store: new LocalBackupStore(folder) })).toBe("made");
+    expect((await loadBackupStatus(db)).last).toMatchObject({ status: "ok", missingFiles: 0 });
   });
 });

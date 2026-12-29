@@ -77,6 +77,15 @@ for name in "${TESTS[@]}"; do
   export AI_FAKE=1
   export AI_FAKE_LOG="$PWD/$DATA/ai-calls.log"
   unset ANTHROPIC_API_KEY
+  # No browser test may send a real email either: without the email
+  # service's key every email lands in the test's own outbox folder.
+  unset RESEND_API_KEY
+  # The daily call (backup, emails that are owed, morning emails) is guarded
+  # by a secret. Each run makes its own at random; nothing fixed is kept in
+  # the repository. Backups go into a folder of the test's own.
+  CRON_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+  export CRON_SECRET
+  export BACKUP_DIR="$PWD/$DATA/backups"
 
   # Test-only starting data, if this test has any (e2e/<name>.seed.ts). It is
   # written straight into the new database before the app opens it.

@@ -151,7 +151,9 @@ type DocumentRow = { id: string; name: string; kind: DocKind; storage_key: strin
  * Make the archive in a temporary file that only the app's own user can
  * read. `db` and `files` exist for tests; `now` too.
  */
-export async function buildArchive(options: { now?: Date; db?: Db; files?: FileStore | null } = {}): Promise<BuiltArchive> {
+export async function buildArchive(
+  options: { now?: Date; db?: Db; files?: FileStore | null; /** For tests: called before each table is read. */ beforeTable?: (name: string) => Promise<void> } = {},
+): Promise<BuiltArchive> {
   const now = options.now ?? new Date();
   const db = options.db ?? (await getDb());
   const store = options.files === undefined ? localFileStore() : options.files;
@@ -173,6 +175,7 @@ export async function buildArchive(options: { now?: Date; db?: Db; files?: FileS
       await tx.execute(sql`set transaction isolation level repeatable read read only`);
       await tx.execute(sql`set local time zone 'UTC'`);
       for (const table of archiveTables()) {
+        await options.beforeTable?.(table.name);
         const { text, rows } = await tableAsJson(tx, table);
         zip.addBuffer(Buffer.from(text, "utf8"), `data/${table.name}.json`, { mtime: now });
         tables[table.name] = rows;

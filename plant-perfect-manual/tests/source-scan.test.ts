@@ -295,3 +295,38 @@ describe("the libraries that make exported files", () => {
     expect(pdf.text).toContain("pdfmake.setLocalAccessPolicy(");
   });
 });
+
+/**
+ * The daily address (Phase 6) is guarded by a secret from the environment.
+ * Its name stands in one file, the address itself: nothing else reads it,
+ * so nothing else can log it, store it or send it anywhere. And the key of
+ * the email service is read in one file, the email module.
+ */
+describe("the secret of the daily address and the key of the email service", () => {
+  it("are each named in one file only", async () => {
+    const naming = async (name: string) => {
+      const found: string[] = [];
+      for (const file of await sourceFiles(SRC)) {
+        if ((await readFile(file, "utf8")).includes(name)) found.push(path.relative(process.cwd(), file).split(path.sep).join("/"));
+      }
+      return found;
+    };
+    expect(await naming("CRON_SECRET")).toEqual(["src/app/api/daily/route.ts"]);
+    expect(await naming("RESEND_API_KEY")).toEqual(["src/lib/mailer.ts"]);
+  });
+
+  it("the secret is taken from the request's header, never from its address", async () => {
+    const route = await readFile(path.join(SRC, "app/api/daily/route.ts"), "utf8");
+    expect(route).toContain('request.headers.get("authorization")');
+    expect(route).not.toMatch(/searchParams|request\.url|nextUrl/);
+    expect(route).not.toMatch(/console\.(log|error|warn)/);
+  });
+
+  it("no test file can send a real email: the key is taken out of the environment before each one", async () => {
+    const setup = await readFile(path.join(process.cwd(), "tests/setup.ts"), "utf8");
+    expect(setup).toContain("delete process.env.RESEND_API_KEY");
+    expect(await readFile(path.join(process.cwd(), "vitest.config.mts"), "utf8")).toContain('setupFiles: ["tests/setup.ts"]');
+    expect(process.env.RESEND_API_KEY).toBeUndefined();
+    expect(await readFile(path.join(process.cwd(), "scripts/run-e2e.sh"), "utf8")).toContain("unset RESEND_API_KEY");
+  });
+});
