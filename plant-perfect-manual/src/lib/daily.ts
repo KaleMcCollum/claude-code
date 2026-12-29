@@ -4,10 +4,13 @@ import type { SendEmail } from "./mailer";
 import { type SendCounts, sendDigests, sendDueNotices } from "./notices/send";
 
 /**
- * What the hosting service's scheduler starts once a day: the backup, any
- * email that is still owed, and the morning emails. Each step runs on its
- * own, so one that fails does not stop the others, and the whole call is
- * safe to make twice (today's backup is made once; no email goes twice).
+ * What the hosting service's scheduler starts once a day: any email that
+ * is still owed, the morning emails, and then the backup. Each step runs
+ * on its own, so one that fails does not stop the others, and the whole
+ * call is safe to make twice (today's backup is made once; no email goes
+ * twice). The emails come first because they are short: the backup takes
+ * longer with every uploaded file, and a hosting service that cuts a long
+ * request off must not take the day's emails with it.
  */
 
 /** A secret shorter than this is treated as not set. */
@@ -28,7 +31,6 @@ export type DailyResult = {
 
 export async function runDaily(options: { send: SendEmail; baseUrl: string | null; now?: Date }): Promise<{ ok: boolean; result: DailyResult }> {
   const { send, baseUrl, now } = options;
-  const backup = await runDailyBackup({ now }).catch((): BackupOutcome => "failed");
   // (Without the app's public address no link can be built, so no email is sent.)
   const step = async (work: (o: { send: SendEmail; baseUrl: string; now?: Date }) => Promise<SendCounts>): Promise<SendCounts | "failed"> => {
     if (!baseUrl) return "failed";
@@ -41,6 +43,7 @@ export async function runDaily(options: { send: SendEmail; baseUrl: string | nul
   };
   const notices = await step(sendDueNotices);
   const digest = await step(sendDigests);
+  const backup = await runDailyBackup({ now }).catch((): BackupOutcome => "failed");
   const bad = (counts: SendCounts | "failed") => counts === "failed" || counts.failed > 0;
   return { ok: backup !== "failed" && !bad(notices) && !bad(digest), result: { backup, notices, digest } };
 }

@@ -1137,8 +1137,12 @@ record of what was emailed, the record of backups). The newest step is
   `notices_sent` (one row per person, kind and key; `on conflict do
   nothing`) and only then sends it. So an email goes out once however
   many sweeps run at the same moment, and a sweep that never ran is made
-  up for by the next one. A failed send is tried again after 10 minutes,
-  three times in all.
+  up for by the next one. A failed send is tried again by the next sweep
+  that runs 10 minutes later or more, three times in all. Until then a
+  sweep counts it as `failed` (still owed), so the daily address keeps
+  answering 500. The morning email is swept by the daily call alone and
+  is named by the day: it is tried again only when the daily address is
+  called again later the same day.
 - **A new kind of email** needs: the kind in the enum and in `kinds.ts`
   (label, the permission it needs, whether it starts on), its words in
   `emails.ts`, who is owed one in `due.ts`, and tests for who gets it,
@@ -1169,9 +1173,11 @@ record of what was emailed, the record of backups). The newest step is
   time, and never logged. Unset or shorter than 32 characters: 404. The
   answer is counts only: no name, address or title.
 - `runDaily` (`src/lib/daily.ts`) runs three steps, each on its own: the
-  backup, the emails still owed, the morning emails. One failing does not
-  stop the others; any failing answers 500. Every step is safe to run
-  twice. A new daily job goes in here as a fourth step with the same two
+  emails still owed, the morning emails, and last the backup (it takes
+  longer with every uploaded file, and a request that the hosting service
+  cuts off must not take the emails with it). One failing does not stop
+  the others; any failing, or an email still owed, answers 500. Every
+  step is safe to run twice. A new daily job goes in here as a fourth step with the same two
   properties, not behind a second address.
 - **These jobs act for nobody, so they use `asSystem`**: the sender
   (reads everyone's records and choices, writes `notices_sent`), the

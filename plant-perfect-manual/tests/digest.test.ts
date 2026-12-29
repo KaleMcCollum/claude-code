@@ -122,4 +122,20 @@ describe("the morning email", () => {
     expect(keys).toContain(addDays(TODAY, 9));
     expect(keys).not.toContain(addDays(TODAY, 10));
   });
+  it("a morning email that failed is counted as still owed by the next call, and goes out when called again later the same day", async () => {
+    // Noon in US Central time, some days on (so the later calls are the same day).
+    const noon = new Date(`${addDays(TODAY, 6)}T18:00:00Z`);
+    const MINUTE = 60_000;
+    const sent: Email[] = [];
+    const working = (now: Date) => sendDigests({ send: async (email) => void sent.push(email), baseUrl: BASE, now });
+    const first = await sendDigests({ send: async () => Promise.reject(new Error("made-up failure")), baseUrl: BASE, now: noon });
+    expect(first.sent).toBe(0);
+    expect(first.failed).toBeGreaterThan(0);
+    // A scheduler that calls again at once: nothing is sent yet, and the answer does not say all is well.
+    expect(await working(new Date(noon.getTime() + 5 * MINUTE))).toEqual({ sent: 0, failed: first.failed });
+    expect(sent).toEqual([]);
+    expect(await working(new Date(noon.getTime() + 11 * MINUTE))).toEqual({ sent: first.failed, failed: 0 });
+    expect(sent).toHaveLength(first.failed);
+    expect(await working(new Date(noon.getTime() + 30 * MINUTE))).toEqual({ sent: 0, failed: 0 });
+  });
 });

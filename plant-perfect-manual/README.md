@@ -456,8 +456,8 @@ settings, never in files.
   database before it is sent through the one email module
   (`src/lib/mailer.ts`). They go out right after the action that caused
   them, and the daily call sends any that were missed.
-- **The daily address** (`src/app/api/daily/route.ts`) makes the backup,
-  sends emails that are still owed and sends the morning emails. It is
+- **The daily address** (`src/app/api/daily/route.ts`) sends emails that
+  are still owed, sends the morning emails and then makes the backup. It is
   guarded by `CRON_SECRET` and is safe to call twice.
 - **The archive** (`src/lib/archive.ts`) is built the same way for the
   daily backup and the full export. Where backups are kept sits behind a
@@ -531,8 +531,14 @@ The plan, to be confirmed with the owner before any sign-up or cost:
    secret long and random (for example `openssl rand -hex 32`) and set it
    only in the hosting settings. The call may run for a few minutes;
    check the hosting service's limit on how long one request may run.
-   A second call the same day does nothing more. The answer is counts
-   only; a failed step answers 500, so the scheduler shows it. To try it
+   A second call the same day does nothing more when the first went
+   well. The answer is counts only; a failed step, or an email that could
+   not be sent yet, answers 500, so the scheduler shows it. Set the
+   scheduler to call again after a 500, 15 minutes later or more (or
+   simply add a second call an hour after the first): an email that
+   failed is tried again then, up to three times. A morning email is only
+   tried again on its own day; the next morning's email lists the same
+   to-dos and dates again. To try it
    locally: `CRON_SECRET=<32 or more characters> npm run dev`, then
    `curl -H "Authorization: Bearer <the same>" http://localhost:3000/api/daily`.
 8. Set the variables above, then the build runs `npm run db:setup` before

@@ -19,13 +19,17 @@ import { withTestFiles } from "./helpers/files";
  * module is stood in for (nothing is sent anywhere); the backup and
  * everything else are the real thing, in folders of this test's own.
  */
-const mail: { sent: Email[]; fail: boolean } = { sent: [], fail: false };
+const mail: { sent: Email[]; fail: boolean; backupsWhenSent: number[] } = { sent: [], fail: false, backupsWhenSent: [] };
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/session", () => ({ getBaseUrl: async () => "https://manual.example.com" }));
 vi.mock("@/lib/mailer", () => ({
   sendEmail: async (email: Email) => {
     if (mail.fail) throw new Error("made-up failure");
     mail.sent.push(email);
+    // (How far the backup had come when this email went: the emails go first.)
+    const { asSystem: read } = await import("@/db/client");
+    const { backupRuns: runs } = await import("@/db/schema");
+    mail.backupsWhenSent.push((await read((db) => db.select().from(runs))).length);
   },
 }));
 
@@ -108,6 +112,8 @@ describe("the daily address", () => {
       [casey.email, "Waiting for your approval"],
       [kale.email, "Coming up"],
     ]);
+    // Both emails were sent before the backup was begun (a backup that is cut off must not take the emails with it).
+    expect(mail.backupsWhenSent).toEqual([0, 0]);
     expect(await readdir(env.BACKUP_DIR as string)).toEqual([`plant-perfect-backup-${centralDateKey()}.zip`]);
     expect((await asSystem((db) => db.select().from(backupRuns))).map((run) => run.status)).toEqual(["ok"]);
   });
@@ -140,5 +146,13 @@ describe("the daily address", () => {
     expect(second.status).toBe(500);
     expect(await second.json()).toEqual({ backup: "made", notices: { sent: 0, failed: 1 }, digest: { sent: 0, failed: 0 } });
     expect(await readdir(env.BACKUP_DIR)).toHaveLength(1);
+
+    // Called again at once with the service back: the email is not tried yet, and the answer still says something is owed.
+    mail.fail = false;
+    mail.sent = [];
+    const third = await call(POST, `Bearer ${SECRET}`);
+    expect(third.status).toBe(500);
+    expect(await third.json()).toEqual({ backup: "already made", notices: { sent: 0, failed: 1 }, digest: { sent: 0, failed: 0 } });
+    expect(mail.sent).toEqual([]);
   });
 });

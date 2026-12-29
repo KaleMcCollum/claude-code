@@ -234,7 +234,9 @@ describe("when sending fails, and who is left out", () => {
         now,
       });
     expect(await failing(new Date(start))).toEqual({ sent: 0, failed: 1 });
-    expect(await failing(new Date(start + 9 * MINUTE))).toEqual({ sent: 0, failed: 0 });
+    // Not tried again yet, and counted as still owed (so the daily address does not answer that all is well).
+    expect(await failing(new Date(start + 9 * MINUTE))).toEqual({ sent: 0, failed: 1 });
+    expect(tries).toBe(1);
     expect(await failing(new Date(start + 11 * MINUTE))).toEqual({ sent: 0, failed: 1 });
     expect(await failing(new Date(start + 22 * MINUTE))).toEqual({ sent: 0, failed: 1 });
     // Three tries: it is left alone from here on.

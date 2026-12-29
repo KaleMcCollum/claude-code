@@ -4,8 +4,8 @@ import { sendEmail } from "@/lib/mailer";
 
 /**
  * The one address the hosting service's scheduler calls, once a day: it
- * makes the daily backup, sends any email that is still owed, and sends
- * the morning emails. Safe to call twice.
+ * sends any email that is still owed, sends the morning emails, and then
+ * makes the daily backup. Safe to call twice.
  *
  * It is outside the signed-in pages, so it is guarded by a secret from
  * the environment (`CRON_SECRET`), which the scheduler sends as
@@ -16,7 +16,8 @@ import { sendEmail } from "@/lib/mailer";
  * "not found" to everyone and nothing runs.
  *
  * The answer holds counts and states only: no name, no address, no title.
- * Its status is 500 when a step failed, so the scheduler shows it.
+ * Its status is 500 when a step failed or an email is still owed, so the
+ * scheduler shows it; called again later the same day it sends what failed.
  */
 
 // The backup of a manual with many uploaded files takes a while.
